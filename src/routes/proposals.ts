@@ -1,0 +1,71 @@
+import { eventDirect } from "../events";
+import { HttpError, json, notFound } from "../http";
+import { jsonBody, type Ctx, type Route } from "../router";
+import { iso } from "../time";
+import { badBody, oneOf, onlyKeys, reqStr } from "../validate";
+
+const KINDS = ["add", "move", "delete", "other"] as const;
+const STATES = ["pending", "approved", "rejected"] as const;
+
+interface ProposalRow { id: string; kind: string; title: string; detail: string; state: string; created_at: string; created_by: string; decided_at: string | null; decided_by: string | null }
+const toProposal = (r: ProposalRow) => ({ ...r, detail: JSON.parse(r.detail) as Record<string, unknown> });
+
+export const alreadyDecided = () => new HttpError(409, "already_decided", "the proposal is already decided");
+
+/** Decides a pending proposal; null when it was already decided. Throws 404 for an unknown id. */
+export async function decideProposal(db: D1Database, id: string, decision: "approve" | "reject", actor: string, nowMs: number) {
+  const at = iso(nowMs);
+  const state = decision === "approve" ? "approved" : "rejected";
+  const [upd, , sel] = await db.batch([
+    db.prepare("UPDATE proposals SET state = ?, decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending' RETURNING id").bind(state, at, actor, id),
+    db.prepare("INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, ?, 'proposal.decided', id, json_object('state', state) FROM proposals WHERE id = ? AND decided_at = ? AND decided_by = ?")
+      .bind(at, actor, id, at, actor),
+    db.prepare("SELECT * FROM proposals WHERE id = ?").bind(id),
+  ]);
+  const row = (sel.results as ProposalRow[])[0];
+  if (!row) throw notFound("no such proposal");
+  return upd.results.length ? toProposal(row) : null;
+}
+
+async function create(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["kind", "title", "detail"]);
+  const kind = oneOf(b.kind, "kind", KINDS);
+  const title = reqStr(b.title, "title", 1000);
+  const detail = b.detail ?? {};
+  if (!detail || typeof detail !== "object" || Array.isArray(detail)) throw badBody("detail must be an object");
+  const text = JSON.stringify(detail);
+  if (text.length > 20_000) throw badBody("detail is too long");
+  const id = crypto.randomUUID();
+  const at = iso(c.now);
+  const db = c.env.DB;
+  const [, , sel] = await db.batch([
+    db.prepare("INSERT INTO proposals (id, kind, title, detail, state, created_at, created_by) VALUES (?, ?, ?, ?, 'pending', ?, ?)").bind(id, kind, title, text, at, c.caller.actor),
+    eventDirect(db, id, { at, actor: c.caller.actor, type: "proposal.created" }, { kind }),
+    db.prepare("SELECT * FROM proposals WHERE id = ?").bind(id),
+  ]);
+  return json(toProposal((sel.results as ProposalRow[])[0]), 201);
+}
+
+async function list(c: Ctx): Promise<Response> {
+  const q = c.url.searchParams;
+  onlyKeys(Object.fromEntries(q), ["state"]);
+  const state = q.has("state") ? oneOf(q.get("state"), "state", STATES) : null;
+  const { results } = await c.env.DB.prepare("SELECT * FROM proposals WHERE ?1 IS NULL OR state = ?1 ORDER BY created_at, id LIMIT 1000").bind(state).all<ProposalRow>();
+  return json(results.map(toProposal));
+}
+
+async function decide(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["decision"]);
+  const decision = oneOf(b.decision, "decision", ["approve", "reject"] as const);
+  const p = await decideProposal(c.env.DB, c.params[0], decision, c.caller.actor, c.now);
+  if (!p) throw alreadyDecided();
+  return json(p);
+}
+
+export const proposalRoutes: Route[] = [
+  { method: "POST", pattern: /^\/proposals$/, bases: ["device", "person"], handler: create },
+  { method: "GET", pattern: /^\/proposals$/, bases: ["device", "person"], handler: list },
+  { method: "POST", pattern: /^\/proposals\/([^/]+)\/decide$/, bases: ["person"], handler: decide },
+];

@@ -5,11 +5,12 @@ import { match, type Base, type Route } from "./router";
 import { deviceRoutes } from "./routes/devices";
 import { eventRoutes } from "./routes/events";
 import { jobRoutes } from "./routes/jobs";
+import { proposalRoutes } from "./routes/proposals";
 import { scheduleRoutes } from "./routes/schedule";
 import { settingsRoutes } from "./routes/settings";
 import { taskRoutes } from "./routes/tasks";
 
-const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes];
+const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes];
 
 async function health(env: Env): Promise<Response> {
   try {
