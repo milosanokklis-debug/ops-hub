@@ -3,6 +3,7 @@ import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
 export const LEASE_MS = 10 * 60 * 1000;
@@ -95,6 +96,8 @@ async function list(c: Ctx): Promise<Response> {
 
 async function claim(c: Ctx): Promise<Response> {
   const db = c.env.DB;
+  // v2.6: coding jobs pause while the lane is near its usage limit.
+  if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
   const token = newToken();
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.

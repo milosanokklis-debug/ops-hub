@@ -13,14 +13,16 @@ export const eventRoutes: Route[] = [
     bases: ["person"],
     handler: async (c) => {
       const since = c.url.searchParams.get("since");
-      const db = c.env.DB;
-      const q =
-        since === null
-          ? db.prepare(`SELECT * FROM events ORDER BY id LIMIT ${LIMIT}`)
-          : /^\d+$/.test(since)
-            ? db.prepare(`SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ${LIMIT}`).bind(Number(since))
-            : db.prepare(`SELECT * FROM events WHERE at > ? ORDER BY id LIMIT ${LIMIT}`).bind(isoTime(since.replace(" ", "+"), "since"));
-      const { results } = await q.all<EventRow>();
+      const type = c.url.searchParams.get("type");
+      const where: string[] = [];
+      const binds: unknown[] = [];
+      if (since !== null) {
+        if (/^\d+$/.test(since)) where.push("id > ?"), binds.push(Number(since));
+        else where.push("at > ?"), binds.push(isoTime(since.replace(" ", "+"), "since"));
+      }
+      if (type !== null) where.push("type = ?"), binds.push(type);
+      const sql = `SELECT * FROM events ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY id LIMIT ${LIMIT}`;
+      const { results } = await c.env.DB.prepare(sql).bind(...binds).all<EventRow>();
       return json(results.map((e) => ({ id: e.id, at: e.at, actor: e.actor, type: e.type, subject_id: e.subject_id, data: JSON.parse(e.data) })));
     },
   },

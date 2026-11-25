@@ -46,6 +46,9 @@ function parseTask(b: Record<string, unknown>) {
   };
 }
 
+/** v2.1: an upsert never moves a done or dropped task back to open or in_progress. */
+const KEEP_CLOSED = "CASE WHEN tasks.status IN ('done', 'dropped') THEN tasks.status ELSE excluded.status END";
+
 async function upsert(c: Ctx): Promise<Response> {
   const t = parseTask(jsonBody(c));
   checkLane(c, t.lane);
@@ -63,12 +66,12 @@ async function upsert(c: Ctx): Promise<Response> {
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
        ON CONFLICT (source, source_id) DO UPDATE SET
          lane = excluded.lane, kind = excluded.kind, title = excluded.title, url = excluded.url, due_at = excluded.due_at,
-         estimate_min = excluded.estimate_min, status = excluded.status, important = excluded.important, meta = excluded.meta,
+         estimate_min = excluded.estimate_min, status = ${KEEP_CLOSED}, important = excluded.important, meta = excluded.meta,
          updated_at = excluded.updated_at, wtoken = excluded.wtoken
        WHERE (?15 IS NULL OR tasks.lane = ?15)
          AND (tasks.lane IS NOT excluded.lane OR tasks.kind IS NOT excluded.kind OR tasks.title IS NOT excluded.title
            OR tasks.url IS NOT excluded.url OR tasks.due_at IS NOT excluded.due_at OR tasks.estimate_min IS NOT excluded.estimate_min
-           OR tasks.status IS NOT excluded.status OR tasks.important IS NOT excluded.important OR tasks.meta IS NOT excluded.meta)`,
+           OR tasks.status IS NOT ${KEEP_CLOSED} OR tasks.important IS NOT excluded.important OR tasks.meta IS NOT excluded.meta)`,
     ).bind(crypto.randomUUID(), t.source, t.source_id, t.lane, t.kind, t.title, t.url, t.due_at, t.estimate_min, t.status, t.important ? 1 : 0, t.meta, at, token, c.caller.lane),
     eventFor(db, "tasks", token, { at, actor: c.caller.actor, type: "task.upserted" }, "json_object('status', status, 'title', title)"),
     db.prepare(`SELECT ${COLS} FROM tasks WHERE source = ? AND source_id = ?`).bind(t.source, t.source_id),
