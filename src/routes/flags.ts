@@ -27,7 +27,7 @@ async function clear(c: Ctx): Promise<Response> {
   const kind = oneOf(k, "kind", FLAG_KINDS);
   await v3Job(c, id);
   // Only the owner clears a HELPMEE.
-  if (kind === "helpmee" && c.caller.kind === "device") throw forbidden("only a person clears helpmee");
+  if (kind === "helpmee" && c.caller.deviceId) throw forbidden("only a person clears helpmee");
   await c.env.DB.batch(clearFlag(c.env.DB, id, kind, { at: iso(c.now), actor: c.caller.actor, type: "flag.cleared" }));
   return json(await oneJob(c.env.DB, id));
 }
