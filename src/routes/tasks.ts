@@ -18,6 +18,13 @@ function checkLane(c: Ctx, lane: string) {
   if (c.caller.lane && c.caller.lane !== lane) throw wrongLane();
 }
 
+/** JSON with object keys sorted, so the same meta in another key order is not a change. */
+function stableJson(v: unknown): string {
+  const sort = (x: unknown): unknown =>
+    Array.isArray(x) ? x.map(sort) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort((x as Record<string, unknown>)[k])])) : x;
+  return JSON.stringify(sort(v));
+}
+
 const nullable = <T>(v: unknown, f: (v: unknown) => T): T | null => (v === null || v === undefined ? null : f(v));
 
 function parseTask(b: Record<string, unknown>) {
@@ -35,7 +42,7 @@ function parseTask(b: Record<string, unknown>) {
     estimate_min: nullable(b.estimate_min, (v) => int(v, "estimate_min")),
     status: oneOf(b.status, "status", STATUSES),
     important: bool(b.important, "important"),
-    meta: JSON.stringify(meta),
+    meta: stableJson(meta),
   };
 }
 
@@ -115,7 +122,9 @@ async function patch(c: Ctx): Promise<Response> {
     eventFor(db, "tasks", token, { at, actor: c.caller.actor, type: "task.patched" }, "json_object('status', status, 'estimate_min', estimate_min, 'due_at', due_at)"),
     db.prepare(`SELECT ${COLS} FROM tasks WHERE id = ?`).bind(id),
   ]);
-  return json(toTask((sel.results as TaskRow[])[0]));
+  const row = (sel.results as TaskRow[])[0];
+  checkLane(c, row.lane); // the task may have moved lanes between the read and the update
+  return json(toTask(row));
 }
 
 export const taskRoutes: Route[] = [
