@@ -172,6 +172,32 @@ describe("queue", () => {
     expect((await post(d, job.id, "report", { state: "running" })).status).toBe(422);
   });
 
+  it("AC-6.6 report from review back to running starts a fresh lease", async () => {
+    const d = await makeDevice("work");
+    const job = await createJob();
+    await claim(d);
+    await post(d, job.id, "report", { note: "PR open", state: "review" });
+    await expireLease(job.id);
+    const r = await post(d, job.id, "report", { note: "changes asked", state: "running" });
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as Job;
+    expect(j.state).toBe("running");
+    expect(Date.parse(j.lease_expires_at!)).toBeGreaterThan(Date.now() + TEN_MIN - 5_000);
+    expect((await post(d, job.id, "renew")).status).toBe(200);
+  });
+
+  it("AC-6.5 report cannot move a job out of questions while a question is open", async () => {
+    const d = await makeDevice("work");
+    const job = await createJob();
+    await claim(d);
+    const q = ((await (await post(d, job.id, "ask", { text: "?" })).json()) as Job).questions[0];
+    for (const state of ["running", "review"]) {
+      const j = (await (await post(d, job.id, "report", { note: "n", state })).json()) as Job;
+      expect(j.state, state).toBe("questions");
+    }
+    expect(((await (await personCall("POST", `/questions/${q.id}/answer`, { answer: "!" })).json()) as Job).state).toBe("running");
+  });
+
   it("AC-6.7 complete done sets done and pr_url; failed retries until the third failure, then dead", async () => {
     const d = await makeDevice("work");
     const job = await createJob();
