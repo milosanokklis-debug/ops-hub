@@ -99,8 +99,21 @@ describe("morning summary", () => {
     await personCall("PUT", "/settings", { summary_time: hhmm(now) });
     await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: undefined });
     expect(fcm.to(token).filter((m) => m.data.kind === "summary").length).toBe(1);
-    const ev = (await (await personCall("GET", "/events?type=email.skipped")).json()) as unknown[];
-    expect(ev.length).toBeGreaterThan(0);
+    const ev = (await (await personCall("GET", "/events?type=email.skipped")).json()) as { at: string; data: { result: string } }[];
+    expect(ev.filter((e) => e.at === iso(now) && e.data.result === "skipped:no_binding").length).toBe(1);
+  });
+
+  it("AC-8.4 with MAIL bound but no email_to the push still goes, no email is sent and email.skipped is logged", async () => {
+    const token = await phone();
+    const fcm = fakeFcm();
+    const mail = fakeMail();
+    const now = Date.now();
+    await personCall("PUT", "/settings", { summary_time: hhmm(now), email_to: null });
+    await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: mail.MAIL, EMAIL_FROM: "hub@milovonklis.cc" });
+    expect(fcm.to(token).filter((m) => m.data.kind === "summary").length).toBe(1);
+    expect(mail.sent.length).toBe(0);
+    const ev = (await (await personCall("GET", "/events?type=email.skipped")).json()) as { at: string; data: { result: string } }[];
+    expect(ev.filter((e) => e.at === iso(now) && e.data.result === "skipped:no_email_to").length).toBe(1);
   });
 });
 
@@ -137,5 +150,25 @@ describe("evening check-in", () => {
     await tick(now + 2 * M, { FCM_SERVICE_ACCOUNT: sa });
     const later = fcm.to(token).filter((m) => m.data.kind === "checkin");
     expect(later.length).toBe(1);
+  });
+
+  it("AC-8.6 with phone push off (no FCM_SERVICE_ACCOUNT) prompts are on GET /v1/notifications and the check-in still rolls unanswered items", async () => {
+    const now = Date.now();
+    await personCall("PUT", "/settings", { summary_time: hhmm(now + 12 * H), checkin_time: hhmm(now + 2 * M) });
+    const a = await upsert({ title: "Web only A", source: "manual" });
+    await personCall("PUT", "/schedule", {
+      from: iso(now - 2 * H), to: iso(now), events: [],
+      blocks: [{ id: crypto.randomUUID(), start_at: iso(now - H), end_at: iso(now - M), title: "Web study", task_ids: [a.id], job_id: null }],
+    });
+    const off = { FCM_SERVICE_ACCOUNT: undefined };
+    await tick(now, off);
+    type N = { kind: string; state: string; items: { task_id: string }[] };
+    const list = async () => (await (await personCall("GET", `/notifications?since=${encodeURIComponent(iso(now - H))}`)).json()) as N[];
+    expect((await list()).some((n) => n.kind === "progress" && n.items.some((i) => i.task_id === a.id))).toBe(true);
+    await tick(now + 2 * M, off);
+    const checks = (await list()).filter((n) => n.kind === "checkin" && n.items.some((i) => i.task_id === a.id));
+    expect(checks.length).toBe(1);
+    const replans = (await (await personCall("GET", "/events?type=replan.requested")).json()) as { subject_id: string; data: { reason: string } }[];
+    expect(replans.filter((e) => e.subject_id === a.id).map((e) => e.data.reason)).toEqual(["rollover"]);
   });
 });
