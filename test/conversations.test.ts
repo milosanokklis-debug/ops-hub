@@ -45,6 +45,7 @@ describe("conversations", () => {
     const bad: unknown[] = [
       { role: "system", text: "x" }, { text: "x" }, { role: "user", text: "" }, { role: "user" }, { role: "user", text: 5 },
       { role: "user", text: "x", data: [] }, { role: "user", text: "x", data: "s" }, { role: "user", text: "x", extra: 1 },
+      { role: "user", text: "x", data: null }, { role: "user", text: "x".repeat(100_001) },
     ];
     for (const b of bad) expect((await deviceCall(d, "POST", `/conversations/${c}/messages`, b)).status, JSON.stringify(b)).toBe(422);
     const raw = await personCall("POST", `/conversations/${c}/messages`, undefined);
