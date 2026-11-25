@@ -46,6 +46,15 @@ Device client: upsertTask, listTasks, patchTask, listJobs, claim, renew, ask, re
 Person client: upsertTask, listTasks, patchTask, createJob, listJobs, answerQuestion, registerDevice, listDevices,
 listEvents. Every non-2xx reply throws `HubError` with the hub's `status`, `error` and `detail`.
 
+## Queue notes
+
+- Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
+  returns null when nothing is ready. `report` needs a `note`.
+- A job keeps state `questions` while any question is open; `report` cannot move it on until they are answered.
+- When a job leaves its run (complete, or its lease expires), its open questions are closed: `answer` becomes
+  `(closed: the job left this run unanswered)` and an event `question.closed` is written. Answering one gives 422.
+- Lease expiry writes `job.lease_expired` with actor `hub`.
+
 ## Signature
 
 Each device request carries `X-Device-Id`, `X-Timestamp` (Unix seconds) and `X-Signature`: base64 of the Ed25519
