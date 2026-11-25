@@ -1,4 +1,9 @@
+import { authenticateDevice, authenticatePerson } from "./auth";
 import { errorResponse, HttpError, json, notFound } from "./http";
+import { match, type Base, type Route } from "./router";
+import { taskRoutes } from "./routes/tasks";
+
+const routes: Route[] = [...taskRoutes];
 
 async function health(env: Env): Promise<Response> {
   try {
@@ -9,16 +14,27 @@ async function health(env: Env): Promise<Response> {
   }
 }
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET") return health(env);
-  throw notFound();
+  let base: Base;
+  let path: string;
+  if (url.pathname.startsWith("/d/v1/")) [base, path] = ["device", url.pathname.slice(5)];
+  else if (url.pathname.startsWith("/v1/")) [base, path] = ["person", url.pathname.slice(3)];
+  else throw notFound();
+  const now = Date.now();
+  const body = await request.text();
+  // Proof first, so unknown routes reveal nothing to unauthenticated callers.
+  const caller = base === "device" ? await authenticateDevice(request, env, body, now) : await authenticatePerson(request, env);
+  const m = match(routes, base, request.method, path);
+  if (!m) throw notFound();
+  return m.route.handler({ env, caller, body, url, params: m.params, now });
 }
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     try {
-      return await route(request, env);
+      return await handle(request, env);
     } catch (e) {
       if (e instanceof HttpError) return errorResponse(e);
       console.error("unhandled", e);
