@@ -151,7 +151,14 @@ function report(c: Ctx): Promise<Response> {
   onlyKeys(b, ["note", "state"]);
   const note = reqStr(b.note, "note", 10_000);
   const state = b.state === undefined ? null : oneOf(b.state, "state", ["running", "review"] as const);
-  return leaseOp(c, "job.reported", "note = ?, state = coalesce(?, state)", [note, state]);
+  // A job with an open question stays in questions (an answer moves it on). Leaving review starts a fresh lease,
+  // since the timer does not watch review jobs. SET reads the old row values.
+  const sets = [
+    "note = ?",
+    "state = CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = jobs.id AND answer IS NULL) THEN ? ELSE state END",
+    "lease_expires_at = CASE WHEN state = 'review' AND ? = 'running' THEN ? ELSE lease_expires_at END",
+  ];
+  return leaseOp(c, "job.reported", sets.join(", "), [note, state, state, state, iso(c.now + LEASE_MS)]);
 }
 
 function complete(c: Ctx): Promise<Response> {
