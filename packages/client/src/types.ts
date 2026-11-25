@@ -3,7 +3,9 @@ export type Lane = "personal" | "work";
 export type TaskSource = "canvas" | "gmail" | "scholarship" | "manual";
 export type TaskKind = "homework" | "email" | "application" | "personal";
 export type TaskStatus = "open" | "in_progress" | "done" | "dropped";
-export type JobState = "ready" | "claimed" | "questions" | "running" | "review" | "done" | "failed" | "dead";
+export type JobState = "ready" | "claimed" | "questions" | "running" | "review" | "done" | "failed" | "dead"
+  // v3 (contract v3.1)
+  | "draft" | "qualifying" | "needs_answers" | "awaiting_approval" | "approved" | "building";
 
 export interface Task {
   id: string;
@@ -30,7 +32,16 @@ export interface Question {
   answer: string | null;
   asked_at: string;
   answered_at: string | null;
+  /** v3 (v3 jobs only): owner or steven, and who answered. */
+  audience?: "owner" | "steven";
+  answered_by?: string | null;
 }
+
+export type FlagKind = "stalled" | "question" | "helpmee" | "devops";
+/** v3.6 */
+export interface Flag { id: string; job_id: string; kind: FlagKind; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
+/** v3.8 */
+export interface ProgressEntry { id: string; job_id: string; at: string; actor: string; text: string; issue_url: string | null; pr_url: string | null; step: number | null; of: number | null }
 
 export interface Job {
   id: string;
@@ -46,8 +57,27 @@ export interface Job {
   pr_url: string | null;
   note: string | null;
   questions: Question[];
+  /** v3.2: present on v3 jobs only (v1 jobs keep exactly the v1 fields). */
+  flow?: "v3";
+  handoff?: string | null;
+  brief?: string | null;
+  agent?: string | null;
+  tier?: Tier | null;
+  reasoning?: string | null;
+  decision_note?: string | null;
+  session_ref?: string | null;
+  branch?: string | null;
+  last_activity_at?: string | null;
+  flags?: Flag[];
+  progress?: ProgressEntry[];
 }
-export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string }
+export type Tier = "opus" | "sonnet";
+/** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
+export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3" }
+export interface JobFilter { flag?: FlagKind; state?: JobState }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; reasoning: string }
+export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string }
+export interface FlagInput { kind: FlagKind; reason: string }
 export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string }
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; note?: string }
 

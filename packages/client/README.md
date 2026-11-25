@@ -1,14 +1,14 @@
 # @ops-hub/client
 
-Typed calls, request signing and a small CLI for the ops-hub Shared contract v1. No runtime dependencies;
+Typed calls, request signing and a small CLI for the ops-hub Shared contract (v3 as of 0.4.0). No runtime dependencies;
 Node 20+ (Web Crypto Ed25519). Not on the public npm registry: it ships as a tarball on a GitHub release of the
 private repo milosanokklis-debug/ops-hub.
 
 ## Install
 
 ```bash
-gh release download client-v0.3.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.3.0.tgz
+gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.4.0.tgz
 ```
 
 (`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence
@@ -58,6 +58,17 @@ The rules behind them are in `docs/contract.md` (v2).
 Both clients: `getConversation(id)` (messages oldest first, `[]` for an unknown id) and
 `addMessage(id, { role: "user" | "assistant" | "tool", text, data? })`, which returns the stored message.
 Personal lane only: a work-lane device gets 403.
+
+## Contract v3 job calls (0.4.0)
+
+Both clients: `createJob({ ..., flow: "v3" })` (a draft; a device may create only v3 jobs, in its own lane),
+`submitJob(id)`, `setFlag(id, { kind, reason })`, `clearFlag(id, kind)`, `answerQuestion(id, answer)` (a device
+answers only `steven` questions of its lane) and `listJobs({ flag, state })`.
+Device client only: `claim({ stage: "qualifying" | "approved" })` (`claim()` with no stage is the v1 claim),
+`ask(id, text, audience?)`, `qualify(id, { handoff, brief, agent, tier, reasoning })` and
+`progress(id, { text, issue_url?, pr_url?, step?, of?, session_ref?, branch? })`.
+Person client only: `approveJob(id, note?)` and `rejectJob(id, note)`.
+v3 jobs carry `flow`, the v3 fields, `flags` and `progress`; v1 jobs keep the v1 fields only. Rules: `docs/contract.md` v3.
 
 ## Queue notes
 
