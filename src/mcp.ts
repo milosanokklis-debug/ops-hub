@@ -24,6 +24,8 @@ async function same(given: string, secret: string | undefined): Promise<boolean>
 }
 
 async function laneFor(env: Env, token: string): Promise<Lane | null> {
+  // Equal tokens could not tell the lanes apart: refuse both.
+  if (env.MCP_TOKEN_PERSONAL && env.MCP_TOKEN_PERSONAL === env.MCP_TOKEN_WORK) return null;
   const [p, w] = await Promise.all([same(token, env.MCP_TOKEN_PERSONAL), same(token, env.MCP_TOKEN_WORK)]);
   return p ? "personal" : w ? "work" : null;
 }
@@ -90,9 +92,9 @@ async function runTool(env: Env, lane: Lane, name: string, args: Record<string, 
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return toolError("unknown_tool", `unknown tool ${name}`);
   const caller: Caller = { kind: "device", actor: `mcp:${lane}`, lane };
-  const { method, path, body, base } = tool.call(args);
-  const url = new URL(`https://hub.internal${path}`);
   try {
+    const { method, path, body, base } = tool.call(args);
+    const url = new URL(`https://hub.internal${path}`);
     if (base === "person") {
       // Person-only route: check the question's job lane first.
       const row = await env.DB.prepare("SELECT j.lane FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?").bind(String(args.question_id ?? "")).first<{ lane: string }>();
@@ -107,13 +109,14 @@ async function runTool(env: Env, lane: Lane, name: string, args: Record<string, 
     return res.ok ? toolResult(data) : toolResult(data, true);
   } catch (e) {
     if (e instanceof HttpError) return toolResult({ error: e.error, detail: e.detail }, true);
+    if (e instanceof URIError) return toolError("bad_arguments", "an id is not valid text");
     throw e;
   }
 }
 
 export async function mcp(env: Env, request: Request, pathToken: string | null, body: string, now: number, waitUntil: (p: Promise<unknown>) => void): Promise<Response> {
   const auth = request.headers.get("authorization") ?? "";
-  const token = pathToken ?? (auth.startsWith("Bearer ") ? auth.slice(7).trim() : "");
+  const token = pathToken ?? (/^bearer /i.test(auth) ? auth.slice(7).trim() : "");
   const lane = await laneFor(env, token);
   if (!lane) throw new HttpError(401, "bad_proof", "bad MCP token");
   if (request.method !== "POST") throw new HttpError(405, "method_not_allowed", "POST only (no SSE stream)");
@@ -123,7 +126,9 @@ export async function mcp(env: Env, request: Request, pathToken: string | null, 
   } catch {
     return rpcError(null, -32700, "parse error");
   }
-  if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(null, -32600, "invalid request");
+  if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0") return rpcError(null, -32600, "invalid request (no batches)");
+  // A response from the client (no method) is acknowledged like a notification.
+  if (typeof msg.method !== "string") return msg.id !== undefined ? new Response(null, { status: 202 }) : rpcError(null, -32600, "invalid request");
   if (msg.id === undefined) return new Response(null, { status: 202 }); // a notification
   const p = msg.params ?? {};
   switch (msg.method) {

@@ -84,7 +84,17 @@ export async function handlePublic(c: PublicCtx): Promise<Response | null> {
   const a = /^\/p\/a\/([^/]+)$/.exec(path);
   if (a) return oneTap(c, a[1]);
   const m = /^\/p\/mcp(?:\/([^/]+))?$/.exec(path);
-  if (m) return mcp(c.env, c.request, m[1] ? decodeURIComponent(m[1]) : null, c.body, c.now, c.waitUntil);
+  if (m) {
+    let token: string | null = null;
+    if (m[1]) {
+      try {
+        token = decodeURIComponent(m[1]);
+      } catch {
+        throw new HttpError(401, "bad_proof", "bad MCP token");
+      }
+    }
+    return mcp(c.env, c.request, token, c.body, c.now, c.waitUntil);
+  }
   if (path === "/p/github") return githubHook(c.env, c.request, c.raw, c.body, c.now);
   return null;
 }
