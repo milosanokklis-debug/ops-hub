@@ -81,8 +81,9 @@ async function withQuestions(db: D1Database, rows: JobRow[]) {
   const ids = rows.map((r) => r.id);
   const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
   const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
-  const flags = await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid");
-  const progress = await byJob<{ job_id: string }>(db, v3, "id, job_id, at, actor, text, issue_url, pr_url, step, of", "job_progress", "at, rowid");
+  const none = new Map<string, never[]>();
+  const flags = v3.length ? await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid") : none;
+  const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, "id, job_id, at, actor, text, issue_url, pr_url, step, of", "job_progress", "at, rowid") : none;
   return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
 }
 
@@ -112,8 +113,8 @@ export async function oneJob(db: D1Database, id: string) {
 }
 
 /** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
-export async function jobHead(c: Ctx, id: string): Promise<{ lane: string; flow: string; state: string }> {
-  const cur = await c.env.DB.prepare("SELECT lane, flow, state FROM jobs WHERE id = ?").bind(id).first<{ lane: string; flow: string; state: string }>();
+export async function jobHead(c: Ctx, id: string): Promise<Head> {
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state FROM jobs WHERE id = ?").bind(id).first<Head>();
   if (!cur) throw notFound("no such job");
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
@@ -231,7 +232,7 @@ async function claim(c: Ctx): Promise<Response> {
     db.prepare(
       `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3
        WHERE id = (SELECT id FROM jobs j WHERE ${pick} AND j.lane = ?5 ORDER BY j.created_at, j.id LIMIT 1)
-         AND state = ?7 ${stage === "qualifying" ? "AND claimed_by IS NULL" : ""}
+         AND state = ?7
        RETURNING id`,
     ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from),
     eventFor(db, "jobs", token, meta(c, "job.claimed"), JOB_DATA),
@@ -361,6 +362,8 @@ function complete(c: Ctx): Promise<Response> {
     // Fields not given keep their value.
     const sets = ["pr_url = CASE WHEN ? THEN ? ELSE pr_url END", "note = CASE WHEN ? THEN ? ELSE note END", "lease_expires_at = NULL"];
     const binds: unknown[] = [pr !== undefined ? 1 : 0, pr ?? null, note !== undefined ? 1 : 0, note ?? null];
+    // A Qualifier cannot finish a job: building needs the owner's approval (v3.3).
+    if (result === "done" && cur.flow === "v3" && cur.state === "qualifying") throw badState("a qualifying job is qualified, not completed");
     if (result === "done") sets.push("state = 'done'");
     else {
       // v1 retries from ready; v3 retries its stage (v3.3).
@@ -372,7 +375,7 @@ function complete(c: Ctx): Promise<Response> {
   });
 }
 
-function qualify(c: Ctx): Promise<Response> {
+async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["handoff", "brief", "agent", "tier", "reasoning"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
@@ -381,18 +384,17 @@ function qualify(c: Ctx): Promise<Response> {
   const tier = oneOf(b.tier, "tier", ["opus", "sonnet"] as const);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
-  return (async () => {
-    // v3.4: never while an owner question is open.
-    const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
-    if (open) throw badState("an owner question is still open");
-    return leaseOp(c, "job.qualified", (cur) => {
-      if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
-      return {
-        set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-        binds: [handoff, brief, agent, tier, reasoning],
-      };
-    });
-  })();
+  // v3.4: never while an owner question is open (lane and existence are checked first).
+  await jobHead(c, c.params[0]);
+  const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
+  if (open) throw badState("an owner question is still open");
+  return leaseOp(c, "job.qualified", (cur) => {
+    if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
+    return {
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, reasoning],
+    };
+  });
 }
 
 function progress(c: Ctx): Promise<Response> {

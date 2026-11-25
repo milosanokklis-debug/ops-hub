@@ -445,7 +445,8 @@ Question (v3 fields):
   to `approved`. attempts goes up by one, and at 3 the job goes to `dead`. needs_answers, awaiting_approval and
   review hold no lease and never expire. A v3 retry keeps the job's open questions, progress, session_ref and branch,
   so the next session continues; done and dead close open questions as in v1.
-- `POST /queue/:id/complete`: `done` moves either stage to `done`. `failed` is a retry like an expiry: building
+- `POST /queue/:id/complete`: `done` moves a building or review job to `done` (on a qualifying job it is 409
+  bad_state: a Qualifier qualifies, it never finishes a job). `failed` is a retry like an expiry: building
   back to approved, qualifying stays qualifying, attempts + 1, dead at 3.
 - `POST /queue/:id/report` on a v3 job: `state: review` moves building to review; `state: running` means `building`
   (it moves a review job back to building under a fresh lease).
