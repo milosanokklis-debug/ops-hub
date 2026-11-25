@@ -3,9 +3,10 @@ import { errorResponse, HttpError, json, notFound } from "./http";
 import { match, type Base, type Route } from "./router";
 import { deviceRoutes } from "./routes/devices";
 import { eventRoutes } from "./routes/events";
+import { jobRoutes } from "./routes/jobs";
 import { taskRoutes } from "./routes/tasks";
 
-const routes: Route[] = [...taskRoutes, ...deviceRoutes, ...eventRoutes];
+const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes];
 
 async function health(env: Env): Promise<Response> {
   try {
