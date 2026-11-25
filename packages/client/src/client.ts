@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  CompleteInput, ConversationMessage, Device, DeviceInput, HeartbeatInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  CompleteInput, ConversationMessage, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobProgressInput, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
 } from "./types.js";
@@ -47,7 +47,16 @@ function taskCalls(send: Send) {
     upsertTask: (t: TaskInput) => send<Task>("POST", "/tasks/upsert", t),
     listTasks: (f?: TaskFilter) => send<Task[]>("GET", withQuery("/tasks", f as Query)),
     patchTask: (id: string, p: TaskPatch) => send<Task>("PATCH", `/tasks/${seg(id)}`, p),
-    listJobs: () => send<Job[]>("GET", "/jobs"),
+    /** v3.6: optional filters flag (active flag kind) and state. */
+    listJobs: (f?: JobFilter) => send<Job[]>("GET", withQuery("/jobs", f as Query)),
+    // v3: jobs (both bases)
+    /** flow v3 creates a draft; a device may create only v3 jobs in its own lane. */
+    createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
+    submitJob: (id: string) => send<Job>("POST", `/jobs/${seg(id)}/submit`),
+    setFlag: (id: string, f: FlagInput) => send<Job>("POST", `/jobs/${seg(id)}/flags`, f),
+    clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
+    /** A person answers any question; a device only steven questions of its lane (v3.5). */
+    answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
     // v2
     taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
     quickToday: () => send<QuickAnswer>("GET", "/quick/today"),
@@ -96,10 +105,18 @@ export function deviceClient(o: DeviceClientOptions) {
   };
   return {
     ...taskCalls(send),
-    /** The oldest ready job in this device's lane under a 10-minute lease, or null when there is none. */
-    claim: () => send<Job | null>("POST", "/queue/claim"),
+    /**
+     * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
+     * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
+     */
+    claim: (q?: { stage: "qualifying" | "approved" }) => send<Job | null>("POST", "/queue/claim", q),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
-    ask: (id: string, text: string) => send<Job>("POST", `/queue/${seg(id)}/ask`, { text }),
+    /** v3.5: audience owner or steven (default: owner for v1 and qualifying jobs, steven while building). */
+    ask: (id: string, text: string, audience?: "owner" | "steven") => send<Job>("POST", `/queue/${seg(id)}/ask`, audience ? { text, audience } : { text }),
+    /** v3.4: the Qualifier's handoff and brief; the job moves to awaiting_approval. */
+    qualify: (id: string, q: QualifyInput) => send<Job>("POST", `/queue/${seg(id)}/qualify`, q),
+    /** v3.8: appends to the job's progress log. */
+    progress: (id: string, p: JobProgressInput) => send<Job>("POST", `/queue/${seg(id)}/progress`, p),
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
@@ -124,8 +141,8 @@ export function personClient(o: PersonClientOptions) {
   };
   return {
     ...taskCalls(send),
-    createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
-    answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
+    approveJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/approve`, note === undefined ? {} : { note }),
+    rejectJob: (id: string, note: string) => send<Job>("POST", `/jobs/${seg(id)}/reject`, { note }),
     registerDevice: (d: DeviceInput) => send<Device>("POST", "/devices", d),
     listDevices: () => send<Device[]>("GET", "/devices"),
     /** since: an event id (later ids) or an ISO time (later events); type: one event type (v2). */

@@ -11,6 +11,8 @@ export default defineConfig(async () => {
             cloudflareTest({
               wrangler: { configPath: "./wrangler.toml" },
               miniflare: {
+                // A second, empty database for the migration test (test/v3-migration.test.ts).
+                d1Databases: ["MIG_DB"],
                 bindings: {
                   TEST_MIGRATIONS: migrations,
                   ACCESS_AUD: "test-aud",

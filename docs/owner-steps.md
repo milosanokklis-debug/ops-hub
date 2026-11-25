@@ -1,3 +1,34 @@
+# Owner steps for contract v3 (hub-jobs-v3)
+
+Only the deploy needs the owner. v3 adds no secret and no binding. Push stays off this round.
+
+## v3.1 Back up, migrate, deploy (after the PR merges)
+
+The live database has only `0001_init.sql` applied (checked 2026-11-25 on an export), so this applies 0002, 0003
+and 0004 in order. 0004 rebuilds the `jobs` and `questions` tables and keeps every row; it was run on a copy of the
+live data first (9 jobs and 3 questions kept, byte for byte, all flow v1).
+
+```bash
+cd projects/ops-hub && git switch main && git pull
+npx wrangler whoami                                                   # logged in as the owner
+npx wrangler d1 export ops-hub --remote --output ops-hub-before-v3.sql   # backup; keep it out of the repo
+npx wrangler d1 migrations apply ops-hub --remote                     # 0002, 0003, 0004
+npx wrangler deploy
+curl -s https://hub.milovonklis.cc/health                             # {"ok":true}
+```
+
+Migrate first, then deploy: the Worker running now keeps working on the v3 schema (every v1 state stays valid and
+every new column has a default), so the opsctl controller keeps claiming and completing v1 jobs throughout. Then do
+the v2 steps below that are not done yet (Access bypass for /p, secrets); v3 itself needs none of them.
+
+Rollback: redeploy the previous Worker (`git switch --detach <previous main sha> && npx wrangler deploy`); it runs on
+the v3 schema. To undo the data change too, D1 Time Travel restores the database to before the migration
+(`npx wrangler d1 time-travel restore ops-hub --timestamp <ISO time before the apply>`).
+
+## v3.2 Client 0.4.0
+Released by the builder as `client-v0.4.0` on GitHub. Callers update with
+`gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`.
+
 # Owner steps for contract v2 (hub-loops)
 
 Everything below needs the owner's accounts. The hub is built and tested with fakes for each. Until a step is done,

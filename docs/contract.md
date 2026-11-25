@@ -1,6 +1,22 @@
-# Shared contract v2 (v2.1)
+# Shared contract v3
 
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
+v3 is v2.1 (below, unchanged) plus the v3 job additions in "Contract v3: coding jobs" at the end. No v1 or v2 route,
+field or state was removed or renamed. A caller that never sends the new fields sees v2 behaviour, with these changes:
+
+| Route | v3 change | Rule |
+|---|---|---|
+| GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
+| POST /jobs | Optional `flow`; `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
+| POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
+| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane | v3.5 |
+
+Client: `@ops-hub/client` 0.4.0 has a typed call for every v3 route
+(`gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
+`npm install ./ops-hub-client-0.4.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
+
+## Contract v2 (v2.1), kept
+
 v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path or
 field changed. These v1 behaviours change or grow, one new status code included; this is the full list:
 
@@ -348,3 +364,164 @@ A hub timer runs every minute. Any job in claimed, questions or running whose le
   "(closed: the job left this run unanswered)" and a question.closed event.
 - While a question is open, POST /queue/:id/report returns 200 but leaves the job in questions.
 - Lists are bare JSON arrays. Creates return 201.
+
+## Contract v3: coding jobs
+
+The always-on controller is replaced by agents started per job on the PC of the job's lane: a Qualifier refines
+the job into a handoff and a brief, the owner approves it, and a Builder builds it. BigBossSteven answers Builder
+questions; Devops and a Watchdog keep jobs moving. The hub stores the states, flags, approvals and progress; it runs
+no model. Every rule below is lane-scoped like v1: a device sees and changes only its lane's jobs (403 otherwise),
+so work jobs only ever reach the work PC's devices.
+
+### v3.1 Two flows
+`flow` is `v1` or `v3`. A job created without `flow` is a v1 job and keeps the v1 states and routes exactly as
+before, so the opsctl controller already deployed keeps working until pc-coding replaces it. A v3 job uses the v3
+states. Existing jobs are v1 jobs; the hub never moves a job from one flow to the other.
+
+v3 states: `draft` → `qualifying` → `needs_answers` → `qualifying` → `awaiting_approval` → `approved` → `building` →
+`review` → `done`, plus `failed` and `dead`. `failed` is kept from v1 and the hub does not set it: a failed run is
+retried, then dead.
+
+| v3 state | Meaning | Who moves it on |
+|---|---|---|
+| `draft` | Created, not yet in the queue | Person or device of the lane: POST /jobs/:id/submit |
+| `qualifying` | Waiting for a Qualifier (lease_expires_at null) or held by one (lease set) | Qualifier: ask or qualify |
+| `needs_answers` | The Qualifier asked the owner; no lease | The last owner answer returns it to qualifying |
+| `awaiting_approval` | Handoff and brief stored; no lease | Person: approve or reject |
+| `approved` | Waiting for a Builder | Builder: claim {stage: approved} |
+| `building` | Held by a Builder under a lease | Builder: report, complete |
+| `review` | PR open, outside the lease timer | Builder complete, or the PR's webhook (v2.10) |
+| `done`, `dead` | Final | |
+
+v1 states read as v3 states like this (for screens that show both flows):
+
+| v1 state | Reads as | Note |
+|---|---|---|
+| `ready` | `approved` | v1 jobs need no approval |
+| `claimed` | `building` | |
+| `running` | `building` | |
+| `questions` | `building` with an open question | v1 questions go to the owner |
+| `review`, `done`, `failed`, `dead` | the same | |
+
+Creating: `POST /v1/jobs` with `flow: "v3"` creates the job in `draft`. A device may also create a v3 job, in its own
+lane only (`POST /d/v1/jobs` without `flow: "v3"` is 404, as in v1; another lane is 403); it still needs a person's approval
+before anything builds. The v1 idempotency rule holds for both flows.
+
+### v3.2 Job fields (v3)
+Every job, in both flows, carries these fields as well as the v1 ones:
+
+| Field | Type | Notes |
+|---|---|---|
+| flow | string | v1 or v3 |
+| handoff | string or null | The Qualifier's refined handoff document (markdown) |
+| brief | string or null | A short brief the website reads aloud for approval |
+| agent | string or null | The agent the Qualifier picked (e.g. builder) |
+| tier | string or null | opus or sonnet |
+| reasoning | string or null | One line on why that agent and tier |
+| decision_note | string or null | The owner's note on approve or reject |
+| session_ref | string or null | The Builder's session, so a fresh session can continue it |
+| branch | string or null | The Builder's branch |
+| last_activity_at | string or null | Hub time of the last device write on the job (v3.7) |
+| flags | Flag[] | Every flag ever set on the job, oldest first (v3.6) |
+| progress | ProgressEntry[] | The progress log, oldest first (v3.8) |
+
+Question (v3 fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| audience | string | owner or steven. v1 questions are owner |
+| answered_by | string or null | The actor that answered: `person:<email>`, `device:<id>`, `mcp:<lane>`, or `hub` for a closed question |
+
+### v3.3 Claims and leases
+`POST /d/v1/queue/claim` takes an optional body `{stage: "qualifying" | "approved"}`.
+- No body, `{}` or no stage: the v1 claim, unchanged. Only `ready` (v1) jobs are claimed, never a v3 job.
+- `stage: qualifying`: the oldest qualifying job of the lane with no holder. Its state stays `qualifying`; the lease
+  and holder are set.
+- `stage: approved`: the oldest approved job of the lane; it moves to `building` under the lease. The one-job-per-repo-
+  and-path rule counts `building` as running, for both flows' claims.
+- The v2.6 usage pause applies to every stage. A claim answers 204 when there is no job.
+- Renew, the 10-minute lease and 409 lease_lost are as in v1, for qualifying and building jobs.
+- Lease expiry (the minute timer): a held qualifying job stays `qualifying` with no holder; a building job returns
+  to `approved`. attempts goes up by one, and at 3 the job goes to `dead`. needs_answers, awaiting_approval and
+  review hold no lease and never expire. A v3 retry keeps the job's open questions, progress, session_ref and branch,
+  so the next session continues; done and dead close open questions as in v1.
+- `POST /queue/:id/complete`: `done` moves a building or review job to `done` (on a qualifying job it is 409
+  bad_state: a Qualifier qualifies, it never finishes a job). `failed` is a retry like an expiry: building
+  back to approved, qualifying stays qualifying, attempts + 1, dead at 3.
+- `POST /queue/:id/report` on a v3 job: `state: review` moves building to review; `state: running` means `building`
+  (it moves a review job back to building under a fresh lease).
+
+### v3.4 Handoff, brief and approval
+
+| Method and path | Caller | Body | Effect |
+|---|---|---|---|
+| POST /jobs/:id/submit | Both | none | draft → qualifying. 409 bad_state in any other state |
+| POST /queue/:id/qualify | Device | (holder) {handoff, brief, agent, tier: opus or sonnet, reasoning} | qualifying → awaiting_approval, lease released. 409 bad_state while an owner question is open |
+| POST /jobs/:id/approve | Person | {note?} | awaiting_approval → approved, attempts reset to 0 |
+| POST /jobs/:id/reject | Person | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
+
+handoff is 1 to 100,000 characters, brief 1 to 2,000, agent 1 to 100, reasoning 1 to 500 on one line, note 1 to
+10,000. Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 404 (person only).
+Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
+
+### v3.5 Question audiences
+`POST /queue/:id/ask` takes `{text, audience?: "owner" | "steven"}` (holder only, as in v1).
+- v1 job: audience must be owner (the default); v1 behaviour.
+- v3 qualifying job: audience owner (the default). The job moves to `needs_answers` and the lease is released.
+- v3 building or review job: the default is steven, which sets the `question` flag. audience owner is a HELPMEE:
+  it sets the `helpmee` flag. The job stays in its state and the lease is renewed.
+- Any other state is 409 bad_state; audience steven on a v1 or qualifying job is 422.
+
+`POST /questions/:id/answer` `{answer}`:
+- A person (and MCP `answer_question`) may answer any question; answered_by is the caller's actor.
+- A device (`POST /d/v1/questions/:id/answer`) may answer only `steven` questions of its own lane (403 for an owner
+  question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
+- When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
+  holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
+  cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared
+  (cleared_by is the answerer). A v1 job returns to running as in v1.
+
+### v3.6 Flags
+Flag: `{id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by}`. Kinds: `stalled` (set by the watchdog),
+`question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request). A job has at most one active
+(not cleared) flag of each kind.
+
+| Method and path | Caller | Body | Effect |
+|---|---|---|---|
+| POST /jobs/:id/flags | Both | {kind, reason: 1-2,000 chars} | Sets the flag. Already active: 200, nothing changes. Returns the Job |
+| POST /jobs/:id/flags/:kind/clear | Both | none | Clears the active flag. None active: 200, nothing changes. Returns the Job |
+
+- A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
+  devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE).
+- Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
+- An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
+- `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
+  may be combined.
+
+### v3.7 Last activity
+`last_activity_at` is set to the hub time of every device write on the job: create, submit, claim, renew, ask,
+answer, report, qualify, progress and complete. Flag writes do not count, so the watchdog's own stalled flag does not
+look like work. The watchdog reads it from `GET /d/v1/jobs`.
+
+### v3.8 Progress log
+
+| Method and path | Caller | Body | Effect |
+|---|---|---|---|
+| POST /queue/:id/progress | Device | (holder) {text, issue_url?, pr_url?, step?, of?, session_ref?, branch?} | Appends an entry; returns the Job |
+
+ProgressEntry: `{id, job_id, at, actor, text, issue_url, pr_url, step, of}`. The log is append-only.
+- The job must be held by the device: qualifying or building under a live lease, or review (409 lease_lost).
+- text is 1 to 10,000 characters; urls up to 2,000; step and of are integers 1 to 10,000 with step <= of when both
+  are given; session_ref and branch up to 500. Unknown fields are 422.
+- pr_url, session_ref and branch, when given, are also stored on the job (pr_url so the PR webhook matches it, v2.10).
+- Event `job.progress` (subject: the job id).
+
+### v3.9 Events
+Every v3 step writes an event: `job.created`, `job.submitted`, `job.claimed`, `job.renewed`, `job.asked`,
+`question.asked`, `question.answered`, `job.qualifying`, `job.qualified`, `job.approved`, `job.rejected`,
+`job.progress`, `job.reported`, `job.done`, `job.failed`, `job.lease_expired`, `flag.set`, `flag.cleared`.
+Job events carry data `{state, attempts}` after the change.
+
+### v3.10 Errors (v3)
+409 `bad_state`: the job is not in a state the route accepts. 403 `forbidden`: the caller's role may not do this
+(a device answering an owner question or clearing helpmee). Other errors as in v2.
