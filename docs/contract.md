@@ -474,7 +474,7 @@ Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
 `POST /questions/:id/answer` `{answer}`:
 - A person (and MCP `answer_question`) may answer any question; answered_by is the caller's actor.
 - A device (`POST /d/v1/questions/:id/answer`) may answer only `steven` questions of its own lane (403 for an owner
-  question or another lane); answered_by is `device:<id>`.
+  question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
 - When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
   holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
   cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared

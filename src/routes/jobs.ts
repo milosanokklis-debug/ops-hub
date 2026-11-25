@@ -22,31 +22,67 @@ export const JOB_DATA = "json_object('state', state, 'attempts', attempts)";
 const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
 type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string };
+const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
+interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
+export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
+export const STATES = ["ready", "claimed", "questions", "running", "draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead"] as const;
+
+/**
+ * Statements that set flag `kind` on job `jobId` unless one is active (v3.6), with a flag.set event.
+ * `guard` is an SQL condition (with its binds) the insert also needs, e.g. that the job update in the batch matched.
+ */
+export function setFlag(db: D1Database, jobId: string, kind: string, reason: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  const token = newToken();
+  return [
+    db.prepare(`INSERT OR IGNORE INTO job_flags (id, job_id, kind, reason, set_by, set_at, wtoken) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`)
+      .bind(crypto.randomUUID(), jobId, kind, reason.slice(0, 2000), m.actor, m.at, token, ...gb),
+    eventFor(db, "job_flags", token, { ...m, type: "flag.set" }, "json_object('job_id', job_id, 'kind', kind)"),
+  ];
+}
+
+/** Statements that clear the active flag `kind` of job `jobId` (when `guard` holds), with a flag.cleared event. */
+export function clearFlag(db: D1Database, jobId: string, kind: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  const token = newToken();
+  return [
+    db.prepare(`UPDATE job_flags SET cleared_at = ?, cleared_by = ?, wtoken = ? WHERE job_id = ? AND kind = ? AND cleared_at IS NULL AND ${guard}`)
+      .bind(m.at, m.actor, token, jobId, kind, ...gb),
+    eventFor(db, "job_flags", token, { ...m, type: "flag.cleared" }, "json_object('job_id', job_id, 'kind', kind)"),
+  ];
+}
+
 interface QuestionRow { id: string; job_id: string; text: string; answer: string | null; asked_at: string; answered_at: string | null; audience: string; answered_by: string | null }
 
 const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
-const badState = (detail: string) => new HttpError(409, "bad_state", detail);
+export const badState = (detail: string) => new HttpError(409, "bad_state", detail);
+export const forbidden = (detail: string) => new HttpError(403, "forbidden", detail);
 const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 /** Contract v3.7: device writes on a job set last_activity_at (bound value; null keeps the old one). */
-const activity = (c: Ctx) => (c.caller.kind === "device" ? iso(c.now) : null);
+const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
 
 /** The JSON of a job: the v1 shape for v1 jobs, plus the v3 fields, flags and progress for v3 jobs. */
-function shape(r: JobRow, qs: QuestionRow[]) {
+function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[]) {
   const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
   if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), questions: qs };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), questions: qs, flags };
 }
 
-/** Jobs with their questions (oldest question first), in the order given. */
+/** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
+async function byJob<T extends { job_id: string }>(db: D1Database, ids: string[], cols: string, table: string, order: string) {
+  const out = new Map<string, T[]>(ids.map((id) => [id, []]));
+  const { results } = await db.prepare(`SELECT ${cols} FROM ${table} WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY ${order}`)
+    .bind(JSON.stringify(ids)).all<T>();
+  for (const r of results) out.get(r.job_id)!.push(r);
+  return out;
+}
+
+/** Jobs with their questions (oldest question first) and, for v3 jobs, their flags, in the order given. */
 async function withQuestions(db: D1Database, rows: JobRow[]) {
   if (rows.length === 0) return [];
-  const byJob = new Map<string, QuestionRow[]>(rows.map((r) => [r.id, []]));
-  const { results } = await db
-    .prepare(`SELECT ${Q_COLS} FROM questions WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY asked_at, rowid`)
-    .bind(JSON.stringify(rows.map((r) => r.id)))
-    .all<QuestionRow>();
-  for (const q of results) byJob.get(q.job_id)!.push(q);
-  return rows.map((r) => shape(r, byJob.get(r.id)!));
+  const ids = rows.map((r) => r.id);
+  const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
+  const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
+  const flags = await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid");
+  return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? []));
 }
 
 /** Text that closes a question left open when its job leaves the run (failed, completed or lease expired). */
@@ -116,11 +152,18 @@ async function create(c: Ctx): Promise<Response> {
 }
 
 async function list(c: Ctx): Promise<Response> {
-  onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const lane = c.caller.lane;
+  const q = Object.fromEntries(c.url.searchParams);
+  onlyKeys(q, ["flag", "state"]);
+  // v3.6: filter by an active flag and by state.
+  const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
+  const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
   const { results } = await c.env.DB
-    .prepare(`SELECT ${JOB_COLS} FROM jobs WHERE ?1 IS NULL OR lane = ?1 ORDER BY created_at, id LIMIT 1000`)
-    .bind(lane)
+    .prepare(
+      `SELECT ${JOB_COLS} FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2)
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
+       ORDER BY created_at, id LIMIT 1000`,
+    )
+    .bind(c.caller.lane, state, flag)
     .all<JobRow>();
   return json(await withQuestions(c.env.DB, results));
 }
@@ -262,6 +305,15 @@ function ask(c: Ctx): Promise<Response> {
       // v3.5: the Qualifier's run ends here; the last answer puts the job back in the queue.
       return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], extra: insert("owner") };
     }
+    if (cur.state === "building" || cur.state === "review") {
+      // v3.5: a steven question raises the question flag; an owner question here is a HELPMEE.
+      const aud = audience ?? "steven";
+      return {
+        set: "lease_expires_at = ?", binds: [fresh],
+        extra: (token) => [...insert(aud)(token), ...setFlag(db, id, aud === "steven" ? "question" : "helpmee", text, meta(c, "flag.set"),
+          "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [id, token])],
+      };
+    }
     throw badState(`a ${cur.state} job cannot ask`);
   });
 }
@@ -348,8 +400,16 @@ async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT job_id FROM questions WHERE id = ?").bind(qid).first<{ job_id: string }>();
+  const q = await db.prepare("SELECT q.job_id, q.audience, j.lane, j.flow FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<{ job_id: string; audience: string; lane: string; flow: string }>();
   if (!q) throw notFound("no such question");
+  // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
+  // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
+  if (c.caller.deviceId) {
+    if (q.flow !== "v3") throw notFound();
+    if (q.lane !== c.caller.lane) throw wrongLane();
+    if (q.audience !== "steven") throw forbidden("only a person answers an owner question");
+  }
   const qtoken = newToken();
   const jtoken = newToken();
   const v3token = newToken();
@@ -373,6 +433,16 @@ async function answer(c: Ctx): Promise<Response> {
          AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`,
     ).bind(at, v3token, q.job_id, qid, qtoken, q.job_id),
     eventFor(db, "jobs", v3token, meta(c, "job.qualifying"), JOB_DATA),
+    // v3.5: the last open steven question clears the question flag; the last owner question of a build clears helpmee.
+    ...clearFlag(db, q.job_id, "question", meta(c, "flag.cleared"),
+      `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'steven')
+       AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [qid, qtoken, q.job_id]),
+    ...clearFlag(db, q.job_id, "helpmee", meta(c, "flag.cleared"),
+      `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'owner')
+       AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state IN ('building', 'review'))
+       AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
+    // v3.7: a device answer is activity on the job.
+    db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
   ]);
   if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
   return json(await oneJob(db, q.job_id));
@@ -390,5 +460,5 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/report$/, bases: ["device"], handler: report },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/complete$/, bases: ["device"], handler: complete },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/qualify$/, bases: ["device"], handler: qualify },
-  { method: "POST", pattern: /^\/questions\/([^/]+)\/answer$/, bases: ["person"], handler: answer },
+  { method: "POST", pattern: /^\/questions\/([^/]+)\/answer$/, bases: ["device", "person"], handler: answer },
 ];
