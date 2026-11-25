@@ -1,0 +1,22 @@
+name = "ops-hub"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+routes = [{ pattern = "hub.milovonklis.cc", custom_domain = true }]
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+ACCESS_TEAM_DOMAIN = "little-heart-1c6e.cloudflareaccess.com"
+# ACCESS_AUD (the main Access application's audience tag) is a Worker secret, not a var: `wrangler secret put
+# ACCESS_AUD` (docs/deploy.md). A secret survives deploys from this file; a var here would overwrite it.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ops-hub"
+# Created with `wrangler d1 create ops-hub` (docs/deploy.md).
+database_id = "c807612a-05f8-43af-87af-87a1058c305a"
+migrations_dir = "migrations"

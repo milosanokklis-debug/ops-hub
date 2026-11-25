@@ -1,0 +1,80 @@
+/**
+ * Proof for the two kinds of caller (Shared contract v1):
+ *   /d/v1/*  Ed25519 device signature over METHOD\nPATH\nTIMESTAMP\nsha256hex(body); PATH = pathname + query as sent.
+ *   /v1/*    Cloudflare Access application token in Cf-Access-Jwt-Assertion (user or service token).
+ * Every failure is 401 bad_proof.
+ */
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
+import { canonicalString, verifySignature } from "../packages/client/src/sign";
+import { HttpError } from "./http";
+
+export type Lane = "personal" | "work";
+
+export interface Caller {
+  kind: "device" | "person";
+  /** Event actor: device:<id>, person:<email> or service:<common_name>. */
+  actor: string;
+  /** The device's lane; null for a person (sees both lanes). */
+  lane: Lane | null;
+  deviceId?: string;
+}
+
+const MAX_SKEW_SEC = 60;
+const badProof = (detail: string) => new HttpError(401, "bad_proof", detail);
+
+export async function authenticateDevice(request: Request, env: Env, body: Uint8Array<ArrayBuffer>, nowMs: number): Promise<Caller> {
+  const id = request.headers.get("X-Device-Id");
+  const ts = request.headers.get("X-Timestamp");
+  const sig = request.headers.get("X-Signature");
+  if (!id || !ts || !sig) throw badProof("X-Device-Id, X-Timestamp and X-Signature are required");
+  if (!/^\d{1,12}$/.test(ts) || Math.abs(Number(ts) - nowMs / 1000) > MAX_SKEW_SEC)
+    throw badProof(`timestamp must be Unix seconds within ${MAX_SKEW_SEC} s of the hub clock`);
+  const device = await env.DB.prepare("SELECT id, lane, public_key FROM devices WHERE id = ?")
+    .bind(id)
+    .first<{ id: string; lane: Lane; public_key: string }>();
+  // One detail for unknown device and bad signature, so device ids cannot be enumerated.
+  if (!device) throw badProof("bad device signature");
+  const url = new URL(request.url);
+  const msg = await canonicalString(request.method, url.pathname + url.search, ts, body);
+  if (!(await verifySignature(device.public_key, sig, msg))) throw badProof("bad device signature");
+  return { kind: "device", actor: `device:${device.id}`, lane: device.lane, deviceId: device.id };
+}
+
+let keyGetter: JWTVerifyGetKey | null = null;
+let keyGetterTeam = "";
+
+/** Test seam: inject the Access key getter (null restores the remote JWKS of the team domain). */
+export function __setAccessKeyGetter(g: JWTVerifyGetKey | null): void {
+  keyGetter = g;
+  keyGetterTeam = g ? "*" : "";
+}
+
+export async function authenticatePerson(request: Request, env: Env): Promise<Caller> {
+  const team = env.ACCESS_TEAM_DOMAIN;
+  const aud = env.ACCESS_AUD;
+  if (!team || !aud) {
+    console.error("ACCESS_TEAM_DOMAIN / ACCESS_AUD not set: /v1 fails closed");
+    throw badProof("invalid Access token");
+  }
+  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!token) throw badProof("Cf-Access-Jwt-Assertion is required");
+  if (keyGetterTeam !== "*" && keyGetterTeam !== team) {
+    keyGetter = createRemoteJWKSet(new URL(`https://${team}/cdn-cgi/access/certs`));
+    keyGetterTeam = team;
+  }
+  let payload: Record<string, unknown>;
+  try {
+    ({ payload } = await jwtVerify(token, keyGetter!, {
+      issuer: `https://${team}`,
+      audience: aud,
+      algorithms: ["RS256"],
+      requiredClaims: ["exp"],
+    }));
+  } catch {
+    throw badProof("invalid Access token");
+  }
+  // User tokens carry email; service tokens carry an empty sub and the client id in common_name.
+  if (typeof payload.email === "string" && payload.email) return { kind: "person", actor: `person:${payload.email.toLowerCase()}`, lane: null };
+  if (typeof payload.common_name === "string" && payload.common_name) return { kind: "person", actor: `service:${payload.common_name}`, lane: null };
+  throw badProof("Access token has neither email nor common_name");
+}

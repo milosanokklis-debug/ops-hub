@@ -1,0 +1,78 @@
+# Deploy
+
+The hub is one Worker (`ops-hub`) with one D1 database (`ops-hub`), served at https://hub.milovonklis.cc.
+wrangler must be logged in (`npx wrangler whoami`). Its OAuth login has no Access scope, so the Access
+applications are made in the dashboard (below).
+
+## First deploy (done 2026-11-24)
+
+```bash
+npx wrangler d1 create ops-hub            # put the database_id in wrangler.toml
+npx wrangler d1 migrations apply ops-hub --remote
+npx wrangler deploy                       # custom domain hub.milovonklis.cc, cron * * * * *
+curl -s https://hub.milovonklis.cc/health # {"ok":true}
+```
+
+## Later deploys
+
+```bash
+npm test
+npx wrangler d1 migrations apply ops-hub --remote   # only when migrations/ changed
+npx wrangler deploy
+```
+
+## Cloudflare Access (dashboard, one time)
+
+Path-level bypass is done with separate Access applications, one per path. The more specific path wins and
+inherits nothing from the main application. All three are new; the calendar planner's application is not reused.
+
+Zero Trust dashboard (one.dash.cloudflare.com), team `little-heart-1c6e`:
+
+1. Google sign-in. Settings → Authentication → Login methods. If Google is not listed, Add new → Google and
+   follow the page (OAuth client id and secret from Google Cloud). Skip if it is already there.
+2. Service token for the smoke checks. Access → Service auth → Service Tokens → Create Service Token.
+   Name `ops-hub-smoke`, duration as you like. Copy the Client ID and Client Secret now (the secret is shown
+   once). Keep them out of the repo.
+3. Main application. Access → Applications → Add an application → Self-hosted.
+   - Name `ops-hub`. Public hostname: subdomain `hub`, domain `milovonklis.cc`, path empty.
+   - Login methods: Google only (untick the others, such as One-time PIN).
+   - Policy 1: name `owner`, action Allow, Include → Emails → your school address.
+   - Policy 2: name `smoke`, action Service Auth, Include → Service Token → `ops-hub-smoke`.
+   - Save. Open the application again and copy the **Application Audience (AUD) Tag** (Overview tab).
+4. Device lane. Add an application → Self-hosted. Name `ops-hub devices`, hostname `hub` . `milovonklis.cc`,
+   path `d/v1`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
+   Requests here carry a device signature, which the Worker checks. An app path covers its subpaths
+   (/d/v1/jobs); smoke check 2 fails with a redirect if it does not.
+5. Health. Add an application → Self-hosted. Name `ops-hub health`, hostname `hub` . `milovonklis.cc`,
+   path `health`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
+
+Then store the AUD tag as a Worker secret (done 2026-11-24). It is an identifier rather than a credential, but
+as a secret it stays out of the repo (the secret scanner flags it) and survives every deploy:
+
+```bash
+npx wrangler secret put ACCESS_AUD   # paste the AUD tag when asked
+```
+
+Until `ACCESS_AUD` is set the Worker refuses every /v1 request.
+
+## Live checks
+
+```bash
+npm run build -w packages/client
+OPS_HUB_ACCESS_CLIENT_ID=<id> OPS_HUB_ACCESS_CLIENT_SECRET=<secret> node scripts/smoke.mjs | tee smoke-$(date +%F).log
+```
+
+Keep the log for the report (smoke-*.log is gitignored). It runs the brief's Done-when checks against the live hub and prints PASS/FAIL per check. The lease check waits
+up to 12 minutes for the cron (`--skip-lease` skips it). It registers three throwaway devices named
+`smoke-<lane>-<run>` (their keys exist only in memory) and leaves its jobs done or dead under repo `smoke/ops-hub`.
+It refuses to run while a real work job is ready, because it claims from the work lane. Run it only while no
+work-lane agent is polling the queue: such an agent could claim a smoke job. A failed run can leave a smoke job
+claimed; wait 11 minutes (the lease timer) before the next run, which clears ready smoke jobs itself.
+
+The client check from an empty folder:
+
+```bash
+gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.1.1.tgz
+npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
+```
