@@ -126,6 +126,18 @@ describe("upsert status rule (v2.1)", () => {
   });
 });
 
+describe("upsert status rule (v2.1), closed to closed", () => {
+  it("AC-3.4 a feed may still move a task between done and dropped", async () => {
+    const d = await makeDevice("personal");
+    const body = task({ status: "dropped" });
+    await deviceCall(d, "POST", "/tasks/upsert", body);
+    const done = (await (await deviceCall(d, "POST", "/tasks/upsert", { ...body, status: "done" })).json()) as { status: string };
+    expect(done.status).toBe("done");
+    const dropped = (await (await deviceCall(d, "POST", "/tasks/upsert", { ...body, status: "dropped" })).json()) as { status: string };
+    expect(dropped.status).toBe("dropped");
+  });
+});
+
 describe("events type filter", () => {
   it("AC-3.5 GET /events?type= returns only that type", async () => {
     const d = await makeDevice("personal");
@@ -135,6 +147,8 @@ describe("events type filter", () => {
     expect(r.status).toBe(200);
     const evs = (await r.json()) as { type: string }[];
     expect(evs.length).toBeGreaterThan(0);
+    const all = (await (await personCall("GET", "/events")).json()) as { type: string }[];
+    expect(all.some((e) => e.type !== "task.upserted")).toBe(true);
     expect(evs.every((e) => e.type === "task.upserted")).toBe(true);
     const s = (await (await personCall("GET", "/events?type=settings.changed&since=0")).json()) as { type: string }[];
     expect(s.length).toBeGreaterThan(0);
