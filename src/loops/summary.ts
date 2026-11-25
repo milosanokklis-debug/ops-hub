@@ -52,19 +52,17 @@ export async function morningSummary(env: Env, nowMs: number): Promise<void> {
   const s = await loadSettings(db);
   const date = dueDate(s, s.summary_time, nowMs);
   if (!date || !(await claimRun(db, `summary:${date}`, iso(nowMs)))) return;
+  const title = "Morning summary";
+  let body: string;
   try {
-    await runSummary(env, db, s, date, nowMs);
+    body = await buildSummary(db, s, nowMs);
+    await db.batch(enqueue(db, { kind: "summary", dedupe_key: `summary:${date}@${iso(nowMs)}`, title, body }, nowMs));
   } catch (e) {
-    // A failed run does not use up the day: the next tick tries again.
+    // Nothing was queued, so the day is not used up: the next tick tries again.
     await releaseRun(db, `summary:${date}`);
     throw e;
   }
-}
-
-async function runSummary(env: Env, db: D1Database, s: Settings, date: string, nowMs: number): Promise<void> {
-  const body = await buildSummary(db, s, nowMs);
-  const title = "Morning summary";
-  await db.batch(enqueue(db, { kind: "summary", dedupe_key: `summary:${date}@${iso(nowMs)}`, title, body }, nowMs));
+  // The push is queued; from here on a failure never frees the day (that would send a second push).
   const r = await sendEmail(env, s.email_to, `${title} ${date}`, body, nowMs);
   const type = r === "sent" ? "email.sent" : r.startsWith("skipped") ? "email.skipped" : "email.failed";
   await eventDirect(db, `summary:${date}`, { at: iso(nowMs), actor: "hub", type }, { result: r }).run();

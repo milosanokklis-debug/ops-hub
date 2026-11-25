@@ -23,7 +23,7 @@ async function runCheckin(env: Env, db: D1Database, s: Settings, date: string, n
   const { results } = await db.prepare(
     `SELECT i.notification_id, i.task_id, t.title, t.status FROM notification_items i
        JOIN notifications n ON n.id = i.notification_id JOIN tasks t ON t.id = i.task_id
-     WHERE n.kind = 'progress' AND n.state = 'sent' AND i.answer IS NULL AND i.rolled_at IS NULL ORDER BY n.created_at, i.rowid`,
+     WHERE n.kind = 'progress' AND n.state = 'sent' AND (i.answer IS NULL OR i.answer = 'not_started') AND i.rolled_at IS NULL ORDER BY n.created_at, i.rowid`,
   ).all<{ notification_id: string; task_id: string; title: string; status: string }>();
   if (results.length === 0) return;
   const now = iso(nowMs);
