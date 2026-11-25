@@ -105,7 +105,8 @@ async function call(args: string[], io: Io, cfg: Config, base: string | undefine
   const p = pathArg.startsWith("/") ? pathArg : `/${pathArg}`;
   const headers: Record<string, string> = {};
   let path: string;
-  if (p === "/health" || p.startsWith("/v1/")) {
+  const pathname = p.split("?")[0];
+  if (pathname === "/health" || p.startsWith("/v1/")) {
     path = p;
     if (p.startsWith("/v1/") && io.env.CF_ACCESS_CLIENT_ID) {
       headers["CF-Access-Client-Id"] = io.env.CF_ACCESS_CLIENT_ID;

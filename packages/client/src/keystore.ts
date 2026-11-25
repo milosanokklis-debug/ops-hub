@@ -22,7 +22,8 @@ const has = (cmd: string) => spawnSync("sh", ["-c", `command -v ${cmd}`], { stdi
 type Store = "macos" | "secret-tool" | "file";
 
 function pick(env: Env): Store {
-  const want = env.OPS_HUB_KEY_STORE ?? "auto";
+  const want = env.OPS_HUB_KEY_STORE || "auto";
+  if (!["auto", "file", "keychain"].includes(want)) throw new Error(`OPS_HUB_KEY_STORE must be auto, file or keychain, not ${want}`);
   if (want === "file") return "file";
   if (process.platform === "darwin" && has("security")) return "macos";
   if (process.platform === "linux" && has("secret-tool")) return "secret-tool";
@@ -33,16 +34,21 @@ function pick(env: Env): Store {
 /** Stores the key and returns a description of where. */
 export function saveKey(privateKey: string, env: Env): string {
   const store = pick(env);
+  const forced = env.OPS_HUB_KEY_STORE === "keychain";
   if (store === "macos") {
-    const r = spawnSync("security", ["add-generic-password", "-U", "-s", SERVICE, "-a", ACCOUNT, "-w", privateKey], { stdio: "ignore" });
-    if (r.status !== 0) throw new Error("security add-generic-password failed");
-    return `macOS Keychain (service ${SERVICE}, account ${ACCOUNT})`;
+    // `security -i` reads the command from stdin, so the key never appears in argv / ps.
+    const r = spawnSync("security", ["-i"], { input: `add-generic-password -U -s ${SERVICE} -a ${ACCOUNT} -w ${privateKey}\n`, stdio: ["pipe", "ignore", "ignore"] });
+    if (r.status === 0) return `macOS Keychain (service ${SERVICE}, account ${ACCOUNT})`;
+    if (forced) throw new Error("security add-generic-password failed");
+  } else if (store === "secret-tool") {
+    const r = spawnSync("secret-tool", ["store", "--label", "ops-hub device key", "service", SERVICE, "account", ACCOUNT], { input: privateKey, stdio: ["pipe", "ignore", "ignore"] });
+    if (r.status === 0) return `Secret Service (service=${SERVICE} account=${ACCOUNT})`;
+    if (forced) throw new Error("secret-tool store failed");
   }
-  if (store === "secret-tool") {
-    const r = spawnSync("secret-tool", ["store", "--label", "ops-hub device key", "service", SERVICE, "account", ACCOUNT], { input: privateKey });
-    if (r.status !== 0) throw new Error("secret-tool store failed");
-    return `Secret Service (service=${SERVICE} account=${ACCOUNT})`;
-  }
+  return saveFile(privateKey, env);
+}
+
+function saveFile(privateKey: string, env: Env): string {
   const dir = configDir(env);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, ACCOUNT);
@@ -55,12 +61,12 @@ export function loadKey(env: Env): string | null {
   const store = pick(env);
   if (store === "macos") {
     const r = spawnSync("security", ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"], { encoding: "utf8" });
-    return r.status === 0 ? r.stdout.trim() : null;
-  }
-  if (store === "secret-tool") {
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+  } else if (store === "secret-tool") {
     const r = spawnSync("secret-tool", ["lookup", "service", SERVICE, "account", ACCOUNT], { encoding: "utf8" });
-    return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
   }
+  // auto mode may have fallen back to the file when the keychain was unusable
   const file = join(configDir(env), ACCOUNT);
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }

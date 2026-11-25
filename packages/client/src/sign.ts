@@ -8,7 +8,7 @@
 const ED25519 = { name: "Ed25519" } as const;
 const enc = new TextEncoder();
 
-const toBytes = (b: string | Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => (typeof b === "string" ? enc.encode(b) : b);
+const toBytes = (b: string | Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => (typeof b === "string" ? (enc.encode(b) as Uint8Array<ArrayBuffer>) : b);
 
 export function toBase64(bytes: ArrayBuffer | Uint8Array): string {
   const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -37,7 +37,7 @@ export async function canonicalString(method: string, path: string, timestamp: n
 export async function generateDeviceKeys(): Promise<{ publicKey: string; privateKey: string }> {
   const pair = (await crypto.subtle.generateKey(ED25519, true, ["sign", "verify"])) as CryptoKeyPair;
   return {
-    publicKey: toBase64(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    publicKey: toBase64((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer),
     privateKey: toBase64((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer),
   };
 }

@@ -26,7 +26,9 @@ async function parse<T>(res: Response): Promise<T> {
   if (res.status === 204) return null as T;
   const text = await res.text();
   let body: unknown = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  let parsed = true;
+  try { body = text ? JSON.parse(text) : null; } catch { parsed = false; }
+  if (res.ok && !parsed) throw new HubError(res.status, "bad_response", `expected JSON, got: ${text.slice(0, 200)}`);
   if (!res.ok) {
     const b = (body ?? {}) as { error?: string; detail?: string };
     throw new HubError(res.status, b.error ?? "http_error", b.detail ?? (text.slice(0, 200) || res.statusText));
