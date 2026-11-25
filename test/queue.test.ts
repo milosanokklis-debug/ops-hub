@@ -217,6 +217,21 @@ describe("queue", () => {
     expect((await post(d, f.id, "complete", { result: "maybe" })).status).toBe(422);
   });
 
+  it("AC-6.7 a failed run closes the job's open questions, so the next run can report", async () => {
+    const d = await makeDevice("work");
+    const job = await createJob();
+    await claim(d);
+    const q = ((await (await post(d, job.id, "ask", { text: "?" })).json()) as Job).questions[0];
+    const failed = (await (await post(d, job.id, "complete", { result: "failed" })).json()) as Job;
+    expect(failed.state).toBe("ready");
+    expect(failed.questions[0].id).toBe(q.id);
+    expect(failed.questions[0].answer).toBeTruthy();
+    expect(failed.questions[0].answered_at).not.toBeNull();
+    expect(await events(q.id)).toBe(2);
+    await claim(d);
+    expect(((await (await post(d, job.id, "report", { note: "n", state: "review" })).json()) as Job).state).toBe("review");
+  });
+
   it("AC-6.8 a personal device gets 403 on a work job and never claims another lane's job", async () => {
     const [w, p] = [await makeDevice("work"), await makeDevice("personal")];
     const job = await createJob({ lane: "work" });

@@ -77,6 +77,26 @@ describe("lease timer", () => {
     for (const id of [review, done, live]) expect(await events(id)).toBe(1);
   });
 
+  it("AC-7.2 an expiry closes the job's open questions, so the next holder can report and answers do not hang", async () => {
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE state = 'ready'").run();
+    const d = await makeDevice("work");
+    const job = await createJob();
+    const t = Date.now();
+    await deviceCall(d, "POST", "/queue/claim");
+    const asked = (await (await deviceCall(d, "POST", `/queue/${job.id}/ask`, { text: "Which branch?" })).json()) as Job & { questions: { id: string }[] };
+    const qid = asked.questions[0].id;
+    await tick(t + 11 * MIN);
+    const q = await env.DB.prepare("SELECT answer, answered_at FROM questions WHERE id = ?").bind(qid).first<{ answer: string | null; answered_at: string | null }>();
+    expect(q?.answer).toBeTruthy();
+    expect(q?.answered_at).toBeTruthy();
+    expect(await events(qid)).toBe(2);
+    expect((await personCall("POST", `/questions/${qid}/answer`, { answer: "late" })).status).toBe(422);
+    const again = (await (await deviceCall(d, "POST", "/queue/claim")).json()) as Job;
+    expect(again.id).toBe(job.id);
+    const r = (await (await deviceCall(d, "POST", `/queue/${job.id}/report`, { note: "PR open", state: "review" })).json()) as Job;
+    expect(r.state).toBe("review");
+  });
+
   it("AC-7.3 an expiry that brings attempts to 3 sends the job to dead", async () => {
     const t = Date.now();
     const id = await seedJob("running", t - MIN, 2);
