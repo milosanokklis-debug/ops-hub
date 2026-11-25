@@ -6,7 +6,7 @@ import { applyProgress, parseProgress } from "../progress";
 import { badBody, onlyKeys } from "../validate";
 import { decideProposal } from "./proposals";
 
-export interface PublicCtx { env: Env; request: Request; url: URL; body: string; now: number; waitUntil: (p: Promise<unknown>) => void }
+export interface PublicCtx { env: Env; request: Request; url: URL; raw: Uint8Array<ArrayBuffer>; body: string; now: number; waitUntil: (p: Promise<unknown>) => void }
 
 const badLink = () => new HttpError(401, "bad_proof", "bad or expired link");
 const methodNotAllowed = () => new HttpError(405, "method_not_allowed", "this route does not take that method");
@@ -82,6 +82,6 @@ export async function handlePublic(c: PublicCtx): Promise<Response | null> {
   const path = c.url.pathname;
   const a = /^\/p\/a\/([^/]+)$/.exec(path);
   if (a) return oneTap(c, a[1]);
-  if (path === "/p/github") return githubHook(c.env, c.request, c.body, c.now);
+  if (path === "/p/github") return githubHook(c.env, c.request, c.raw, c.body, c.now);
   return null;
 }

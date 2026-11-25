@@ -288,7 +288,9 @@ A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
 time; unset or empty secret is 401 for every call), stores the
 delivery once per `X-GitHub-Delivery`, answers 202, and processes it in the timer. A `pull_request` event with action
 `closed` and `merged: true` marks every job whose pr_url equals the PR's html_url, and is not done or dead, done
-(actor `github`), in either lane. A closed but unmerged PR changes nothing.
+(actor `github`), in either lane. A closed but unmerged PR changes nothing. Other event types get 202 and are not
+stored. The delivery id is not signed, so a replayed signed body with a new id is processed again; that is harmless
+because marking a done job done changes nothing. Callers set pr_url to the PR's exact html_url.
 
 ### v2.11 MCP endpoint
 `POST /p/mcp` with `Authorization: Bearer <token>`, or `POST /p/mcp/<token>` for clients that take only a URL.

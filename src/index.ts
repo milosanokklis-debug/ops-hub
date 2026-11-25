@@ -36,7 +36,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   const body = new TextDecoder().decode(raw);
   const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
   if (url.pathname.startsWith("/p/")) {
-    const res = await handlePublic({ env, request, url, body, now, waitUntil });
+    const res = await handlePublic({ env, request, url, raw, body, now, waitUntil });
     if (res) return res;
     throw notFound();
   }
