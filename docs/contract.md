@@ -404,7 +404,7 @@ v1 states read as v3 states like this (for screens that show both flows):
 | `review`, `done`, `failed`, `dead` | the same | |
 
 Creating: `POST /v1/jobs` with `flow: "v3"` creates the job in `draft`. A device may also create a v3 job, in its own
-lane only (`POST /d/v1/jobs` without `flow: "v3"` is 422; another lane is 403); it still needs a person's approval
+lane only (`POST /d/v1/jobs` without `flow: "v3"` is 404, as in v1; another lane is 403); it still needs a person's approval
 before anything builds. The v1 idempotency rule holds for both flows.
 
 ### v3.2 Job fields (v3)
