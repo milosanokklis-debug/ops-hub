@@ -178,7 +178,7 @@ describe("quick answers", () => {
     const all = (await (await personCall("GET", "/quick/due")).json()) as { text: string };
     expect(all.text).toBe("Due in the next 48 hours: 3.");
 
-    await personCall("PUT", "/schedule", { from, to, blocks: [], events: [] });
+    await env.DB.prepare("DELETE FROM blocks").run(); // other tests' future blocks too
     const none = (await (await deviceCall(d, "GET", "/quick/next")).json()) as { text: string; items: unknown[] };
     expect(none).toEqual({ text: "Nothing scheduled next.", items: [] });
   });
