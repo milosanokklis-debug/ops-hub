@@ -23,9 +23,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
   else if (url.pathname.startsWith("/v1/")) [base, path] = ["person", url.pathname.slice(3)];
   else throw notFound();
   const now = Date.now();
-  const body = await request.text();
+  // The signature covers the raw bytes; handlers get the decoded text.
+  const raw = new Uint8Array(await request.arrayBuffer());
+  const body = new TextDecoder().decode(raw);
   // Proof first, so unknown routes reveal nothing to unauthenticated callers.
-  const caller = base === "device" ? await authenticateDevice(request, env, body, now) : await authenticatePerson(request, env);
+  const caller = base === "device" ? await authenticateDevice(request, env, raw, now) : await authenticatePerson(request, env);
   const m = match(routes, base, request.method, path);
   if (!m) throw notFound();
   return m.route.handler({ env, caller, body, url, params: m.params, now });

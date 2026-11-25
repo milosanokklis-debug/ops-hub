@@ -22,7 +22,7 @@ export interface Caller {
 const MAX_SKEW_SEC = 60;
 const badProof = (detail: string) => new HttpError(401, "bad_proof", detail);
 
-export async function authenticateDevice(request: Request, env: Env, body: string, nowMs: number): Promise<Caller> {
+export async function authenticateDevice(request: Request, env: Env, body: Uint8Array<ArrayBuffer>, nowMs: number): Promise<Caller> {
   const id = request.headers.get("X-Device-Id");
   const ts = request.headers.get("X-Timestamp");
   const sig = request.headers.get("X-Signature");
@@ -32,10 +32,11 @@ export async function authenticateDevice(request: Request, env: Env, body: strin
   const device = await env.DB.prepare("SELECT id, lane, public_key FROM devices WHERE id = ?")
     .bind(id)
     .first<{ id: string; lane: Lane; public_key: string }>();
-  if (!device) throw badProof("unknown device");
+  // One detail for unknown device and bad signature, so device ids cannot be enumerated.
+  if (!device) throw badProof("bad device signature");
   const url = new URL(request.url);
   const msg = await canonicalString(request.method, url.pathname + url.search, ts, body);
-  if (!(await verifySignature(device.public_key, sig, msg))) throw badProof("bad signature");
+  if (!(await verifySignature(device.public_key, sig, msg))) throw badProof("bad device signature");
   return { kind: "device", actor: `device:${device.id}`, lane: device.lane, deviceId: device.id };
 }
 
@@ -51,7 +52,10 @@ export function __setAccessKeyGetter(g: JWTVerifyGetKey | null): void {
 export async function authenticatePerson(request: Request, env: Env): Promise<Caller> {
   const team = env.ACCESS_TEAM_DOMAIN;
   const aud = env.ACCESS_AUD;
-  if (!team || !aud) throw badProof("Access is not configured on the hub (fail closed)");
+  if (!team || !aud) {
+    console.error("ACCESS_TEAM_DOMAIN / ACCESS_AUD not set: /v1 fails closed");
+    throw badProof("invalid Access token");
+  }
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!token) throw badProof("Cf-Access-Jwt-Assertion is required");
   if (keyGetterTeam !== "*" && keyGetterTeam !== team) {
