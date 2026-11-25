@@ -1,5 +1,6 @@
 import { authenticateDevice, authenticatePerson } from "./auth";
 import { errorResponse, HttpError, json, notFound } from "./http";
+import { expireLeases } from "./lease";
 import { match, type Base, type Route } from "./router";
 import { deviceRoutes } from "./routes/devices";
 import { eventRoutes } from "./routes/events";
@@ -45,5 +46,8 @@ export default {
       console.error("unhandled", e);
       return json({ error: "internal", detail: "unexpected error" }, 500);
     }
+  },
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await expireLeases(env.DB, controller.scheduledTime);
   },
 } satisfies ExportedHandler<Env>;
