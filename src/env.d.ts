@@ -4,4 +4,23 @@ interface Env {
   ACCESS_TEAM_DOMAIN: string;
   /** Audience tag of the main Access application (a Worker secret); unset or empty means /v1 fails closed. */
   ACCESS_AUD: string;
+  // ---- contract v2 (Worker secrets unless noted; each feature fails closed or skips when unset) ----
+  /** HMAC key for one-tap links (/p/a). */
+  LINK_SECRET?: string;
+  /** HMAC key for the optional replan POST. */
+  REPLAN_SECRET?: string;
+  /** GitHub webhook secret (/p/github). */
+  GITHUB_WEBHOOK_SECRET?: string;
+  /** Per-lane MCP tokens (/p/mcp). */
+  MCP_TOKEN_PERSONAL?: string;
+  MCP_TOKEN_WORK?: string;
+  /** Firebase service account JSON for FCM HTTP v1. */
+  FCM_SERVICE_ACCOUNT?: string;
+  /** Public base URL for links (var), e.g. https://hub.milovonklis.cc */
+  PUBLIC_BASE_URL?: string;
+  /** Sender address for the summary email (var) and the send_email binding. */
+  EMAIL_FROM?: string;
+  MAIL?: SendEmail;
+  /** R2 bucket for the nightly export. */
+  BACKUP?: R2Bucket;
 }

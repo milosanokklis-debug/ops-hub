@@ -72,7 +72,22 @@ claimed; wait 11 minutes (the lease timer) before the next run, which clears rea
 The client check from an empty folder:
 
 ```bash
-gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.1.tgz
+gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.2.0.tgz
 npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
 ```
+
+## Contract v2 (hub-loops)
+
+```bash
+npm test
+npx wrangler d1 migrations apply ops-hub --remote   # adds migrations/0002_loops.sql (new tables only)
+npx wrangler deploy
+```
+
+Then do the owner steps in [owner-steps.md](owner-steps.md): each feature waits for its secret or binding and says
+so (an event, or `last_error` on a notification) until then. Nothing in v1 changes behaviour before they are done,
+except the changes listed in the table at the top of docs/contract.md.
+
+Rollback: 0002 only adds tables, so the v1 Worker runs on the v2 database. To go back, redeploy the previous
+commit (`git switch --detach 4e0c8ab && npx wrangler deploy`). The new tables can stay; dropping them is not needed.

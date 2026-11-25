@@ -12,6 +12,8 @@ export interface Ctx {
   params: string[];
   /** Hub clock, ms since epoch. */
   now: number;
+  /** Runs background work after the response (replan POSTs). */
+  waitUntil: (p: Promise<unknown>) => void;
 }
 
 export interface Route {

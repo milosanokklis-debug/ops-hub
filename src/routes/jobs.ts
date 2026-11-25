@@ -1,8 +1,10 @@
+import { iso } from "../time";
 import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
 export const LEASE_MS = 10 * 60 * 1000;
@@ -18,7 +20,6 @@ interface JobRow { id: string; lane: string; repo: string; path: string; title: 
 interface QuestionRow { id: string; job_id: string; text: string; answer: string | null; asked_at: string; answered_at: string | null }
 
 const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
-const iso = (ms: number) => new Date(ms).toISOString();
 const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 
 /** Jobs with their questions (oldest question first), in the order given. */
@@ -95,6 +96,8 @@ async function list(c: Ctx): Promise<Response> {
 
 async function claim(c: Ctx): Promise<Response> {
   const db = c.env.DB;
+  // v2.6: coding jobs pause while the lane is near its usage limit.
+  if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
   const token = newToken();
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
@@ -167,17 +170,20 @@ function ask(c: Ctx): Promise<Response> {
 
 function report(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["note", "state"]);
+  onlyKeys(b, ["note", "state", "pr_url"]);
   const note = reqStr(b.note, "note", 10_000);
+  // v2: report may set pr_url, so a job in review can be matched when its PR merges.
+  const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
   const state = b.state === undefined ? null : oneOf(b.state, "state", ["running", "review"] as const);
   // A job with an open question stays in questions (an answer moves it on). Leaving review starts a fresh lease,
   // since the timer does not watch review jobs. SET reads the old row values.
   const sets = [
     "note = ?",
+    "pr_url = CASE WHEN ? THEN ? ELSE pr_url END",
     "state = CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = jobs.id AND answer IS NULL) THEN ? ELSE state END",
     "lease_expires_at = CASE WHEN state = 'review' AND ? = 'running' THEN ? ELSE lease_expires_at END",
   ];
-  return leaseOp(c, "job.reported", sets.join(", "), [note, state, state, state, iso(c.now + LEASE_MS)]);
+  return leaseOp(c, "job.reported", sets.join(", "), [note, pr !== undefined ? 1 : 0, pr ?? null, state, state, state, iso(c.now + LEASE_MS)]);
 }
 
 function complete(c: Ctx): Promise<Response> {

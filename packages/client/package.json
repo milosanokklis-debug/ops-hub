@@ -1,8 +1,8 @@
 {
   "name": "@ops-hub/client",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
-  "description": "Typed client, request signing and CLI for the ops-hub Shared contract v1",
+  "description": "Typed client, request signing and CLI for the ops-hub Shared contract v2",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

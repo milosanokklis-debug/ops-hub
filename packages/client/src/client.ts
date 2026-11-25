@@ -1,5 +1,9 @@
 import { importPrivateKey, signRequest } from "./sign.js";
-import type { CompleteInput, Device, DeviceInput, HeartbeatInput, HubEvent, Job, JobInput, Question, ReportInput, Task, TaskFilter, TaskInput, TaskPatch } from "./types.js";
+import type {
+  CompleteInput, Device, DeviceInput, HeartbeatInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, ProgressInput, Proposal,
+  ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
+  Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
+} from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
 export class HubError extends Error {
@@ -44,6 +48,23 @@ function taskCalls(send: Send) {
     listTasks: (f?: TaskFilter) => send<Task[]>("GET", withQuery("/tasks", f as Query)),
     patchTask: (id: string, p: TaskPatch) => send<Task>("PATCH", `/tasks/${seg(id)}`, p),
     listJobs: () => send<Job[]>("GET", "/jobs"),
+    // v2
+    taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
+    quickToday: () => send<QuickAnswer>("GET", "/quick/today"),
+    quickNext: () => send<QuickAnswer>("GET", "/quick/next"),
+    quickDue: () => send<QuickAnswer>("GET", "/quick/due"),
+    intake: () => send<IntakeSource[]>("GET", "/intake"),
+    registerPush: (p: PushRegisterInput) => send<PushToken>("POST", "/push/register", p),
+    unregisterPush: (token: string) => send<{ ok: true }>("POST", "/push/unregister", { token }),
+    getSettings: () => send<Settings>("GET", "/settings"),
+    /** A device sets its own lane; a person gives lane. */
+    setUsage: (u: UsageInput) => send<UsageState>("PUT", "/usage", u),
+    getUsage: () => send<UsageState[]>("GET", "/usage"),
+    getSchedule: (q: { from: string; to: string }) => send<Schedule>("GET", withQuery("/schedule", q)),
+    createProposal: (p: ProposalInput) => send<Proposal>("POST", "/proposals", p),
+    listProposals: (q?: { state?: ProposalState }) => send<Proposal[]>("GET", withQuery("/proposals", q)),
+    listNotifications: (q?: { since?: string; state?: HubNotification["state"] }) => send<HubNotification[]>("GET", withQuery("/notifications", q)),
+    getNotification: (id: string) => send<HubNotification>("GET", `/notifications/${seg(id)}`),
   };
 }
 
@@ -102,8 +123,11 @@ export function personClient(o: PersonClientOptions) {
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
     registerDevice: (d: DeviceInput) => send<Device>("POST", "/devices", d),
     listDevices: () => send<Device[]>("GET", "/devices"),
-    /** since: an event id (later ids) or an ISO time (later events). */
-    listEvents: (q?: { since?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
+    /** since: an event id (later ids) or an ISO time (later events); type: one event type (v2). */
+    listEvents: (q?: { since?: string; type?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
+    putSettings: (s: Partial<Settings>) => send<Settings>("PUT", "/settings", s),
+    putSchedule: (s: ScheduleInput) => send<ScheduleSynced>("PUT", "/schedule", s),
+    decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
   };
 }
 

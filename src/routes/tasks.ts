@@ -1,20 +1,23 @@
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
+import { requestReplan } from "../replan";
 import { badBody, bool, int, isoTime, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+
+const REPLAN_DUE_MS = 72 * 3_600_000;
 
 const SOURCES = ["canvas", "gmail", "scholarship", "manual"] as const;
 const KINDS = ["homework", "email", "application", "personal"] as const;
 const STATUSES = ["open", "in_progress", "done", "dropped"] as const;
-const COLS = "id, source, source_id, lane, kind, title, url, due_at, estimate_min, status, important, meta";
+export const COLS = "id, source, source_id, lane, kind, title, url, due_at, estimate_min, status, important, meta";
 
-interface TaskRow { id: string; source: string; source_id: string; lane: string; kind: string; title: string; url: string | null; due_at: string | null; estimate_min: number | null; status: string; important: number; meta: string }
+export interface TaskRow { id: string; source: string; source_id: string; lane: string; kind: string; title: string; url: string | null; due_at: string | null; estimate_min: number | null; status: string; important: number; meta: string }
 
 export const toTask = (r: TaskRow) => ({ ...r, important: r.important === 1, meta: JSON.parse(r.meta) as Record<string, unknown> });
 
 export const wrongLane = () => new HttpError(403, "wrong_lane", "this device's lane does not match");
 
-function checkLane(c: Ctx, lane: string) {
+export function checkLane(c: Ctx, lane: string) {
   if (c.caller.lane && c.caller.lane !== lane) throw wrongLane();
 }
 
@@ -46,14 +49,15 @@ function parseTask(b: Record<string, unknown>) {
   };
 }
 
+/** v2.1: an upsert never moves a done or dropped task back to open or in_progress. */
+const KEEP_CLOSED = "CASE WHEN tasks.status IN ('done', 'dropped') AND excluded.status IN ('open', 'in_progress') THEN tasks.status ELSE excluded.status END";
+
 async function upsert(c: Ctx): Promise<Response> {
   const t = parseTask(jsonBody(c));
   checkLane(c, t.lane);
   const db = c.env.DB;
-  if (c.caller.lane) {
-    const existing = await db.prepare("SELECT lane FROM tasks WHERE source = ? AND source_id = ?").bind(t.source, t.source_id).first<{ lane: string }>();
-    if (existing) checkLane(c, existing.lane);
-  }
+  const existing = await db.prepare("SELECT lane, estimate_min FROM tasks WHERE source = ? AND source_id = ?").bind(t.source, t.source_id).first<{ lane: string; estimate_min: number | null }>();
+  if (existing) checkLane(c, existing.lane);
   const at = new Date(c.now).toISOString();
   const token = newToken();
   const [, , sel] = await db.batch([
@@ -63,18 +67,24 @@ async function upsert(c: Ctx): Promise<Response> {
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
        ON CONFLICT (source, source_id) DO UPDATE SET
          lane = excluded.lane, kind = excluded.kind, title = excluded.title, url = excluded.url, due_at = excluded.due_at,
-         estimate_min = excluded.estimate_min, status = excluded.status, important = excluded.important, meta = excluded.meta,
+         estimate_min = excluded.estimate_min, status = ${KEEP_CLOSED}, important = excluded.important, meta = excluded.meta,
          updated_at = excluded.updated_at, wtoken = excluded.wtoken
        WHERE (?15 IS NULL OR tasks.lane = ?15)
          AND (tasks.lane IS NOT excluded.lane OR tasks.kind IS NOT excluded.kind OR tasks.title IS NOT excluded.title
            OR tasks.url IS NOT excluded.url OR tasks.due_at IS NOT excluded.due_at OR tasks.estimate_min IS NOT excluded.estimate_min
-           OR tasks.status IS NOT excluded.status OR tasks.important IS NOT excluded.important OR tasks.meta IS NOT excluded.meta)`,
+           OR tasks.status IS NOT ${KEEP_CLOSED} OR tasks.important IS NOT excluded.important OR tasks.meta IS NOT excluded.meta)`,
     ).bind(crypto.randomUUID(), t.source, t.source_id, t.lane, t.kind, t.title, t.url, t.due_at, t.estimate_min, t.status, t.important ? 1 : 0, t.meta, at, token, c.caller.lane),
     eventFor(db, "tasks", token, { at, actor: c.caller.actor, type: "task.upserted" }, "json_object('status', status, 'title', title)"),
     db.prepare(`SELECT ${COLS} FROM tasks WHERE source = ? AND source_id = ?`).bind(t.source, t.source_id),
+    // v2.5: every call counts as the source being seen, no-op calls included.
+    db.prepare("INSERT INTO intake_seen (source, last_seen_at) VALUES (?, ?) ON CONFLICT (source) DO UPDATE SET last_seen_at = excluded.last_seen_at").bind(t.source, at),
   ]);
   const row = (sel.results as TaskRow[])[0];
   checkLane(c, row.lane);
+  // v2.3 replan triggers.
+  const open = row.status === "open" || row.status === "in_progress";
+  if (!existing && open && row.due_at && Date.parse(row.due_at) > c.now && Date.parse(row.due_at) - c.now < REPLAN_DUE_MS) await requestReplan(c.env, c.waitUntil, row.id, "new_due_soon", c.caller.actor, c.now);
+  else if (existing && open && existing.estimate_min !== row.estimate_min) await requestReplan(c.env, c.waitUntil, row.id, "estimate_changed", c.caller.actor, c.now);
   return json(toTask(row));
 }
 

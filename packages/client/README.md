@@ -7,8 +7,8 @@ private repo milosanokklis-debug/ops-hub.
 ## Install
 
 ```bash
-gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.1.tgz
+gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.2.0.tgz
 ```
 
 (`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence
@@ -45,6 +45,13 @@ await me.createJob({ lane: "work", repo, path, title, prompt, idempotency_key })
 Device client: upsertTask, listTasks, patchTask, listJobs, claim, renew, ask, report, complete, heartbeat.
 Person client: upsertTask, listTasks, patchTask, createJob, listJobs, answerQuestion, registerDevice, listDevices,
 listEvents. Every non-2xx reply throws `HubError` with the hub's `status`, `error` and `detail`.
+
+## Contract v2 calls (0.2.0)
+
+Both clients: `taskProgress`, `quickToday`, `quickNext`, `quickDue`, `intake`, `registerPush`, `unregisterPush`,
+`getSettings`, `setUsage`, `getUsage`, `getSchedule`, `createProposal`, `listProposals`, `listNotifications`,
+`getNotification`. Person client only: `putSettings`, `putSchedule`, `decideProposal`, and `listEvents({ type })`.
+The rules behind them are in `docs/contract.md` (v2).
 
 ## Queue notes
 
