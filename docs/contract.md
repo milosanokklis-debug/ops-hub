@@ -285,7 +285,9 @@ A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
 - Phone push is optional and off until FCM_SERVICE_ACCOUNT is set; nothing waits on it. Every prompt, warning,
   summary and check-in is a notification the website reads with `GET /v1/notifications` and answers with
   `POST /v1/tasks/:id/progress` and `POST /v1/proposals/:id/decide`. A notification's state and last_error describe
-  the phone push only: while push is off they stay queued with last_error `no_channel` and turn failed after 24 hours.
+  the phone push only: while push is off they stay queued or held, get last_error `no_channel` when deliver reaches
+  them, and may later turn failed (v2.8 retry rule). A prompt rolled by the check-in before its push went out may
+  still be pushed later; its links still apply to the task, and the check-in item is the one that records the answer.
 - Ops: a device silent for heartbeat_stale_min gets one "PC offline" push per silence; a job that goes dead gets one
   push. Once a day at or after 07:17 UTC the hub exports every table (not push_tokens or link_uses) as a JSON array to
   `backups/<date>/<table>.json` in the R2 bucket BACKUP.
