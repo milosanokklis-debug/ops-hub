@@ -126,7 +126,13 @@ export async function deliver(env: Env, nowMs: number): Promise<void> {
     } else {
       const err = res.find((x) => x !== "unregistered") ?? "unregistered";
       stmts.push(
-        db.prepare("UPDATE notifications SET attempts = attempts + 1, last_error = ?, state = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE state END WHERE id = ?").bind(err, MAX_TRIES, n.id),
+        // Back off 5, 10, 15, 20 minutes between tries (held until then), so a short outage does not fail it.
+        db.prepare(
+          `UPDATE notifications SET attempts = attempts + 1, last_error = ?,
+             state = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'held' END,
+             hold_until = strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+' || ((attempts + 1) * 5) || ' minutes')
+           WHERE id = ?`,
+        ).bind(err, MAX_TRIES, now, n.id),
         db.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'hub', 'notification.failed', ?, ?)").bind(now, n.id, JSON.stringify({ error: err })),
       );
     }

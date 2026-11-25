@@ -52,9 +52,14 @@ export async function sendData(sa: ServiceAccount, tokens: string[], data: Recor
           body: JSON.stringify({ message: { token, data, android: { priority: "HIGH" } } }),
         });
         if (res.ok) return "ok";
-        const text = await res.text();
-        if (res.status === 404 || text.includes("UNREGISTERED")) return "unregistered";
-        return `error:${res.status}`;
+        // Only FCM's UNREGISTERED error code drops a token; a plain 404 (e.g. a wrong project) must not.
+        let code = "";
+        try {
+          const b = (await res.json()) as { error?: { details?: { errorCode?: string }[] } };
+          code = b.error?.details?.find((d) => d.errorCode)?.errorCode ?? "";
+        } catch {}
+        if (code === "UNREGISTERED") return "unregistered";
+        return `error:${res.status}${code ? `:${code}` : ""}`;
       } catch (e) {
         return `error:${e instanceof Error ? e.name : "fetch"}`;
       }

@@ -1,6 +1,6 @@
 /** Public routes under /p (contract v2): each carries its own proof. */
 import { HttpError, json } from "../http";
-import { sha256Hex, verifyLink } from "../links";
+import { sha256Hex, verifyLink, type LinkPayload } from "../links";
 import { applyProgress, parseProgress } from "../progress";
 import { badBody, onlyKeys } from "../validate";
 import { decideProposal } from "./proposals";
@@ -48,9 +48,21 @@ async function oneTap(c: PublicCtx, token: string): Promise<Response> {
     minutes = parseProgress({ answer: p.a, minutes_left: b.minutes_left }).minutes;
   }
   const db = c.env.DB;
+  const hash = await sha256Hex(token);
   const used = await db.prepare("INSERT INTO link_uses (token_hash, at) VALUES (?, ?) ON CONFLICT (token_hash) DO NOTHING RETURNING token_hash")
-    .bind(await sha256Hex(token), new Date(c.now).toISOString()).first();
+    .bind(hash, new Date(c.now).toISOString()).first();
   if (!used) return json({ ok: true, applied: false, reason: "already_applied" });
+  try {
+    return await applyLink(c, p, minutes);
+  } catch (e) {
+    // A failed apply does not burn the link: the owner can tap again.
+    await db.prepare("DELETE FROM link_uses WHERE token_hash = ?").bind(hash).run();
+    throw e;
+  }
+}
+
+async function applyLink(c: PublicCtx, p: LinkPayload, minutes: number | null): Promise<Response> {
+  const db = c.env.DB;
   if (p.p) {
     const prop = await decideProposal(db, p.p, p.a as "approve" | "reject", "link", c.now);
     return json(prop ? { ok: true, applied: true, proposal: prop } : { ok: true, applied: false, reason: "already_decided" });

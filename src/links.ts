@@ -38,6 +38,8 @@ export async function verifyLink(secret: string | undefined, token: string, nowS
   const sig = unb64url(token.slice(dot + 1));
   const raw = unb64url(p);
   if (!sig || !raw || sig.length !== 32) return null;
+  // Only the canonical spelling verifies, so spare base64 bits cannot turn one link into several.
+  if (b64url(sig) !== token.slice(dot + 1) || b64url(raw) !== p) return null;
   // crypto.subtle.verify compares in constant time.
   if (!(await crypto.subtle.verify("HMAC", await hmacKey(secret, "verify"), sig, enc.encode(p)))) return null;
   let v: LinkPayload;
@@ -47,6 +49,7 @@ export async function verifyLink(secret: string | undefined, token: string, nowS
     return null;
   }
   if (!v || typeof v !== "object" || typeof v.n !== "string" || typeof v.e !== "number" || v.e <= nowSec) return null;
+  if (v.t !== undefined && v.p !== undefined) return null;
   if (TASK_ACTIONS.includes(v.a)) return typeof v.t === "string" && v.t ? v : null;
   if (PROPOSAL_ACTIONS.includes(v.a)) return typeof v.p === "string" && v.p ? v : null;
   return null;

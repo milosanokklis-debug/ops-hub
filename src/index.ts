@@ -30,6 +30,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
   if (url.pathname === "/health" && request.method === "GET") return health(env);
   const now = Date.now();
   // The signature covers the raw bytes; handlers get the decoded text.
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) throw new HttpError(413, "too_large", "body over 1 MB");
   const raw = new Uint8Array(await request.arrayBuffer());
   if (raw.length > MAX_BODY) throw new HttpError(413, "too_large", "body over 1 MB");
   const body = new TextDecoder().decode(raw);
