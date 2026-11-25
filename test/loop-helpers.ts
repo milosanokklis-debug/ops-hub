@@ -34,6 +34,8 @@ export interface FcmMessage { token: string; data: Record<string, string> }
 export function fakeFcm() {
   const messages: FcmMessage[] = [];
   const unregistered = new Set<string>();
+  /** Tokens that get a plain 404 (e.g. a wrong project), which must not drop the token. */
+  const plain404 = new Set<string>();
   const real = globalThis.fetch;
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const req = new Request(input as RequestInfo, init);
@@ -41,6 +43,7 @@ export function fakeFcm() {
     if (req.url === "https://fcm.googleapis.com/v1/projects/test-proj/messages:send") {
       if (req.headers.get("authorization") !== "Bearer test-access") return new Response("no auth", { status: 401 });
       const { message } = (await req.json()) as { message: FcmMessage };
+      if (plain404.has(message.token)) return Response.json({ error: { code: 404, status: "NOT_FOUND", message: "Requested entity was not found." } }, { status: 404 });
       if (unregistered.has(message.token))
         return Response.json({ error: { code: 404, status: "NOT_FOUND", details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }] } }, { status: 404 });
       messages.push(message);
@@ -48,7 +51,7 @@ export function fakeFcm() {
     }
     return real(input as RequestInfo, init);
   });
-  return { messages, unregistered, spy, to: (token: string) => messages.filter((m) => m.token === token) };
+  return { messages, unregistered, plain404, spy, to: (token: string) => messages.filter((m) => m.token === token) };
 }
 
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

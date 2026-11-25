@@ -51,6 +51,15 @@ describe("notifier", () => {
     expect(p.id).toBeTruthy();
   });
 
+  it("AC-6.1 a 404 without UNREGISTERED keeps the token and retries later", async () => {
+    const a = await phone();
+    const fcm = fakeFcm();
+    fcm.plain404.add(a.token);
+    await personCall("POST", "/proposals", { kind: "other", title: `Plain 404 ${a.token}` });
+    await tick(Date.now(), { FCM_SERVICE_ACCOUNT: await serviceAccount() });
+    expect(await countRows("push_tokens", "token = ?", a.token)).toBe(1);
+  });
+
   it("AC-6.2 without FCM secrets the notification stays queued with last_error no_channel", async () => {
     await phone();
     await personCall("POST", "/proposals", { kind: "add", title: "Add reading time" });
@@ -91,6 +100,22 @@ describe("one-tap links", () => {
     expect((await call(linkReq(await signLink({ n: "n", a: "done", t: t.id, e: nowSec() + 3600 }, "wrong-secret")))).status).toBe(401);
     expect((await call(linkReq(await signLink({ n: "n", a: "done", t: t.id, e: nowSec() - 1 })))).status).toBe(401);
     expect((await call(linkReq(await signLink({ n: "n", a: "fly", t: t.id, e: nowSec() + 60 })))).status).toBe(401);
+
+    // Base64url spare bits: another spelling of the same signature must not verify, so it cannot replay the link.
+    const fresh = await signLink({ n: "n-alt", a: "not_started", t: (await newTask()).id, e: nowSec() + 3600 });
+    const [fp, fs] = fresh.split(".");
+    const last = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const i = last.indexOf(fs[fs.length - 1]);
+    const variant = `${fp}.${fs.slice(0, -1)}${last[i ^ 1]}`;
+    expect((await call(linkReq(fresh))).status).toBe(200);
+    expect((await call(linkReq(variant))).status).toBe(401);
+
+    // A payload naming both a task and a proposal is refused.
+    expect((await call(linkReq(await signLink({ n: "n", a: "done", t: t.id, p: "p1", e: nowSec() + 60 })))).status).toBe(401);
+    // A link whose apply fails (unknown task) is not burned: the repeat fails the same way.
+    const ghost = await signLink({ n: "n", a: "done", t: "no-such-task", e: nowSec() + 60 });
+    expect((await call(linkReq(ghost))).status).toBe(404);
+    expect((await call(linkReq(ghost))).status).toBe(404);
 
     const page = await call(linkReq(tok, "GET"));
     expect(page.status).toBe(200);
