@@ -5,10 +5,11 @@ import { match, type Base, type Route } from "./router";
 import { deviceRoutes } from "./routes/devices";
 import { eventRoutes } from "./routes/events";
 import { jobRoutes } from "./routes/jobs";
+import { scheduleRoutes } from "./routes/schedule";
 import { settingsRoutes } from "./routes/settings";
 import { taskRoutes } from "./routes/tasks";
 
-const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes];
+const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes];
 
 async function health(env: Env): Promise<Response> {
   try {
@@ -19,7 +20,7 @@ async function health(env: Env): Promise<Response> {
   }
 }
 
-async function handle(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health" && request.method === "GET") return health(env);
   let base: Base;
@@ -35,13 +36,13 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const caller = base === "device" ? await authenticateDevice(request, env, raw, now) : await authenticatePerson(request, env);
   const m = match(routes, base, request.method, path);
   if (!m) throw notFound();
-  return m.route.handler({ env, caller, body, url, params: m.params, now });
+  return m.route.handler({ env, caller, body, url, params: m.params, now, waitUntil: (p) => ctx.waitUntil(p) });
 }
 
 export default {
-  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      return await handle(request, env);
+      return await handle(request, env, ctx);
     } catch (e) {
       if (e instanceof HttpError) return errorResponse(e);
       console.error("unhandled", e);
