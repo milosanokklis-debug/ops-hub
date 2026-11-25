@@ -154,7 +154,8 @@ function ask(c: Ctx): Promise<Response> {
   const text = reqStr(b.text, "text", 10_000);
   const [id] = c.params;
   const db = c.env.DB;
-  return leaseOp(c, "job.asked", "state = 'questions'", [], (token) => {
+  // Asking is the holder at work: start a fresh lease (a review job may hold a lease that already ran out).
+  return leaseOp(c, "job.asked", "state = 'questions', lease_expires_at = ?", [iso(c.now + LEASE_MS)], (token) => {
     const qtoken = newToken();
     return [
       db.prepare(`INSERT INTO questions (id, job_id, text, asked_at, wtoken) SELECT ?, id, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`)
