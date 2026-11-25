@@ -76,7 +76,8 @@ describe("v3 job lifecycle", () => {
     expect(r.status).toBe(201);
     expect(((await r.json()) as Job).state).toBe("draft");
     expect((await deviceCall(d, "POST", "/jobs", body({ flow: "v3", lane: "personal" }))).status).toBe(403);
-    expect((await deviceCall(d, "POST", "/jobs", body())).status).toBe(422);
+    // A v1 job stays person-only: 404 under /d/v1, as in v1.
+    expect((await deviceCall(d, "POST", "/jobs", body())).status).toBe(404);
   });
 
   it("AC-3.2 submit moves draft to qualifying (person or lane device); other states are 409", async () => {
