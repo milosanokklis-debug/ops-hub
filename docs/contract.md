@@ -246,13 +246,15 @@ The app builds the notification and calls the action url with POST on a tap (one
 Partly it may send `{"minutes_left": n}`). FCM caps a message at 4 KB: when the data would pass 3500 bytes, `items`
 is sent as `[]` and `items_truncated` is `"true"`; the app then reads `GET /d/v1/notifications/<id>`.
 A token FCM reports as unregistered is dropped. Without FCM secrets (FCM_SERVICE_ACCOUNT) the notification stays
-queued with last_error `no_channel` and is delivered once they are set. After 5 failed tries it is failed.
+queued with last_error `no_channel` (`no_tokens` when no phone is registered, `no_link_secret` without
+LINK_SECRET) and is delivered once that is fixed. After 5 failed tries it is failed; a queued notification that
+still has a last_error after 24 hours becomes failed, so a late fix does not flood the phone.
 Email (morning summary only) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
 settings.email_to; without either it logs `email.skipped`.
 
 ### v2.8 Signed one-tap links
 `/p/a/<payload>.<signature>`: payload is base64url JSON `{n, a, t?, p?, e}` (notification id, action: done,
-partly, not_started, approve or reject; task id or proposal id; expiry in Unix seconds, 7 days after sending).
+partly, not_started, approve or reject; task id or proposal id; expiry in Unix seconds, 7 days after the notification was queued).
 signature is base64url HMAC-SHA256 of the payload text with the Worker secret LINK_SECRET, checked in constant time.
 A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
 - A link is a bearer approval: whoever holds it can use it until it expires. That is the design (the owner's own
