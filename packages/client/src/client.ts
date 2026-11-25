@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  CompleteInput, Device, DeviceInput, HeartbeatInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, ProgressInput, Proposal,
+  CompleteInput, ConversationMessage, Device, DeviceInput, HeartbeatInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
 } from "./types.js";
@@ -65,6 +65,11 @@ function taskCalls(send: Send) {
     listProposals: (q?: { state?: ProposalState }) => send<Proposal[]>("GET", withQuery("/proposals", q)),
     listNotifications: (q?: { since?: string; state?: HubNotification["state"] }) => send<HubNotification[]>("GET", withQuery("/notifications", q)),
     getNotification: (id: string) => send<HubNotification>("GET", `/notifications/${seg(id)}`),
+    // v2.1: conversation history (personal lane)
+    /** The conversation's messages, oldest first; [] for an unknown id. */
+    getConversation: (id: string) => send<ConversationMessage[]>("GET", `/conversations/${seg(id)}`),
+    /** Appends a message (creating the conversation on first use) and returns it. */
+    addMessage: (id: string, m: MessageInput) => send<ConversationMessage>("POST", `/conversations/${seg(id)}/messages`, m),
   };
 }
 

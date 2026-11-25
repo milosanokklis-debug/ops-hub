@@ -7,8 +7,8 @@ private repo milosanokklis-debug/ops-hub.
 ## Install
 
 ```bash
-gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.2.0.tgz
+gh release download client-v0.3.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.3.0.tgz
 ```
 
 (`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence
@@ -52,6 +52,12 @@ Both clients: `taskProgress`, `quickToday`, `quickNext`, `quickDue`, `intake`, `
 `getSettings`, `setUsage`, `getUsage`, `getSchedule`, `createProposal`, `listProposals`, `listNotifications`,
 `getNotification`. Person client only: `putSettings`, `putSchedule`, `decideProposal`, and `listEvents({ type })`.
 The rules behind them are in `docs/contract.md` (v2).
+
+## Conversation calls (0.3.0, contract v2.1)
+
+Both clients: `getConversation(id)` (messages oldest first, `[]` for an unknown id) and
+`addMessage(id, { role: "user" | "assistant" | "tool", text, data? })`, which returns the stored message.
+Personal lane only: a work-lane device gets 403.
 
 ## Queue notes
 
