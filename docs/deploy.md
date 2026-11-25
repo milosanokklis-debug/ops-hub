@@ -58,12 +58,14 @@ OPS_HUB_ACCESS_CLIENT_ID=<id> OPS_HUB_ACCESS_CLIENT_SECRET=<secret> node scripts
 It runs the brief's Done-when checks against the live hub and prints PASS/FAIL per check. The lease check waits
 up to 12 minutes for the cron (`--skip-lease` skips it). It registers three throwaway devices named
 `smoke-<lane>-<run>` (their keys exist only in memory) and leaves its jobs done or dead under repo `smoke/ops-hub`.
-It refuses to run while a real work job is ready, because it claims from the work lane.
+It refuses to run while a real work job is ready, because it claims from the work lane. Run it only while no
+work-lane agent is polling the queue: such an agent could claim a smoke job. A failed run can leave a smoke job
+claimed; wait 11 minutes (the lease timer) before the next run, which clears ready smoke jobs itself.
 
 The client check from an empty folder:
 
 ```bash
-gh release download client-v0.1.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.0.tgz
+gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.1.1.tgz
 npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
 ```

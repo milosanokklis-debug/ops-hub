@@ -7,8 +7,8 @@ private repo milosanokklis-debug/ops-hub.
 ## Install
 
 ```bash
-gh release download client-v0.1.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.0.tgz
+gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.1.1.tgz
 ```
 
 (`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence

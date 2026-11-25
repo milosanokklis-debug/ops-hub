@@ -1,6 +1,6 @@
 {
   "name": "@ops-hub/client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Typed client, request signing and CLI for the ops-hub Shared contract v1",
   "type": "module",

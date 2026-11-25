@@ -48,7 +48,7 @@ export interface Job {
   questions: Question[];
 }
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string }
-export interface ReportInput { note?: string; state?: "running" | "review" }
+export interface ReportInput { note: string; state?: "running" | "review" }
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; note?: string }
 
 export interface HeartbeatInput { running_jobs: number | string[]; disk_free_gb: number }

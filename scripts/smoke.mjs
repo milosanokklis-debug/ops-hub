@@ -7,7 +7,7 @@
 // The two variables are an Access service token allowed by the main Access application; they come from the
 // environment only and are never printed. The script registers three throwaway devices (keys kept in memory)
 // and creates jobs under repo "smoke/ops-hub". It refuses to run while real work jobs are waiting, because it
-// claims from the work lane. The lease check waits up to 12 minutes for the cron; --skip-lease skips it.
+// claims from the work lane. Run it only while no work agent is polling the queue. The lease check waits up to 12 minutes for the cron; --skip-lease skips it.
 import { deviceClient, generateDeviceKeys, health, HubError, importPrivateKey, personClient, signRequest } from "../packages/client/dist/index.js";
 
 const args = process.argv.slice(2);
@@ -44,7 +44,7 @@ async function device(lane) {
   return { id: d.id, key: keys.privateKey, c: deviceClient({ baseUrl: url, deviceId: d.id, privateKey: keys.privateKey }) };
 }
 const newJob = () => person.createJob({ lane: "work", repo: REPO, path: `smoke/${run}/${++n}`, title: "smoke", prompt: "smoke check, no work", idempotency_key: `smoke-${run}-${n}` });
-const eventsFor = async (subject) => (await person.listEvents()).filter((e) => e.subject_id === subject).length;
+const eventsFor = async (subject) => (await person.listEvents({ since: started })).filter((e) => e.subject_id === subject).length;
 
 const waiting = (await person.listJobs()).filter((j) => j.lane === "work" && j.state === "ready" && j.repo !== REPO);
 if (waiting.length) {
@@ -57,6 +57,16 @@ await check("1 GET /health returns 200 from the public hostname", async () => as
 const work = await device("work");
 const work2 = await device("work");
 const personal = await device("personal");
+
+// A failed earlier run can leave smoke jobs in ready; take them out so each check sees only its own jobs.
+for (let j = await work.c.claim(); j; j = await work.c.claim()) {
+  if (j.repo !== REPO) {
+    console.error(`stopping: claimed real job ${j.id}; it returns to ready when its lease expires`);
+    process.exit(2);
+  }
+  await work.c.complete(j.id, { result: "done", note: "smoke cleanup" });
+}
+const started = new Date(Date.now() - 1000).toISOString();
 
 await check("2 a registered device upserts a task; the repeat makes no second row or event", async () => {
   const t = { source: "manual", source_id: `smoke-${run}`, lane: "work", kind: "personal", title: "smoke task", url: null, due_at: null, estimate_min: null, status: "open", important: false, meta: { smoke: true } };

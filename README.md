@@ -26,8 +26,8 @@ Code: `src/index.ts` (entry, routing, cron), `src/auth.ts` (device signature, Ac
 install it from the GitHub release:
 
 ```bash
-gh release download client-v0.1.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.0.tgz
+gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.1.1.tgz
 ```
 
 ## Deploy
