@@ -1,0 +1,18 @@
+import { describe, expect, it } from "vitest";
+import contract from "../docs/contract.md?raw";
+
+describe("Shared contract v3 document", () => {
+  it("AC-1.1 names every v3 state, the flag kinds, the v1 mapping and the v3 routes", () => {
+    expect(contract).toContain("# Shared contract v3");
+    for (const s of ["draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead"])
+      expect(contract, s).toContain(`\`${s}\``);
+    for (const f of ["stalled", "question", "helpmee", "devops"]) expect(contract, f).toContain(`\`${f}\``);
+    expect(contract).toContain("### v3.1 Two flows");
+    expect(contract).toMatch(/\| `ready` \| `approved`/);
+    for (const r of ["POST /jobs/:id/submit", "POST /jobs/:id/approve", "POST /jobs/:id/reject", "POST /queue/:id/qualify", "POST /queue/:id/progress",
+      "POST /jobs/:id/flags", "POST /jobs/:id/flags/:kind/clear"])
+      expect(contract, r).toContain(`| ${r} |`);
+    for (const field of ["audience", "answered_by", "session_ref", "branch", "last_activity_at", "handoff", "brief", "tier", "reasoning", "decision_note"])
+      expect(contract, field).toContain(`| ${field} |`);
+  });
+});
