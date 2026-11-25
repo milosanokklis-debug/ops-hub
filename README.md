@@ -6,7 +6,11 @@ heartbeats. One Cloudflare Worker with one D1 database, at https://hub.milovonkl
 - Devices call `/d/v1/*` with an Ed25519 signature (see packages/client/README.md for the string to sign).
 - People and websites call `/v1/*` behind Cloudflare Access (Google sign-in, or a service token).
 - `GET /health` has no auth.
-- A cron every minute returns expired job leases to ready (dead after 3 attempts).
+- A cron every minute returns expired job leases to ready (dead after 3 attempts) and runs the loops (morning
+  summary, progress checks, warnings, evening check-in, ops alerts).
+- `/p/*` holds the public routes with their own proof: one-tap links, the GitHub webhook, the MCP endpoint.
+
+The API is the Shared contract in [docs/contract.md](docs/contract.md) (v2).
 
 ## Develop
 
