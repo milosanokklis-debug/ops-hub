@@ -31,7 +31,7 @@ async function add(c: Ctx): Promise<Response> {
   onlyKeys(b, ["role", "text", "data"]);
   const role = oneOf(b.role, "role", ROLES);
   const text = reqStr(b.text, "text", MAX_TEXT);
-  const data = b.data ?? {};
+  const data = b.data === undefined ? {} : b.data;
   if (!data || typeof data !== "object" || Array.isArray(data)) throw badBody("data must be an object");
   const dataText = JSON.stringify(data);
   if (dataText.length > MAX_DATA) throw badBody("data is too long");
