@@ -12,6 +12,7 @@ field or status code changed. Four v1 behaviours change or grow; they are all li
 | POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
 
 Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
+(its `ReportInput` type lacks the later `pr_url` field: pass it anyway, the body is sent as given)
 (`gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.2.0.tgz`).
 

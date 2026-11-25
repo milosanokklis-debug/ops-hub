@@ -7,10 +7,18 @@ workers_dev = false
 routes = [{ pattern = "hub.milovonklis.cc", custom_domain = true }]
 
 [triggers]
-crons = ["* * * * *"]
+# Every minute: leases and the loops (src/tick.ts). 07:17 UTC: the nightly export to R2.
+crons = ["* * * * *", "17 7 * * *"]
 
 [vars]
 ACCESS_TEAM_DOMAIN = "little-heart-1c6e.cloudflareaccess.com"
+# Base of the signed one-tap links in notifications.
+PUBLIC_BASE_URL = "https://hub.milovonklis.cc"
+# Sender of the morning summary email (needs Email Routing on milovonklis.cc; see docs/owner-steps.md).
+EMAIL_FROM = "hub@milovonklis.cc"
+# Contract v2 Worker secrets (wrangler secret put <NAME>; none is in this file): LINK_SECRET, REPLAN_SECRET,
+# GITHUB_WEBHOOK_SECRET, MCP_TOKEN_PERSONAL, MCP_TOKEN_WORK, FCM_SERVICE_ACCOUNT. Each feature fails closed or
+# skips (and says so in the event log) until its secret is set.
 # ACCESS_AUD (the main Access application's audience tag) is a Worker secret, not a var: `wrangler secret put
 # ACCESS_AUD` (docs/deploy.md). A secret survives deploys from this file; a var here would overwrite it.
 
@@ -20,3 +28,13 @@ database_name = "ops-hub"
 # Created with `wrangler d1 create ops-hub` (docs/deploy.md).
 database_id = "c807612a-05f8-43af-87af-87a1058c305a"
 migrations_dir = "migrations"
+
+# ---- Owner steps first (docs/owner-steps.md), then uncomment. Deploy fails while a binding's resource is missing. ----
+# Nightly export bucket: npx wrangler r2 bucket create ops-hub-backup
+# [[r2_buckets]]
+# binding = "BACKUP"
+# bucket_name = "ops-hub-backup"
+#
+# Summary email: Email Routing enabled on milovonklis.cc with the owner's address verified as a destination.
+# [[send_email]]
+# name = "MAIL"

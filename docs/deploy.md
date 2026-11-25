@@ -76,3 +76,15 @@ gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-cli
 npm install ./ops-hub-client-0.2.0.tgz
 npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
 ```
+
+## Contract v2 (hub-loops)
+
+```bash
+npm test
+npx wrangler d1 migrations apply ops-hub --remote   # adds migrations/0002_loops.sql (new tables only)
+npx wrangler deploy
+```
+
+Then do the owner steps in [owner-steps.md](owner-steps.md): each feature waits for its secret or binding and says
+so (an event, or `last_error` on a notification) until then. Nothing in v1 changes behaviour before they are done,
+except the three rules listed at the top of docs/contract.md.
