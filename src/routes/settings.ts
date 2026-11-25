@@ -1,7 +1,7 @@
 import { eventDirect } from "../events";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { DEFAULT_SETTINGS, loadSettings, parseSettingsPatch } from "../settings";
+import { loadSettings, parseSettingsPatch } from "../settings";
 import { badBody, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -21,9 +21,9 @@ export async function usagePaused(db: D1Database, lane: string, nowMs: number): 
 
 async function putSettings(c: Ctx): Promise<Response> {
   const patch = parseSettingsPatch(jsonBody(c));
-  if (Object.keys(patch).length === 0) throw badBody(`give at least one of ${Object.keys(DEFAULT_SETTINGS).join(", ")}`);
   const db = c.env.DB;
   const cur = await loadSettings(db);
+  if (Object.keys(patch).length === 0) return json(cur);
   const next = { ...cur, ...patch };
   const at = iso(c.now);
   await db.batch([
@@ -70,7 +70,7 @@ async function registerPush(c: Ctx): Promise<Response> {
   const name = str(b.name, "name", { optional: true, nullable: true, max: 200 }) ?? null;
   const row = await c.env.DB.prepare(
     `INSERT INTO push_tokens (id, token, platform, name, created_at, actor) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT (token) DO UPDATE SET platform = excluded.platform, name = excluded.name
+     ON CONFLICT (token) DO UPDATE SET platform = excluded.platform, name = COALESCE(excluded.name, name)
      RETURNING id, platform, name, created_at`,
   ).bind(crypto.randomUUID(), token, platform, name, iso(c.now), c.caller.actor).first();
   return json(row);

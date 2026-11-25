@@ -47,7 +47,7 @@ function parseTask(b: Record<string, unknown>) {
 }
 
 /** v2.1: an upsert never moves a done or dropped task back to open or in_progress. */
-const KEEP_CLOSED = "CASE WHEN tasks.status IN ('done', 'dropped') THEN tasks.status ELSE excluded.status END";
+const KEEP_CLOSED = "CASE WHEN tasks.status IN ('done', 'dropped') AND excluded.status IN ('open', 'in_progress') THEN tasks.status ELSE excluded.status END";
 
 async function upsert(c: Ctx): Promise<Response> {
   const t = parseTask(jsonBody(c));
