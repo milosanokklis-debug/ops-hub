@@ -33,12 +33,15 @@ function pick(env: Env): Store {
 
 /** Stores the key and returns a description of where. */
 export function saveKey(privateKey: string, env: Env): string {
+  if (!/^[A-Za-z0-9+/=]+$/.test(privateKey)) throw new Error("private key must be base64");
   const store = pick(env);
   const forced = env.OPS_HUB_KEY_STORE === "keychain";
   if (store === "macos") {
     // `security -i` reads the command from stdin, so the key never appears in argv / ps.
     const r = spawnSync("security", ["-i"], { input: `add-generic-password -U -s ${SERVICE} -a ${ACCOUNT} -w ${privateKey}\n`, stdio: ["pipe", "ignore", "ignore"] });
-    if (r.status === 0) return `macOS Keychain (service ${SERVICE}, account ${ACCOUNT})`;
+    // `security -i` can exit 0 when the inner command failed, so read the key back to confirm.
+    const back = spawnSync("security", ["find-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w"], { encoding: "utf8" });
+    if (r.status === 0 && back.status === 0 && back.stdout.trim() === privateKey) return `macOS Keychain (service ${SERVICE}, account ${ACCOUNT})`;
     if (forced) throw new Error("security add-generic-password failed");
   } else if (store === "secret-tool") {
     const r = spawnSync("secret-tool", ["store", "--label", "ops-hub device key", "service", SERVICE, "account", ACCOUNT], { input: privateKey, stdio: ["pipe", "ignore", "ignore"] });
