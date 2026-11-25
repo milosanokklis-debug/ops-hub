@@ -32,7 +32,10 @@ openssl rand -base64 32 | npx wrangler secret put LINK_SECRET     # one-tap link
 REPLAN_SECRET only matters if settings.replan_url is used. The website needs the same value, so make it in the
 password manager and paste it at `npx wrangler secret put REPLAN_SECRET` and into the website's settings.
 
-## 4. Push: Firebase Cloud Messaging
+## 4. Push: Firebase Cloud Messaging (optional; skipped this round)
+Phone push is off until this step is done, and nothing waits on it: the website shows every prompt, warning and
+summary from `GET /v1/notifications`. Do these steps only when a phone app comes back.
+
 1. console.firebase.google.com → Add project (e.g. `ops-hub`), no Analytics needed.
 2. Project settings → General → Add app → Android, with the phone app's package name (from mobile-basic).
    Download `google-services.json` for the app build (that file is not a secret, but keep it out of this repo).

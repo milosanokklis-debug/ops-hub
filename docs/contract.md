@@ -6,7 +6,7 @@ field changed. These v1 behaviours change or grow, one new status code included;
 
 | v1 route | v2 change | Rule |
 |---|---|---|
-| POST /tasks/upsert | Never moves done or dropped back to open or in_progress; records intake time | v2.1, v2.5 |
+| POST /tasks/upsert | Never moves done or dropped back to open or in_progress; records intake time; a new task due soon or a changed estimate logs `replan.requested` (and POSTs to replan_url when set) | v2.1, v2.3, v2.5 |
 | POST /queue/claim | Also 204 while the lane's usage_state is near_limit | v2.6 |
 | GET /events | New filter `type` | v2.3 |
 | POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
@@ -280,8 +280,12 @@ A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
   warn_due_within_hours with no progress (status open and no progress answer). Names the task, the deadline and the
   next free slot (first 30 free minutes outside blocks, calendar events and quiet hours). Never for kind email.
   Once per task and deadline.
-- Evening check-in at checkin_time: one checklist of every unanswered progress item; each is rolled forward
-  (rollover replan request) and leaves later check-ins.
+- Evening check-in at checkin_time: one checklist of every unanswered progress item (answer null or not_started,
+  whatever the state of its push); each is rolled forward (rollover replan request) and leaves later check-ins.
+- Phone push is optional and off until FCM_SERVICE_ACCOUNT is set; nothing waits on it. Every prompt, warning,
+  summary and check-in is a notification the website reads with `GET /v1/notifications` and answers with
+  `POST /v1/tasks/:id/progress` and `POST /v1/proposals/:id/decide`. A notification's state and last_error describe
+  the phone push only: while push is off they stay queued with last_error `no_channel` and turn failed after 24 hours.
 - Ops: a device silent for heartbeat_stale_min gets one "PC offline" push per silence; a job that goes dead gets one
   push. Once a day at or after 07:17 UTC the hub exports every table (not push_tokens or link_uses) as a JSON array to
   `backups/<date>/<table>.json` in the R2 bucket BACKUP.
