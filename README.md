@@ -6,11 +6,12 @@ heartbeats. One Cloudflare Worker with one D1 database, at https://hub.milovonkl
 - Devices call `/d/v1/*` with an Ed25519 signature (see packages/client/README.md for the string to sign).
 - People and websites call `/v1/*` behind Cloudflare Access (Google sign-in, or a service token).
 - `GET /health` has no auth.
-- A cron every minute returns expired job leases to ready (dead after 3 attempts) and runs the loops (morning
+- A cron every minute returns expired job leases to the queue (dead after 3 attempts) and runs the loops (morning
   summary, progress checks, warnings, evening check-in, ops alerts).
 - `/p/*` holds the public routes with their own proof: one-tap links, the GitHub webhook, the MCP endpoint.
 
-The API is the Shared contract in [docs/contract.md](docs/contract.md) (v2.1).
+The API is the Shared contract in [docs/contract.md](docs/contract.md) (v3: coding jobs with qualifying, approval,
+building and review stages, flags, question audiences and a progress log; v1 jobs keep working unchanged).
 
 ## Develop
 
@@ -30,8 +31,8 @@ Code: `src/index.ts` (entry, routing, cron), `src/auth.ts` (device signature, Ac
 install it from the GitHub release:
 
 ```bash
-gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.1.tgz
+gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.4.0.tgz
 ```
 
 ## Deploy
