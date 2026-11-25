@@ -87,4 +87,7 @@ npx wrangler deploy
 
 Then do the owner steps in [owner-steps.md](owner-steps.md): each feature waits for its secret or binding and says
 so (an event, or `last_error` on a notification) until then. Nothing in v1 changes behaviour before they are done,
-except the three rules listed at the top of docs/contract.md.
+except the changes listed in the table at the top of docs/contract.md.
+
+Rollback: 0002 only adds tables, so the v1 Worker runs on the v2 database. To go back, redeploy the previous
+commit (`git switch --detach 4e0c8ab && npx wrangler deploy`). The new tables can stay; dropping them is not needed.

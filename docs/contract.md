@@ -1,8 +1,8 @@
 # Shared contract v2
 
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
-v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path,
-field or status code changed. Four v1 behaviours change or grow; they are all listed here:
+v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path or
+field changed. These v1 behaviours change or grow, one new status code included; this is the full list:
 
 | v1 route | v2 change | Rule |
 |---|---|---|
@@ -10,9 +10,11 @@ field or status code changed. Four v1 behaviours change or grow; they are all li
 | POST /queue/claim | Also 204 while the lane's usage_state is near_limit | v2.6 |
 | GET /events | New filter `type` | v2.3 |
 | POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
+| Every route | A body over 1 MB is 413 too_large, checked before auth | Errors |
 
 Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
-(its `ReportInput` type lacks the later `pr_url` field: pass it anyway, the body is sent as given)
+(the released 0.2.0 tarball's `ReportInput` type lacks the later `pr_url` field: pass it anyway with a cast, the
+body is sent as given; the next client release types it)
 (`gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.2.0.tgz`).
 
