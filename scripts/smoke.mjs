@@ -76,6 +76,7 @@ await check("2 a registered device upserts a task; the repeat makes no second ro
   const rows = (await person.listTasks({ lane: "work" })).filter((x) => x.source === "manual" && x.source_id === t.source_id).length;
   assert(rows === 1, `${rows} rows`);
   const ev = await eventsFor(a.id);
+  await work.c.patchTask(a.id, { status: "dropped" }); // keep the smoke task out of planners' lists
   assert(ev === 1, `${ev} events`);
   return `task ${a.id}, 1 row, 1 event`;
 });
@@ -85,7 +86,10 @@ await check("3 wrong signature, a 2-minute-old timestamp and the other lane's jo
   const sent = async (o) => {
     const path = "/d/v1/jobs";
     const h = await signRequest({ deviceId: work.id, privateKey: key, method: "GET", path, timestamp: o.timestamp });
-    if (o.badSig) h["X-Signature"] = h["X-Signature"].slice(0, -4) + (h["X-Signature"].endsWith("AAA=") ? "BBB=" : "AAA=");
+    if (o.badSig) { // same length, one character changed, so it fails on the signature itself
+      const s = h["X-Signature"];
+      h["X-Signature"] = s.slice(0, 10) + (s[10] === "A" ? "B" : "A") + s.slice(11);
+    }
     return (await fetch(url + path, { headers: h })).status;
   };
   const bad = await sent({ badSig: true });
@@ -139,8 +143,10 @@ await check("5b after three failures the job is dead", async () => {
 
 await check("7 /v1/* without an Access token is refused", async () => {
   const r = await fetch(`${url}/v1/jobs`, { redirect: "manual" });
-  assert(r.status !== 200, `status ${r.status}`);
-  return `status ${r.status}`;
+  const loc = r.headers.get("location") ?? "";
+  // Access answers before the Worker: a redirect to the team's sign-in page (or 403), not the Worker's own 401.
+  assert((r.status === 302 && loc.includes("cloudflareaccess.com")) || r.status === 403, `status ${r.status} ${loc}`);
+  return `status ${r.status}${loc ? ` to ${new URL(loc).host}` : ""}`;
 });
 
 if (!skipLease) {
@@ -157,6 +163,7 @@ if (!skipLease) {
         assert(j.attempts === 1, `attempts ${j.attempts}`);
         await work.c.claim();
         await work.c.complete(job.id, { result: "done", note: "smoke lease check" });
+        // 30-second polling adds up to half a minute to the measured time.
         assert(Date.now() - start <= 11.5 * 60_000, `took ${min} min`);
         return `ready after ${min} min, attempts 1`;
       }

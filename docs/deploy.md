@@ -35,13 +35,14 @@ Zero Trust dashboard (one.dash.cloudflare.com), team `little-heart-1c6e`:
    once). Keep them out of the repo.
 3. Main application. Access → Applications → Add an application → Self-hosted.
    - Name `ops-hub`. Public hostname: subdomain `hub`, domain `milovonklis.cc`, path empty.
-   - Login methods: Google only (turn off the others and "instant auth" for one-time PIN).
+   - Login methods: Google only (untick the others, such as One-time PIN).
    - Policy 1: name `owner`, action Allow, Include → Emails → your school address.
    - Policy 2: name `smoke`, action Service Auth, Include → Service Token → `ops-hub-smoke`.
    - Save. Open the application again and copy the **Application Audience (AUD) Tag** (Overview tab).
 4. Device lane. Add an application → Self-hosted. Name `ops-hub devices`, hostname `hub` . `milovonklis.cc`,
    path `d/v1`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
-   Requests here carry a device signature, which the Worker checks.
+   Requests here carry a device signature, which the Worker checks. An app path covers its subpaths
+   (/d/v1/jobs); smoke check 2 fails with a redirect if it does not.
 5. Health. Add an application → Self-hosted. Name `ops-hub health`, hostname `hub` . `milovonklis.cc`,
    path `health`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
 
@@ -52,10 +53,10 @@ Until `ACCESS_AUD` is set the Worker refuses every /v1 request.
 
 ```bash
 npm run build -w packages/client
-OPS_HUB_ACCESS_CLIENT_ID=<id> OPS_HUB_ACCESS_CLIENT_SECRET=<secret> node scripts/smoke.mjs
+OPS_HUB_ACCESS_CLIENT_ID=<id> OPS_HUB_ACCESS_CLIENT_SECRET=<secret> node scripts/smoke.mjs | tee smoke-$(date +%F).log
 ```
 
-It runs the brief's Done-when checks against the live hub and prints PASS/FAIL per check. The lease check waits
+Keep the log for the report (smoke-*.log is gitignored). It runs the brief's Done-when checks against the live hub and prints PASS/FAIL per check. The lease check waits
 up to 12 minutes for the cron (`--skip-lease` skips it). It registers three throwaway devices named
 `smoke-<lane>-<run>` (their keys exist only in memory) and leaves its jobs done or dead under repo `smoke/ops-hub`.
 It refuses to run while a real work job is ready, because it claims from the work lane. Run it only while no
