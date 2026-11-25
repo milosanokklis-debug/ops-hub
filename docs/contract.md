@@ -10,7 +10,7 @@ field changed. These v1 behaviours change or grow, one new status code included;
 | POST /queue/claim | Also 204 while the lane's usage_state is near_limit | v2.6 |
 | GET /events | New filter `type` | v2.3 |
 | POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
-| Every route | A body over 1 MB is 413 too_large, checked before auth | Errors |
+| Every route except /health | A body over 1 MB is 413 too_large, checked before auth | Errors |
 
 Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
 (the released 0.2.0 tarball's `ReportInput` type lacks the later `pr_url` field: pass it anyway with a cast, the
