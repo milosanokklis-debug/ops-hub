@@ -455,7 +455,7 @@ Question (v3 fields):
 | Method and path | Caller | Body | Effect |
 |---|---|---|---|
 | POST /jobs/:id/submit | Both | none | draft → qualifying. 409 bad_state in any other state |
-| POST /queue/:id/qualify | Device (holder) | {handoff, brief, agent, tier: opus or sonnet, reasoning} | qualifying → awaiting_approval, lease released. 409 bad_state while an owner question is open |
+| POST /queue/:id/qualify | Device | (holder) {handoff, brief, agent, tier: opus or sonnet, reasoning} | qualifying → awaiting_approval, lease released. 409 bad_state while an owner question is open |
 | POST /jobs/:id/approve | Person | {note?} | awaiting_approval → approved, attempts reset to 0 |
 | POST /jobs/:id/reject | Person | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
@@ -506,7 +506,7 @@ look like work. The watchdog reads it from `GET /d/v1/jobs`.
 
 | Method and path | Caller | Body | Effect |
 |---|---|---|---|
-| POST /queue/:id/progress | Device (holder) | {text, issue_url?, pr_url?, step?, of?, session_ref?, branch?} | Appends an entry; returns the Job |
+| POST /queue/:id/progress | Device | (holder) {text, issue_url?, pr_url?, step?, of?, session_ref?, branch?} | Appends an entry; returns the Job |
 
 ProgressEntry: `{id, job_id, at, actor, text, issue_url, pr_url, step, of}`. The log is append-only.
 - The job must be held by the device: qualifying or building under a live lease, or review (409 lease_lost).

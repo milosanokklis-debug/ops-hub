@@ -3,7 +3,7 @@ import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -60,10 +60,10 @@ const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.ca
 const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
 
 /** The JSON of a job: the v1 shape for v1 jobs, plus the v3 fields, flags and progress for v3 jobs. */
-function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[]) {
+function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[]) {
   const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
   if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), questions: qs, flags };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), questions: qs, flags, progress };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -75,14 +75,15 @@ async function byJob<T extends { job_id: string }>(db: D1Database, ids: string[]
   return out;
 }
 
-/** Jobs with their questions (oldest question first) and, for v3 jobs, their flags, in the order given. */
+/** Jobs with their questions (oldest question first) and, for v3 jobs, their flags and progress, in the order given. */
 async function withQuestions(db: D1Database, rows: JobRow[]) {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
   const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
   const flags = await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid");
-  return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? []));
+  const progress = await byJob<{ job_id: string }>(db, v3, "id, job_id, at, actor, text, issue_url, pr_url, step, of", "job_progress", "at, rowid");
+  return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
 }
 
 /** Text that closes a question left open when its job leaves the run (failed, completed or lease expired). */
@@ -394,6 +395,42 @@ function qualify(c: Ctx): Promise<Response> {
   })();
 }
 
+function progress(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text", "issue_url", "pr_url", "step", "of", "session_ref", "branch"]);
+  const text = reqStr(b.text, "text", 10_000);
+  const opt = (k: string, max: number) => (str(b[k], k, { optional: true, max }) ?? null) as string | null;
+  const issue = opt("issue_url", 2000);
+  const pr = opt("pr_url", 2000);
+  const session = opt("session_ref", 500);
+  const branch = opt("branch", 500);
+  const num = (k: string) => {
+    if (b[k] === undefined) return null;
+    const n = int(b[k], k, 1);
+    if (n > 10_000) throw new HttpError(422, "bad_body", `${k} must be at most 10000`);
+    return n;
+  };
+  const step = num("step");
+  const of = num("of");
+  if (step !== null && of !== null && step > of) throw new HttpError(422, "bad_body", "step must be <= of");
+  const [id] = c.params;
+  const db = c.env.DB;
+  // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.
+  return leaseOp(c, "job.progress", (cur) => {
+    if (cur.flow !== "v3") throw badState("the progress log is for v3 jobs");
+    return {
+      set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)",
+      binds: [pr, session, branch],
+      extra: (token) => [
+        db.prepare(
+          `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
+           SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
+        ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
+      ],
+    };
+  });
+}
+
 async function answer(c: Ctx): Promise<Response> {
   const [qid] = c.params;
   const b = jsonBody(c);
@@ -460,5 +497,6 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/report$/, bases: ["device"], handler: report },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/complete$/, bases: ["device"], handler: complete },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/qualify$/, bases: ["device"], handler: qualify },
+  { method: "POST", pattern: /^\/queue\/([^/]+)\/progress$/, bases: ["device"], handler: progress },
   { method: "POST", pattern: /^\/questions\/([^/]+)\/answer$/, bases: ["device", "person"], handler: answer },
 ];
