@@ -166,9 +166,11 @@ function reject(c: Ctx): Promise<Response> {
 const STAGES = ["qualifying", "approved"] as const;
 
 async function claim(c: Ctx): Promise<Response> {
-  const b = jsonBody(c);
-  onlyKeys(b, ["stage"]);
-  const stage = b.stage === undefined ? null : oneOf(b.stage, "stage", STAGES);
+  // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
+  let b: unknown = null;
+  try { b = c.body ? JSON.parse(c.body) : null; } catch { /* v1: the body is ignored */ }
+  const given = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>).stage : undefined;
+  const stage = given === undefined ? null : oneOf(given, "stage", STAGES);
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
@@ -326,13 +328,18 @@ function qualify(c: Ctx): Promise<Response> {
   const tier = oneOf(b.tier, "tier", ["opus", "sonnet"] as const);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
-  return leaseOp(c, "job.qualified", (cur) => {
-    if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
-    return {
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, reasoning],
-    };
-  });
+  return (async () => {
+    // v3.4: never while an owner question is open.
+    const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
+    if (open) throw badState("an owner question is still open");
+    return leaseOp(c, "job.qualified", (cur) => {
+      if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
+      return {
+        set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+        binds: [handoff, brief, agent, tier, reasoning],
+      };
+    });
+  })();
 }
 
 async function answer(c: Ctx): Promise<Response> {
