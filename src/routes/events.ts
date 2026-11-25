@@ -19,7 +19,7 @@ export const eventRoutes: Route[] = [
           ? db.prepare(`SELECT * FROM events ORDER BY id LIMIT ${LIMIT}`)
           : /^\d+$/.test(since)
             ? db.prepare(`SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ${LIMIT}`).bind(Number(since))
-            : db.prepare(`SELECT * FROM events WHERE at > ? ORDER BY id LIMIT ${LIMIT}`).bind(isoTime(since, "since"));
+            : db.prepare(`SELECT * FROM events WHERE at > ? ORDER BY id LIMIT ${LIMIT}`).bind(isoTime(since.replace(" ", "+"), "since"));
       const { results } = await q.all<EventRow>();
       return json(results.map((e) => ({ id: e.id, at: e.at, actor: e.actor, type: e.type, subject_id: e.subject_id, data: JSON.parse(e.data) })));
     },

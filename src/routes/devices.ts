@@ -8,14 +8,17 @@ interface DeviceRow { id: string; name: string; lane: string; public_key: string
 
 function publicKey(v: unknown): string {
   const s = reqStr(v, "public_key", 100);
-  let raw: Uint8Array;
-  try {
-    raw = fromBase64(s);
-  } catch {
-    throw badBody("public_key must be base64 of a raw 32-byte Ed25519 key");
-  }
-  if (raw.length !== 32) throw badBody("public_key must be base64 of a raw 32-byte Ed25519 key");
+  // Canonical base64 of exactly 32 bytes: 43 chars + "=".
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(s)) throw badBody("public_key must be base64 of a raw 32-byte Ed25519 key");
   return s;
+}
+
+async function importable(s: string): Promise<void> {
+  try {
+    await crypto.subtle.importKey("raw", fromBase64(s), { name: "Ed25519" }, false, ["verify"]);
+  } catch {
+    throw badBody("public_key is not a valid Ed25519 public key");
+  }
 }
 
 export const deviceRoutes: Route[] = [
@@ -29,6 +32,7 @@ export const deviceRoutes: Route[] = [
       const name = reqStr(b.name, "name", 200);
       const lane = oneOf(b.lane, "lane", LANES);
       const pk = publicKey(b.public_key);
+      await importable(pk);
       const id = crypto.randomUUID();
       const at = new Date(c.now).toISOString();
       await c.env.DB.batch([
