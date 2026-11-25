@@ -85,6 +85,8 @@ describe("lease timer", () => {
     await deviceCall(d, "POST", "/queue/claim");
     const asked = (await (await deviceCall(d, "POST", `/queue/${job.id}/ask`, { text: "Which branch?" })).json()) as Job & { questions: { id: string }[] };
     const qid = asked.questions[0].id;
+    // Earlier tests leave jobs that this tick would also re-queue; only this job may come back to ready.
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id != ? AND state IN ('ready', 'claimed', 'questions', 'running')").bind(job.id).run();
     await tick(t + 11 * MIN);
     const q = await env.DB.prepare("SELECT answer, answered_at FROM questions WHERE id = ?").bind(qid).first<{ answer: string | null; answered_at: string | null }>();
     expect(q?.answer).toBeTruthy();
