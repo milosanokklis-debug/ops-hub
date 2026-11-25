@@ -10,7 +10,18 @@ export default defineConfig(async () => {
           plugins: [
             cloudflareTest({
               wrangler: { configPath: "./wrangler.toml" },
-              miniflare: { bindings: { TEST_MIGRATIONS: migrations, ACCESS_AUD: "test-aud" } },
+              miniflare: {
+                bindings: {
+                  TEST_MIGRATIONS: migrations,
+                  ACCESS_AUD: "test-aud",
+                  // Test-only values for the v2 Worker secrets (the real ones are set with wrangler secret put).
+                  LINK_SECRET: "test-link-secret",
+                  REPLAN_SECRET: "test-replan-secret",
+                  GITHUB_WEBHOOK_SECRET: "test-github-secret",
+                  MCP_TOKEN_PERSONAL: "test-mcp-personal",
+                  MCP_TOKEN_WORK: "test-mcp-work",
+                },
+              },
             }),
           ],
           test: { name: "worker", include: ["test/**/*.test.ts"], setupFiles: ["./test/apply-migrations.ts"] },
