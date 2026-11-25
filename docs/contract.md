@@ -1,4 +1,4 @@
-# Shared contract v2
+# Shared contract v2 (v2.1)
 
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
 v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path or
@@ -11,6 +11,9 @@ field changed. These v1 behaviours change or grow, one new status code included;
 | GET /events | New filter `type` | v2.3 |
 | POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
 | Every route except /health | A body over 1 MB is 413 too_large, checked before auth | Errors |
+
+v2.1 adds conversation history (rule v2.13, two new routes; nothing else changed). Client `@ops-hub/client` 0.3.0 has
+the typed calls (`getConversation`, `addMessage`).
 
 Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
 (the released 0.2.0 tarball's `ReportInput` type lacks the later `pr_url` field: pass it anyway with a cast, the
@@ -181,6 +184,8 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 | POST /proposals/:id/decide | Person | {decision: approve or reject} | Proposal. 409 when already decided |
 | GET /notifications | Both | since? (ISO created_at, later ones), state? | Notification[] (oldest first, 200 max) |
 | GET /notifications/:id | Both | none | Notification (the full items list, when a push was truncated) |
+| GET /conversations/:id | Both | none | ConversationMessage[], oldest first; `[]` for an unknown id (v2.13) |
+| POST /conversations/:id/messages | Both | {role: user, assistant or tool, text, data?: object} | ConversationMessage (200); creates the conversation on first use (v2.13) |
 | POST /p/a/:token | Public (signed link) | Optional {minutes_left: 0-10000} for a Partly link | {ok: true, applied, reason?, task? or proposal?}; 401 bad, expired or unsigned token |
 | GET /p/a/:token | Public | none | A small HTML page with one button that POSTs the same link (for email clients and browsers; GET changes nothing) |
 | POST /p/github | Public (GitHub signature) | GitHub webhook payload | 202 queued; 200 for ping; 401 bad signature |
@@ -322,6 +327,15 @@ Counts use the singular for 1 (`1 block`, `1 task`). `/quick/next` looks at bloc
   `{type: "block", id, title, start_at, end_at}`, then the open tasks due today `{type: "task", id, title, due_at}`.
 - `/quick/next`: text `Next: <title> at <HH:MM>.`, or `Nothing scheduled next.`; items: that one block.
 - `/quick/due`: text `Due in the next 48 hours: <n>.`; items: open tasks due within 48 hours, soonest first.
+
+### v2.13 Conversations (v2.1)
+One thread shared by the website chat (person, /v1) and the PC concierge (device, /d/v1).
+- ConversationMessage: `{id, conversation_id, role, text, data, at}`. `id` is a hub-made uuid, `at` the hub's ISO time,
+  `data` an object (`{}` when not given). The id in the path is any non-empty string up to 200 characters.
+- Messages come back in the order they were stored. `text` is 1 to 100,000 characters; `data` at most 100,000
+  characters as JSON. Unknown body fields, a bad role, empty text or a non-object data are 422.
+- Conversations are personal lane: a work-lane device gets 403 on both routes. A person sees every conversation.
+- Every stored message writes one event `conversation.message` (subject: the message id; data: `{conversation_id, role}`).
 
 ## Lease rule (v1)
 A hub timer runs every minute. Any job in claimed, questions or running whose lease has expired goes back to ready and its attempts goes up by one. A controller waiting on an answer keeps renewing.
