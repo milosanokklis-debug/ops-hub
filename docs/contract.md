@@ -1,10 +1,16 @@
 # Shared contract v2
 
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
-v2 is v1 (unchanged, below), the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed.
-The one behaviour change is the upsert status rule (v2.1).
+v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path,
+field or status code changed. Three v1 behaviours change; they are all listed here:
 
-Client: `@ops-hub/client` 0.2.0 has a typed call for every route here
+| v1 route | v2 change | Rule |
+|---|---|---|
+| POST /tasks/upsert | Never moves done or dropped back to open or in_progress; records intake time | v2.1, v2.5 |
+| POST /queue/claim | Also 204 while the lane's usage_state is near_limit | v2.6 |
+| GET /events | New filter `type` | v2.3 |
+
+Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
 (`gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.2.0.tgz`).
 
@@ -95,8 +101,10 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 The website owns the plan. It pushes the hub its work blocks and the other calendar events with `PUT /v1/schedule`.
 
 Block: id (the website's stable id, e.g. the calendar event id), start_at, end_at, title, task_ids (string[]),
-job_id (string or null), checked_at (set by the hub when the block's progress check ran; read-only).
-Calendar event: start_at, end_at, title. Both are busy time for "next free slot".
+job_id (string or null), lane (read-only: `work` when job_id is set, else `personal`), checked_at (read-only, set
+by the hub when the block's progress check ran).
+Calendar event: start_at, end_at, title. Calendar events are personal lane. Blocks and events are both busy time for
+"next free slot". A device sees only its lane's blocks; work devices see no calendar events.
 
 ### Notification (v2)
 The hub's outbox. Every push the hub sends is one row; it is written first and delivered after.
@@ -159,21 +167,26 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 | POST /push/register | Both | {token, platform: android, ios or web, name?} | {id, platform, name, created_at} |
 | GET /settings | Both | none | Settings |
 | PUT /settings | Person | Any subset of Settings | Settings (all fields) |
-| PUT /usage | Device | {state: ok or near_limit} | {lane, state, set_at} for the device's lane |
-| GET /usage | Both | none | [{lane, state, set_at}] (a device sees its lane only) |
-| PUT /schedule | Person | {from, to, blocks: Block[], events: CalendarEvent[]} | {blocks, events, synced_at} (counts) |
-| GET /schedule | Both | from, to (ISO) | {blocks, events, synced_at} |
+| POST /push/unregister | Both | {token} | {ok: true} (also when the token was not registered) |
+| PUT /usage | Both | {state: ok or near_limit, ttl_min?: 1-1440, default 300}; a person also gives lane | {lane, state, set_at, expires_at} |
+| GET /usage | Both | none | [{lane, state, set_at, expires_at}] (a device sees its lane only) |
+| PUT /schedule | Person | {from, to, blocks: Block[], events: CalendarEvent[]} | Counts: {blocks: n, events: n, synced_at} |
+| GET /schedule | Both | from, to (ISO) | Arrays: {blocks: Block[], events: CalendarEvent[], synced_at} |
 | POST /proposals | Both | {kind, title, detail?} | Proposal, 201 |
 | GET /proposals | Both | state? | Proposal[] |
 | POST /proposals/:id/decide | Person | {decision: approve or reject} | Proposal. 409 when already decided |
-| GET /notifications | Person | since? (notification created_at, ISO), state? | Notification[] (oldest first, 200 max) |
-| POST /p/a/:token | Public (signed link) | Optional {minutes_left} for a Partly link | {ok, applied, ...}; 401 bad, expired or unsigned token |
+| GET /notifications | Both | since? (ISO created_at, later ones), state? | Notification[] (oldest first, 200 max) |
+| GET /notifications/:id | Both | none | Notification (the full items list, when a push was truncated) |
+| POST /p/a/:token | Public (signed link) | Optional {minutes_left: 0-10000} for a Partly link | {ok: true, applied, reason?, task? or proposal?}; 401 bad, expired or unsigned token |
 | GET /p/a/:token | Public | none | A small HTML page with one button that POSTs the same link (for email clients and browsers; GET changes nothing) |
 | POST /p/github | Public (GitHub signature) | GitHub webhook payload | 202 queued; 200 for ping; 401 bad signature |
 | POST /p/mcp, POST /p/mcp/:token | Public (per-lane MCP token) | MCP JSON-RPC (Streamable HTTP, JSON responses) | JSON-RPC response; 401 bad token |
 
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
-routes called under /d/v1), 409 lease lost or already decided, 422 bad body.
+routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
+closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
+Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
+show them only their lane.
 
 ## v2 rules
 
@@ -185,29 +198,39 @@ ignored then, every other field still updates. Only PATCH /tasks/:id reopens a t
 - done: status done.
 - partly: status in_progress; estimate_min becomes minutes_left when given. Requests a replan (reason `partly`).
 - not_started: status and estimate unchanged. The task rolls to the evening check-in.
+- A task that is done or dropped takes only `done` again (no change); `partly` or `not_started` there is 409
+  task_closed. minutes_left is an integer 0-10000 and only goes with partly (else 422).
 Each answer also answers that task's open item in any progress or check-in notification. Event `task.progress`.
 
 ### v2.3 Replan requests
 The hub requests a replan with an event `replan.requested`, subject the task id, data `{task_id, reason}`. Reasons:
 `partly` (a Partly answer), `new_due_soon` (an upsert created a task due within 72 hours), `estimate_changed`
-(an upsert or patch changed estimate_min), `rollover` (the evening check-in rolled the task forward).
-- The website picks them up with `GET /v1/events?type=replan.requested&since=<last event id>` and replans.
-- When `settings.replan_url` is set, the hub also POSTs `{task_id, reason, event_id}` (JSON) there. The website's
-  route for it is `POST /api/ops/replan` on the planner. A 2xx logs `replan.sent`; any failure or a missing route
-  logs `replan.failed` with the status or error. The hub's own request never fails because of it.
+(an upsert changed estimate_min of an existing open task; PATCH never requests one, so the website's own edits
+cannot loop), `rollover` (the evening check-in rolled the task forward). One request per change, no other dedupe.
+- The website picks them up with `GET /v1/events?type=replan.requested&since=<last event id>` and replans. This is
+  the main path: the planner is on localhost and the hub cannot reach it.
+- Optional push: when `settings.replan_url` is an https URL and the Worker secret REPLAN_SECRET is set, the hub
+  also POSTs `{task_id, reason, event_id}` (JSON) there, with header `X-Ops-Hub-Signature-256: sha256=<hex HMAC-
+  SHA256 of the body with REPLAN_SECRET>`. The website's route shape is `POST /api/ops/replan` with that body.
+  A 2xx logs `replan.sent`; any failure, timeout (5 s) or missing route logs `replan.failed` with the status or
+  error. The hub's own request never fails because of it.
 
 ### v2.4 Schedule sync
 `PUT /v1/schedule` replaces every block and calendar event that starts in [from, to). A block with the same id
-keeps its checked_at, so a re-sync never repeats a progress check. A block whose end_at moves later than checked_at
-is not checked again. `from` and `to` are ISO times, at most 31 days apart.
+keeps its checked_at, so a re-sync never repeats a progress check: a checked block is never checked again, even if
+its end_at moves. A block the website moves outside [from, to) must be sent in the sync whose window holds its old
+start, or it stays. 422 when: from >= to, more than 31 days apart, more than 500 blocks or events, a duplicate
+block id, a start_at >= end_at, or an item starting outside [from, to).
 
 ### v2.5 Intake age
 Every POST /tasks/upsert call records the time for its source, even when nothing changed. `GET /intake` lists them.
 The morning summary says how old the Canvas and Gmail data is when it is older than intake_stale_hours.
 
 ### v2.6 Usage flag
-A device sets usage_state for its own lane (`PUT /d/v1/usage`). While a lane is near_limit, claim in that lane
-returns 204. Task upserts, intake and everything else carry on. `ok` lifts it.
+A device sets usage_state for its own lane (`PUT /d/v1/usage`); a person may set either lane (`PUT /v1/usage` with
+lane). While a lane is near_limit and before expires_at, claim in that lane returns 204. Task upserts, intake and
+everything else carry on. `ok` lifts it; so does expires_at (default 300 minutes after set_at), so a device that
+dies cannot pause its lane for ever.
 
 ### v2.7 Push delivery
 Push goes through Firebase Cloud Messaging HTTP v1 to every registered token. Each message is a data message (all
@@ -220,14 +243,25 @@ values strings):
 ```
 
 The app builds the notification and calls the action url with POST on a tap (one tap is the whole answer; for
-Partly it may send `{"minutes_left": n}`). A token FCM reports as unregistered is dropped. Without FCM secrets the
-notification stays queued with last_error `no_channel` and is delivered once they are set.
+Partly it may send `{"minutes_left": n}`). FCM caps a message at 4 KB: when the data would pass 3500 bytes, `items`
+is sent as `[]` and `items_truncated` is `"true"`; the app then reads `GET /d/v1/notifications/<id>`.
+A token FCM reports as unregistered is dropped. Without FCM secrets (FCM_SERVICE_ACCOUNT) the notification stays
+queued with last_error `no_channel` and is delivered once they are set. After 5 failed tries it is failed.
+Email (morning summary only) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
+settings.email_to; without either it logs `email.skipped`.
 
 ### v2.8 Signed one-tap links
 `/p/a/<payload>.<signature>`: payload is base64url JSON `{n, a, t?, p?, e}` (notification id, action: done,
 partly, not_started, approve or reject; task id or proposal id; expiry in Unix seconds, 7 days after sending).
-signature is base64url HMAC-SHA256 of the payload text with the Worker secret LINK_SECRET. A bad, expired or
-unsigned token, or LINK_SECRET unset, returns 401. Repeating the same link is 200 and changes nothing more.
+signature is base64url HMAC-SHA256 of the payload text with the Worker secret LINK_SECRET, checked in constant time.
+A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
+- A link is a bearer approval: whoever holds it can use it until it expires. That is the design (the owner's own
+  phone and inbox); links are never logged.
+- Each different link applies its answer, so the latest tap wins, within the v2.2 rules: after Done, a Not started
+  or Partly link comes back `applied: false, reason: "task_closed"` and the task stays done.
+- Repeating the same link is 200 with `applied: false, reason: "already_applied"` and changes nothing more.
+- A proposal already decided: 200, `applied: false, reason: "already_decided"`.
+- The GET page is sent with `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
 
 ### v2.9 Loops (hub timer, every minute)
 - Morning summary at summary_time: one push and one email, three sections only, `Today`, `Canvas`,
@@ -243,22 +277,30 @@ unsigned token, or LINK_SECRET unset, returns 401. Repeating the same link is 20
 - Ops: a device silent for heartbeat_stale_min gets one "PC offline" push per silence; a job that goes dead gets one
   push. Nightly at 07:17 UTC the hub exports every table to the R2 bucket BACKUP.
 
+`since` on /events is an event id (later ids) or an ISO time (later events), as in v1. Lists return at most 1000 rows
+(200 for notifications); page with since.
+
 ### v2.10 GitHub webhook
-`POST /p/github` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with GITHUB_WEBHOOK_SECRET), stores the
+`POST /p/github` checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with GITHUB_WEBHOOK_SECRET, constant
+time; unset or empty secret is 401 for every call), stores the
 delivery once per `X-GitHub-Delivery`, answers 202, and processes it in the timer. A `pull_request` event with action
 `closed` and `merged: true` marks every job whose pr_url equals the PR's html_url, and is not done or dead, done
-(actor `github`). A closed but unmerged PR changes nothing.
+(actor `github`), in either lane. A closed but unmerged PR changes nothing.
 
 ### v2.11 MCP endpoint
 `POST /p/mcp` with `Authorization: Bearer <token>`, or `POST /p/mcp/<token>` for clients that take only a URL.
-The token picks the lane: Worker secrets MCP_TOKEN_PERSONAL and MCP_TOKEN_WORK. One token per lane, used by both
-Claude accounts. Tools (lane-scoped): list_tasks, patch_task, task_progress, quick, list_jobs, create_job,
-answer_question. JSON-RPC methods: initialize, notifications/initialized, ping, tools/list, tools/call.
-Tool errors come back as `isError: true` results, not HTTP errors.
+The token picks the lane: Worker secrets MCP_TOKEN_PERSONAL and MCP_TOKEN_WORK, compared in constant time; an unset
+or empty secret matches nothing (401). One token per lane, used by both Claude accounts. Prefer the header: a token
+in the path can end up in client logs. The hub never logs it.
+Tools (lane-scoped, actor `mcp:<lane>`): list_tasks, patch_task, task_progress, quick (which: today, next or due),
+list_jobs, answer_question. There is no create_job: jobs run prompts on the PCs, so only a person creates them.
+JSON-RPC methods: initialize, notifications/initialized, ping, tools/list, tools/call. GET is 405.
+Tool errors (unknown id, other lane, bad arguments) come back as `isError: true` results, not HTTP errors.
 
 ### v2.12 Quick answers
 Fixed wording, local times (`HH:MM`) in settings.timezone, only the caller's lane (a person sees both lanes).
 Open means status open or in_progress.
+Counts use the singular for 1 (`1 block`, `1 task`). `/quick/next` looks at blocks only, not calendar events.
 - `/quick/today`: text `Today: <n> blocks, <m> tasks due.`; items: today's blocks
   `{type: "block", id, title, start_at, end_at}`, then the open tasks due today `{type: "task", id, title, due_at}`.
 - `/quick/next`: text `Next: <title> at <HH:MM>.`, or `Nothing scheduled next.`; items: that one block.
