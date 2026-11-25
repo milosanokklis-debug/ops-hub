@@ -10,7 +10,7 @@ heartbeats. One Cloudflare Worker with one D1 database, at https://hub.milovonkl
   summary, progress checks, warnings, evening check-in, ops alerts).
 - `/p/*` holds the public routes with their own proof: one-tap links, the GitHub webhook, the MCP endpoint.
 
-The API is the Shared contract in [docs/contract.md](docs/contract.md) (v2).
+The API is the Shared contract in [docs/contract.md](docs/contract.md) (v2.1).
 
 ## Develop
 

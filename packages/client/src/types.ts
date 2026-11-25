@@ -110,3 +110,7 @@ export interface HubNotification {
   state: "queued" | "held" | "sent" | "failed"; hold_until: string | null;
   created_at: string; sent_at: string | null; last_error: string | null;
 }
+
+export type MessageRole = "user" | "assistant" | "tool";
+export interface MessageInput { role: MessageRole; text: string; data?: Record<string, unknown> }
+export interface ConversationMessage { id: string; conversation_id: string; role: MessageRole; text: string; data: Record<string, unknown>; at: string }
