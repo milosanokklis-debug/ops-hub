@@ -228,6 +228,7 @@ describe("queue", () => {
     expect(failed.questions[0].answer).toBeTruthy();
     expect(failed.questions[0].answered_at).not.toBeNull();
     expect(await events(q.id)).toBe(2);
+    expect((await personCall("POST", `/questions/${q.id}/answer`, { answer: "late" })).status).toBe(422);
     await claim(d);
     expect(((await (await post(d, job.id, "report", { note: "n", state: "review" })).json()) as Job).state).toBe("review");
   });
