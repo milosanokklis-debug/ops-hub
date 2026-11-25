@@ -6,7 +6,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "bin": { "ops-hub": "./dist/cli.js" },
+  "bin": { "ops-hub": "./dist/bin.js" },
   "files": ["dist", "README.md"],
   "engines": { "node": ">=20" },
   "scripts": { "build": "tsc -p tsconfig.json", "prepack": "npm run build" }

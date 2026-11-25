@@ -1,11 +1,117 @@
+import { importPrivateKey, signRequest } from "./sign.js";
+import type { CompleteInput, Device, DeviceInput, HeartbeatInput, HubEvent, Job, JobInput, Question, ReportInput, Task, TaskFilter, TaskInput, TaskPatch } from "./types.js";
+
+/** A non-2xx reply. error/detail come from the hub's JSON error body. */
 export class HubError extends Error {
-  constructor(readonly status: number, readonly error: string, readonly detail: string) { super(`${status} ${error}: ${detail}`); }
+  constructor(readonly status: number, readonly error: string, readonly detail: string) {
+    super(`${status} ${error}: ${detail}`);
+    this.name = "HubError";
+  }
 }
+
 type Fetch = typeof fetch;
-export interface DeviceClientOptions { baseUrl: string; deviceId: string; privateKey: CryptoKey | string; fetch?: Fetch }
-export interface PersonClientOptions { baseUrl: string; headers?: Record<string, string>; fetch?: Fetch }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function deviceClient(_o: DeviceClientOptions): any { throw new Error("not implemented"); }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function personClient(_o: PersonClientOptions): any { throw new Error("not implemented"); }
-export async function health(_baseUrl: string, _f?: Fetch): Promise<boolean> { throw new Error("not implemented"); }
+type Query = Record<string, string | number | boolean | undefined>;
+
+function withQuery(path: string, q?: Query): string {
+  if (!q) return path;
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined) p.set(k, String(v));
+  const s = p.toString();
+  return s ? `${path}?${s}` : path;
+}
+
+const seg = (id: string) => encodeURIComponent(id);
+
+async function parse<T>(res: Response): Promise<T> {
+  if (res.status === 204) return null as T;
+  const text = await res.text();
+  let body: unknown = null;
+  try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  if (!res.ok) {
+    const b = (body ?? {}) as { error?: string; detail?: string };
+    throw new HubError(res.status, b.error ?? "http_error", b.detail ?? (text.slice(0, 200) || res.statusText));
+  }
+  return body as T;
+}
+
+type Send = <T>(method: string, path: string, body?: unknown) => Promise<T>;
+
+function taskCalls(send: Send) {
+  return {
+    upsertTask: (t: TaskInput) => send<Task>("POST", "/tasks/upsert", t),
+    listTasks: (f?: TaskFilter) => send<Task[]>("GET", withQuery("/tasks", f as Query)),
+    patchTask: (id: string, p: TaskPatch) => send<Task>("PATCH", `/tasks/${seg(id)}`, p),
+    listJobs: () => send<Job[]>("GET", "/jobs"),
+  };
+}
+
+export interface DeviceClientOptions {
+  baseUrl: string;
+  deviceId: string;
+  /** A CryptoKey, or base64 PKCS#8 as stored by `ops-hub keygen`. */
+  privateKey: CryptoKey | string;
+  fetch?: Fetch;
+}
+
+/** Calls under /d/v1, each signed with the device key. */
+export function deviceClient(o: DeviceClientOptions) {
+  const base = o.baseUrl.replace(/\/+$/, "");
+  const f = o.fetch ?? fetch;
+  let key: Promise<CryptoKey> | undefined;
+  const send: Send = async (method, path, body) => {
+    key ??= typeof o.privateKey === "string" ? importPrivateKey(o.privateKey) : Promise.resolve(o.privateKey);
+    const full = `/d/v1${path}`;
+    const text = body === undefined ? "" : JSON.stringify(body);
+    const headers = await signRequest({ deviceId: o.deviceId, privateKey: await key, method, path: full, body: text });
+    if (body !== undefined) headers["content-type"] = "application/json";
+    return parse(await f(base + full, { method, headers, body: body === undefined ? undefined : text }));
+  };
+  return {
+    ...taskCalls(send),
+    /** The oldest ready job in this device's lane under a 10-minute lease, or null when there is none. */
+    claim: () => send<Job | null>("POST", "/queue/claim"),
+    renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
+    ask: (id: string, text: string) => send<Job>("POST", `/queue/${seg(id)}/ask`, { text }),
+    report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
+    complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
+    heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
+  };
+}
+
+export interface PersonClientOptions {
+  baseUrl: string;
+  /** Extra headers, e.g. CF-Access-Client-Id / CF-Access-Client-Secret for a service token. */
+  headers?: Record<string, string>;
+  fetch?: Fetch;
+}
+
+/** Calls under /v1 (behind Cloudflare Access). */
+export function personClient(o: PersonClientOptions) {
+  const base = o.baseUrl.replace(/\/+$/, "");
+  const f = o.fetch ?? fetch;
+  const send: Send = async (method, path, body) => {
+    const headers: Record<string, string> = { ...o.headers };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    return parse(await f(`${base}/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+  };
+  return {
+    ...taskCalls(send),
+    createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
+    answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
+    registerDevice: (d: DeviceInput) => send<Device>("POST", "/devices", d),
+    listDevices: () => send<Device[]>("GET", "/devices"),
+    /** since: an event id (later ids) or an ISO time (later events). */
+    listEvents: (q?: { since?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
+  };
+}
+
+/** GET /health: true on 200, false otherwise (including network errors). */
+export async function health(baseUrl: string, f: Fetch = fetch): Promise<boolean> {
+  try {
+    return (await f(`${baseUrl.replace(/\/+$/, "")}/health`)).status === 200;
+  } catch {
+    return false;
+  }
+}
+
+export type { Question };

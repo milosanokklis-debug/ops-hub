@@ -1,0 +1,60 @@
+# @ops-hub/client
+
+Typed calls, request signing and a small CLI for the ops-hub Shared contract v1. No runtime dependencies;
+Node 20+ (Web Crypto Ed25519). Not on the public npm registry: it ships as a tarball on a GitHub release of the
+private repo milosanokklis-debug/ops-hub.
+
+## Install
+
+```bash
+gh release download client-v0.1.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.1.0.tgz
+```
+
+(`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence
+the tarball.) Check it: `npx ops-hub health --url https://hub.milovonklis.cc`.
+
+## Device setup
+
+```bash
+npx ops-hub keygen                 # prints the public key; stores the private key in the OS keychain or a 0600 file it names
+# a person registers it: POST /v1/devices {"name": "...", "lane": "personal|work", "public_key": "<printed key>"}
+npx ops-hub set-device <device-id> --url https://hub.milovonklis.cc
+npx ops-hub call GET /tasks        # signed request to /d/v1/tasks
+npx ops-hub call --print POST /heartbeat '{"running_jobs":0,"disk_free_gb":50}'   # print only, sends nothing
+```
+
+Key store: macOS Keychain (`security`), Linux Secret Service (`secret-tool`), else
+`~/.config/ops-hub/device-key` (mode 0600). Force one with `OPS_HUB_KEY_STORE=file|keychain`.
+Settings: `--url` or `OPS_HUB_URL`, `OPS_HUB_DEVICE_ID`, else `~/.config/ops-hub/config.json`.
+`call` on a `/v1/...` path sends `CF-Access-Client-Id` / `CF-Access-Client-Secret` from the environment.
+
+## Library
+
+```ts
+import { deviceClient, personClient, health, HubError } from "@ops-hub/client";
+
+const hub = deviceClient({ baseUrl: "https://hub.milovonklis.cc", deviceId, privateKey /* base64 PKCS#8 or CryptoKey */ });
+const job = await hub.claim();          // Job, or null on 204
+if (job) await hub.renew(job.id);       // throws HubError { status: 409, error, detail } if the lease was lost
+
+const me = personClient({ baseUrl: "https://hub.milovonklis.cc", headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } });
+await me.createJob({ lane: "work", repo, path, title, prompt, idempotency_key });
+```
+
+Device client: upsertTask, listTasks, patchTask, listJobs, claim, renew, ask, report, complete, heartbeat.
+Person client: upsertTask, listTasks, patchTask, createJob, listJobs, answerQuestion, registerDevice, listDevices,
+listEvents. Every non-2xx reply throws `HubError` with the hub's `status`, `error` and `detail`.
+
+## Signature
+
+Each device request carries `X-Device-Id`, `X-Timestamp` (Unix seconds) and `X-Signature`: base64 of the Ed25519
+signature over
+
+```
+METHOD \n PATH \n TIMESTAMP \n lowercase-hex-sha256(body)
+```
+
+PATH is the full path as sent, **including the `/d/v1` base and the query string**, e.g.
+`/d/v1/tasks?status=open`. An empty body hashes the empty string. `signRequest` and `canonicalString` do this;
+the hub uses the same `canonicalString`. The public key sent to `POST /v1/devices` is base64 of the raw 32 bytes.
