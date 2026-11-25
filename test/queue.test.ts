@@ -158,6 +158,20 @@ describe("queue", () => {
     expect(((await (await personCall("POST", `/questions/${q2.id}/answer`, { answer: "b" })).json()) as Job).state).toBe("running");
   });
 
+  it("AC-6.5 ask on a review job whose lease ran out starts a fresh lease, so the timer leaves it alone", async () => {
+    const d = await makeDevice("work");
+    const job = await createJob();
+    await claim(d);
+    await post(d, job.id, "report", { note: "PR open", state: "review" });
+    await expireLease(job.id);
+    const r = await post(d, job.id, "ask", { text: "Merge now?" });
+    expect(r.status).toBe(200);
+    const j = (await r.json()) as Job;
+    expect(j.state).toBe("questions");
+    expect(Date.parse(j.lease_expires_at!)).toBeGreaterThan(Date.now() + TEN_MIN - 5_000);
+    expect((await post(d, job.id, "renew")).status).toBe(200);
+  });
+
   it("AC-6.6 report sets the note and review; a bad state gives 422", async () => {
     const d = await makeDevice("work");
     const job = await createJob();
