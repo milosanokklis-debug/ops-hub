@@ -14,7 +14,7 @@ CREATE TABLE heartbeats (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   device_id     TEXT NOT NULL REFERENCES devices(id),
   at            TEXT NOT NULL,
-  running_jobs  TEXT NOT NULL,
+  running_jobs  TEXT NOT NULL CHECK (json_valid(running_jobs)),
   disk_free_gb  REAL
 );
 CREATE INDEX heartbeats_device_at ON heartbeats (device_id, at);
@@ -31,7 +31,7 @@ CREATE TABLE tasks (
   estimate_min  INTEGER,
   status        TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done', 'dropped')),
   important     INTEGER NOT NULL CHECK (important IN (0, 1)),
-  meta          TEXT NOT NULL DEFAULT '{}',
+  meta          TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(meta)),
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL,
   wtoken        TEXT
@@ -78,6 +78,10 @@ CREATE TABLE events (
   actor       TEXT NOT NULL,
   type        TEXT NOT NULL,
   subject_id  TEXT NOT NULL,
-  data        TEXT NOT NULL DEFAULT '{}'
+  data        TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(data))
 );
 CREATE INDEX events_at ON events (at);
+
+-- The event log is append-only.
+CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;

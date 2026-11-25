@@ -17,5 +17,6 @@ ACCESS_AUD = ""
 [[d1_databases]]
 binding = "DB"
 database_name = "ops-hub"
+# Placeholder: replaced with the real id from `wrangler d1 create ops-hub` at deploy (docs/deploy.md).
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
