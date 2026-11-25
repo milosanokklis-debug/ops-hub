@@ -58,7 +58,7 @@ describe("tasks", () => {
     await mk({ lane: "personal", status: "open", kind: "homework", important: true, due_at: "2026-12-01T00:00:00Z" });
     await mk({ lane: "personal", status: "done", kind: "email", important: false, due_at: null });
     await mk({ lane: "work", status: "open", kind: "application", important: false, due_at: "2026-11-26T00:00:00Z" });
-    const mine = (list: Array<{ meta: { tag?: string } }>) => list.filter((t) => t.meta.tag === tag);
+    const mine = (list: Array<{ meta: { tag?: string }; lane?: string }>) => list.filter((t) => t.meta.tag === tag);
     const d = await makeDevice("personal");
     const dl = mine(await (await deviceCall(d, "GET", "/tasks")).json());
     expect(dl.length).toBe(2);
