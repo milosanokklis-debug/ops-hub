@@ -10,6 +10,10 @@ export function dueDate(s: Settings, at: string, nowMs: number): string | null {
   return diff >= 0 && diff < LATE_MIN ? localDate(nowMs, s.timezone) : null;
 }
 
+export async function releaseRun(db: D1Database, key: string): Promise<void> {
+  await db.prepare("DELETE FROM runs WHERE key = ?").bind(key).run();
+}
+
 /** Claims the once-only run `key`; false when it already ran. */
 export async function claimRun(db: D1Database, key: string, at: string): Promise<boolean> {
   return !!(await db.prepare("INSERT INTO runs (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING RETURNING key").bind(key, at).first());

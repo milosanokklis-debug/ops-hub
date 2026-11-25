@@ -187,6 +187,8 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
 routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
 closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
+A once-a-day run (summary, check-in) that fails is tried again the next minute; a failed nightly export is not
+(it logs backup.failed). Proposals and settings are readable by both lanes' devices; only a person changes settings.
 Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
 show them only their lane.
 

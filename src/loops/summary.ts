@@ -4,7 +4,7 @@ import { eventDirect } from "../events";
 import { enqueue } from "../notify";
 import { loadSettings, type Settings } from "../settings";
 import { hhmm, iso, localDate, when } from "../time";
-import { claimRun, dueDate } from "./daily";
+import { claimRun, dueDate, releaseRun } from "./daily";
 
 const H = 3_600_000;
 
@@ -52,6 +52,16 @@ export async function morningSummary(env: Env, nowMs: number): Promise<void> {
   const s = await loadSettings(db);
   const date = dueDate(s, s.summary_time, nowMs);
   if (!date || !(await claimRun(db, `summary:${date}`, iso(nowMs)))) return;
+  try {
+    await runSummary(env, db, s, date, nowMs);
+  } catch (e) {
+    // A failed run does not use up the day: the next tick tries again.
+    await releaseRun(db, `summary:${date}`);
+    throw e;
+  }
+}
+
+async function runSummary(env: Env, db: D1Database, s: Settings, date: string, nowMs: number): Promise<void> {
   const body = await buildSummary(db, s, nowMs);
   const title = "Morning summary";
   await db.batch(enqueue(db, { kind: "summary", dedupe_key: `summary:${date}@${iso(nowMs)}`, title, body }, nowMs));

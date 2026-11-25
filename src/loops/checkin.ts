@@ -1,19 +1,29 @@
 /** Evening check-in (contract v2.9): one checklist of unanswered progress items, rolled forward. */
 import { enqueue } from "../notify";
 import { requestReplan } from "../replan";
-import { loadSettings } from "../settings";
+import { loadSettings, type Settings } from "../settings";
 import { iso } from "../time";
-import { claimRun, dueDate } from "./daily";
+import { claimRun, dueDate, releaseRun } from "./daily";
 
 export async function eveningCheckin(env: Env, nowMs: number, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   const db = env.DB;
   const s = await loadSettings(db);
   const date = dueDate(s, s.checkin_time, nowMs);
   if (!date || !(await claimRun(db, `checkin:${date}`, iso(nowMs)))) return;
+  try {
+    await runCheckin(env, db, s, date, nowMs, waitUntil);
+  } catch (e) {
+    // A failed run does not use up the day: the next tick tries again.
+    await releaseRun(db, `checkin:${date}`);
+    throw e;
+  }
+}
+
+async function runCheckin(env: Env, db: D1Database, s: Settings, date: string, nowMs: number, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   const { results } = await db.prepare(
     `SELECT i.notification_id, i.task_id, t.title, t.status FROM notification_items i
        JOIN notifications n ON n.id = i.notification_id JOIN tasks t ON t.id = i.task_id
-     WHERE n.kind = 'progress' AND i.answer IS NULL AND i.rolled_at IS NULL ORDER BY n.created_at, i.rowid`,
+     WHERE n.kind = 'progress' AND n.state = 'sent' AND i.answer IS NULL AND i.rolled_at IS NULL ORDER BY n.created_at, i.rowid`,
   ).all<{ notification_id: string; task_id: string; title: string; status: string }>();
   if (results.length === 0) return;
   const now = iso(nowMs);

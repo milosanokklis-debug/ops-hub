@@ -1,11 +1,12 @@
 import { eventDirect } from "./events";
 import { loadSettings } from "./settings";
+import { iso } from "./time";
 
 export type ReplanReason = "partly" | "new_due_soon" | "estimate_changed" | "rollover";
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-export async function hmacHex(secret: string, text: string): Promise<string> {
+async function hmacHex(secret: string, text: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
 }
@@ -17,7 +18,7 @@ export async function hmacHex(secret: string, text: string): Promise<string> {
  */
 export async function requestReplan(env: Env, waitUntil: (p: Promise<unknown>) => void, taskId: string, reason: ReplanReason, actor: string, nowMs: number): Promise<void> {
   const db = env.DB;
-  const at = new Date(nowMs).toISOString();
+  const at = iso(nowMs);
   const row = await db
     .prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, ?, 'replan.requested', ?, ?) RETURNING id")
     .bind(at, actor, taskId, JSON.stringify({ task_id: taskId, reason }))

@@ -1,11 +1,11 @@
+import { iso } from "../time";
 import { eventDirect } from "../events";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { loadSettings, parseSettingsPatch } from "../settings";
 import { badBody, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
 
-const iso = (ms: number) => new Date(ms).toISOString();
-export const DEFAULT_USAGE_TTL_MIN = 300;
+const DEFAULT_USAGE_TTL_MIN = 300;
 
 /** Push tokens and notifications are personal: a work-lane device may not touch them. */
 export function personalOnly(c: Ctx): void {

@@ -1,3 +1,4 @@
+import { iso } from "../time";
 import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
@@ -19,7 +20,6 @@ interface JobRow { id: string; lane: string; repo: string; path: string; title: 
 interface QuestionRow { id: string; job_id: string; text: string; answer: string | null; asked_at: string; answered_at: string | null }
 
 const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
-const iso = (ms: number) => new Date(ms).toISOString();
 const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 
 /** Jobs with their questions (oldest question first), in the order given. */

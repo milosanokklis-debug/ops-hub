@@ -83,7 +83,7 @@ async function upsert(c: Ctx): Promise<Response> {
   checkLane(c, row.lane);
   // v2.3 replan triggers.
   const open = row.status === "open" || row.status === "in_progress";
-  if (!existing && open && row.due_at && Date.parse(row.due_at) - c.now < REPLAN_DUE_MS) await requestReplan(c.env, c.waitUntil, row.id, "new_due_soon", c.caller.actor, c.now);
+  if (!existing && open && row.due_at && Date.parse(row.due_at) > c.now && Date.parse(row.due_at) - c.now < REPLAN_DUE_MS) await requestReplan(c.env, c.waitUntil, row.id, "new_due_soon", c.caller.actor, c.now);
   else if (existing && open && existing.estimate_min !== row.estimate_min) await requestReplan(c.env, c.waitUntil, row.id, "estimate_changed", c.caller.actor, c.now);
   return json(toTask(row));
 }
