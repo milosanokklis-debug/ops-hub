@@ -1,8 +1,5 @@
 declare namespace Cloudflare {
-  interface Env {
-    DB: D1Database;
-    ACCESS_TEAM_DOMAIN: string;
-    ACCESS_AUD: string;
+  interface Env extends globalThis.Env {
     TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
   }
 }
