@@ -279,7 +279,8 @@ A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
 - Evening check-in at checkin_time: one checklist of every unanswered progress item; each is rolled forward
   (rollover replan request) and leaves later check-ins.
 - Ops: a device silent for heartbeat_stale_min gets one "PC offline" push per silence; a job that goes dead gets one
-  push. Nightly at 07:17 UTC the hub exports every table to the R2 bucket BACKUP.
+  push. Once a day at or after 07:17 UTC the hub exports every table (not push_tokens or link_uses) as a JSON array to
+  `backups/<date>/<table>.json` in the R2 bucket BACKUP.
 
 `since` on /events is an event id (later ids) or an ISO time (later events), as in v1. Lists return at most 1000 rows
 (200 for notifications); page with since.
