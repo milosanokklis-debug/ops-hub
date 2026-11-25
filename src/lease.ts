@@ -1,9 +1,10 @@
 import { eventFor, newToken } from "./events";
-import { JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs";
+import { closeQuestions, JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs";
 
 /**
  * Lease rule (contract v1): any job in claimed, questions or running whose lease has expired goes back to ready
- * with attempts + 1; when attempts reaches MAX_ATTEMPTS it goes to dead instead (A1). One batch, one event per job.
+ * with attempts + 1; when attempts reaches MAX_ATTEMPTS it goes to dead instead (A1). Its open questions are
+ * closed. One batch, one event per changed job or question.
  */
 export async function expireLeases(db: D1Database, nowMs: number): Promise<void> {
   const now = new Date(nowMs).toISOString();
@@ -15,5 +16,6 @@ export async function expireLeases(db: D1Database, nowMs: number): Promise<void>
        WHERE state IN ('claimed', 'questions', 'running') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?`,
     ).bind(MAX_ATTEMPTS, now, token, now),
     eventFor(db, "jobs", token, { at: now, actor: "hub", type: "job.lease_expired" }, JOB_DATA),
+    ...closeQuestions(db, token, { at: now, actor: "hub", type: "question.closed" }),
   ]);
 }

@@ -33,6 +33,24 @@ async function withQuestions(db: D1Database, rows: JobRow[]) {
   return rows.map((r) => ({ ...r, questions: byJob.get(r.id)! }));
 }
 
+/** Text that closes a question left open when its job leaves the run (failed, completed or lease expired). */
+export const CLOSED_ANSWER = "(closed: the job left this run unanswered)";
+
+/**
+ * Statements that close the open questions of the job rows carrying `jobToken`, one event each, so a job
+ * back in the queue starts its next run with no open question. Run in the same batch after the job update.
+ */
+export function closeQuestions(db: D1Database, jobToken: string, m: EventMeta): D1PreparedStatement[] {
+  const qtoken = newToken();
+  return [
+    db.prepare(
+      `UPDATE questions SET answer = ?, answered_at = ?, wtoken = ?
+       WHERE answer IS NULL AND job_id IN (SELECT id FROM jobs WHERE wtoken = ?)`,
+    ).bind(CLOSED_ANSWER, m.at, qtoken, jobToken),
+    eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
+  ];
+}
+
 async function oneJob(db: D1Database, id: string) {
   const row = await db.prepare(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`).bind(id).first<JobRow>();
   if (!row) throw notFound("no such job");
@@ -175,7 +193,7 @@ function complete(c: Ctx): Promise<Response> {
     sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE 'ready' END", "claimed_by = NULL");
     binds.push(MAX_ATTEMPTS);
   }
-  return leaseOp(c, result === "done" ? "job.done" : "job.failed", sets.join(", "), binds);
+  return leaseOp(c, result === "done" ? "job.done" : "job.failed", sets.join(", "), binds, (token) => closeQuestions(c.env.DB, token, meta(c, "question.closed")));
 }
 
 async function answer(c: Ctx): Promise<Response> {
@@ -184,7 +202,7 @@ async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT job_id, answer FROM questions WHERE id = ?").bind(qid).first<{ job_id: string; answer: string | null }>();
+  const q = await db.prepare("SELECT job_id FROM questions WHERE id = ?").bind(qid).first<{ job_id: string }>();
   if (!q) throw notFound("no such question");
   const qtoken = newToken();
   const jtoken = newToken();
