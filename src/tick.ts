@@ -3,6 +3,7 @@ import { expireLeases } from "./lease";
 import { eveningCheckin } from "./loops/checkin";
 import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
+import { deadlineWarnings } from "./loops/warn";
 import { deliver } from "./notify";
 
 export type Loop = [name: string, run: () => Promise<unknown>];
@@ -20,6 +21,7 @@ export async function runLoops(loops: Loop[]): Promise<void> {
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   await runLoops([
     ["progress", () => progressCheck(env, nowMs)],
+    ["warn", () => deadlineWarnings(env, nowMs)],
     ["summary", () => morningSummary(env, nowMs)],
     ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
     ["lease", () => expireLeases(env.DB, nowMs)],
