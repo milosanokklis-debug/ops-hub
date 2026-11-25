@@ -72,7 +72,7 @@ claimed; wait 11 minutes (the lease timer) before the next run, which clears rea
 The client check from an empty folder:
 
 ```bash
-gh release download client-v0.1.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.1.1.tgz
+gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.2.0.tgz
 npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
 ```
