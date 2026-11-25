@@ -6,9 +6,9 @@ workers_dev = false
 
 routes = [{ pattern = "hub.milovonklis.cc", custom_domain = true }]
 
+# Every minute: leases and the loops (src/tick.ts), and at 07:17 UTC the nightly export to R2.
 [triggers]
-# Every minute: leases and the loops (src/tick.ts). 07:17 UTC: the nightly export to R2.
-crons = ["* * * * *", "17 7 * * *"]
+crons = ["* * * * *"]
 
 [vars]
 ACCESS_TEAM_DOMAIN = "little-heart-1c6e.cloudflareaccess.com"

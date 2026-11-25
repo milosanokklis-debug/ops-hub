@@ -21,11 +21,11 @@ export async function runLoops(loops: Loop[]): Promise<void> {
   }
 }
 
-/** The nightly export's own cron (07:17 UTC). */
-export const BACKUP_CRON = "17 7 * * *";
+/** The nightly export runs in the minute tick at this UTC time. */
+export const BACKUP_AT_UTC = "07:17";
 
-export async function tick(env: Env, nowMs: number, cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
-  if (cron === BACKUP_CRON) return runLoops([["backup", () => nightlyExport(env, nowMs)]]);
+export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
+  if (new Date(nowMs).toISOString().slice(11, 16) === BACKUP_AT_UTC) await runLoops([["backup", () => nightlyExport(env, nowMs)]]);
   await runLoops([
     ["progress", () => progressCheck(env, nowMs)],
     ["warn", () => deadlineWarnings(env, nowMs)],
