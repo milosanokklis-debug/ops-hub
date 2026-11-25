@@ -1,0 +1,21 @@
+name = "ops-hub"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+routes = [{ pattern = "hub.milovonklis.cc", custom_domain = true }]
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+ACCESS_TEAM_DOMAIN = "little-heart-1c6e.cloudflareaccess.com"
+# ACCESS_AUD is the main Access application's audience tag, set at deploy (docs/deploy.md).
+ACCESS_AUD = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ops-hub"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

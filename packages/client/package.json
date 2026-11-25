@@ -1,0 +1,13 @@
+{
+  "name": "@ops-hub/client",
+  "version": "0.1.0",
+  "description": "Typed client, request signing and CLI for the ops-hub Shared contract v1",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "bin": { "ops-hub": "./dist/cli.js" },
+  "files": ["dist", "README.md"],
+  "engines": { "node": ">=20" },
+  "scripts": { "build": "tsc -p tsconfig.json", "prepack": "npm run build" }
+}
