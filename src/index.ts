@@ -1,18 +1,10 @@
 import { authenticateDevice, authenticatePerson } from "./auth";
 import { errorResponse, HttpError, json, notFound } from "./http";
-import { match, type Base, type Route } from "./router";
-import { deviceRoutes } from "./routes/devices";
-import { eventRoutes } from "./routes/events";
-import { jobRoutes } from "./routes/jobs";
-import { notificationRoutes } from "./routes/notifications";
-import { proposalRoutes } from "./routes/proposals";
+import { match, type Base } from "./router";
+import { routes } from "./routes/all";
 import { handlePublic } from "./routes/public";
-import { scheduleRoutes } from "./routes/schedule";
-import { settingsRoutes } from "./routes/settings";
-import { taskRoutes } from "./routes/tasks";
 import { tick } from "./tick";
 
-const routes: Route[] = [...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes];
 
 const MAX_BODY = 1024 * 1024;
 

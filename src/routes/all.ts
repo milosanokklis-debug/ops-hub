@@ -1,0 +1,14 @@
+import type { Route } from "../router";
+import { deviceRoutes } from "./devices";
+import { eventRoutes } from "./events";
+import { jobRoutes } from "./jobs";
+import { notificationRoutes } from "./notifications";
+import { proposalRoutes } from "./proposals";
+import { scheduleRoutes } from "./schedule";
+import { settingsRoutes } from "./settings";
+import { taskRoutes } from "./tasks";
+
+/** Every route under /v1 and /d/v1. */
+export const routes: Route[] = [
+  ...taskRoutes, ...jobRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes,
+];

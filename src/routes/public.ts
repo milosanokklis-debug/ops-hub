@@ -1,5 +1,6 @@
 /** Public routes under /p (contract v2): each carries its own proof. */
 import { githubHook } from "../github";
+import { mcp } from "../mcp";
 import { HttpError, json } from "../http";
 import { sha256Hex, verifyLink, type LinkPayload } from "../links";
 import { applyProgress, parseProgress } from "../progress";
@@ -82,6 +83,8 @@ export async function handlePublic(c: PublicCtx): Promise<Response | null> {
   const path = c.url.pathname;
   const a = /^\/p\/a\/([^/]+)$/.exec(path);
   if (a) return oneTap(c, a[1]);
+  const m = /^\/p\/mcp(?:\/([^/]+))?$/.exec(path);
+  if (m) return mcp(c.env, c.request, m[1] ? decodeURIComponent(m[1]) : null, c.body, c.now, c.waitUntil);
   if (path === "/p/github") return githubHook(c.env, c.request, c.raw, c.body, c.now);
   return null;
 }
