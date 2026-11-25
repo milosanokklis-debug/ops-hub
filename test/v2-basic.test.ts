@@ -1,0 +1,143 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
+
+const DEFAULTS = {
+  timezone: "America/New_York",
+  summary_time: "07:30",
+  checkin_time: "21:00",
+  quiet_hours: { start: "22:00", end: "07:00" },
+  warn_due_within_hours: 24,
+  intake_stale_hours: 12,
+  heartbeat_stale_min: 5,
+  replan_url: null,
+  email_to: null,
+};
+
+let seq = 0;
+const task = (over: Record<string, unknown> = {}) => ({
+  source: "canvas", source_id: `b-${++seq}-${crypto.randomUUID().slice(0, 6)}`, lane: "personal", kind: "homework", title: "Essay",
+  url: null, due_at: null, estimate_min: 60, status: "open", important: false, meta: {}, ...over,
+});
+
+describe("settings", () => {
+  it("AC-3.1 defaults, partial PUT, and 422 on a bad time", async () => {
+    const r0 = await personCall("GET", "/settings");
+    expect(r0.status).toBe(200);
+    expect(await r0.json()).toEqual(DEFAULTS);
+    const d = await makeDevice("personal");
+    expect(await (await deviceCall(d, "GET", "/settings")).json()).toEqual(DEFAULTS);
+
+    const r1 = await personCall("PUT", "/settings", { summary_time: "06:45", quiet_hours: { start: "23:00", end: "06:30" } });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ ...DEFAULTS, summary_time: "06:45", quiet_hours: { start: "23:00", end: "06:30" } });
+    const r2 = await personCall("PUT", "/settings", { checkin_time: "20:15" });
+    expect(await r2.json()).toEqual({ ...DEFAULTS, summary_time: "06:45", checkin_time: "20:15", quiet_hours: { start: "23:00", end: "06:30" } });
+
+    for (const bad of [{ summary_time: "7:30" }, { checkin_time: "24:00" }, { timezone: "Mars/Base" }, { quiet_hours: { start: "22:00" } }, { replan_url: "http://x" }, { nope: 1 }]) {
+      const r = await personCall("PUT", "/settings", bad);
+      expect(r.status, JSON.stringify(bad)).toBe(422);
+    }
+    // A device cannot change settings (person-only route under /d/v1 is 404).
+    expect((await deviceCall(d, "PUT", "/settings", { checkin_time: "20:00" })).status).toBe(404);
+    expect(((await (await personCall("GET", "/settings")).json()) as { checkin_time: string }).checkin_time).toBe("20:15");
+  });
+});
+
+describe("usage flag", () => {
+  it("AC-3.2 near_limit makes claim 204 while upserts still work; ok lifts it", async () => {
+    const w = await makeDevice("work");
+    const key = crypto.randomUUID();
+    const job = { lane: "work", repo: `r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key };
+    expect((await personCall("POST", "/jobs", job)).status).toBe(201);
+
+    const set = await deviceCall(w, "PUT", "/usage", { state: "near_limit" });
+    expect(set.status).toBe(200);
+    const u = (await set.json()) as { lane: string; state: string; set_at: string; expires_at: string };
+    expect(u.lane).toBe("work");
+    expect(u.state).toBe("near_limit");
+    expect(Date.parse(u.expires_at) - Date.parse(u.set_at)).toBe(300 * 60_000);
+
+    expect((await deviceCall(w, "POST", "/queue/claim")).status).toBe(204);
+    const up = await deviceCall(w, "POST", "/tasks/upsert", task({ lane: "work", source: "manual" }));
+    expect(up.status).toBe(200);
+    // The other lane is not paused.
+    const p = await makeDevice("personal");
+    const mine = (await (await deviceCall(p, "GET", "/usage")).json()) as { lane: string; state: string }[];
+    expect(mine.every((x) => x.lane === "personal")).toBe(true);
+
+    expect((await deviceCall(w, "PUT", "/usage", { state: "ok" })).status).toBe(200);
+    const c = await deviceCall(w, "POST", "/queue/claim");
+    expect(c.status).toBe(200);
+    expect(((await c.json()) as { idempotency_key: string }).idempotency_key).toBe(key);
+  });
+
+  it("AC-3.2 a person sets either lane; an expired flag no longer pauses claim", async () => {
+    const r = await personCall("PUT", "/usage", { lane: "work", state: "near_limit", ttl_min: 1 });
+    expect(r.status).toBe(200);
+    expect((await personCall("PUT", "/usage", { state: "near_limit" })).status).toBe(422);
+    const all = (await (await personCall("GET", "/usage")).json()) as { lane: string; state: string }[];
+    expect(all.find((x) => x.lane === "work")?.state).toBe("near_limit");
+    await env.DB.prepare("UPDATE usage_state SET expires_at = ? WHERE lane = 'work'").bind(new Date(Date.now() - 1000).toISOString()).run();
+    const w = await makeDevice("work");
+    const key = crypto.randomUUID();
+    await personCall("POST", "/jobs", { lane: "work", repo: `r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key });
+    expect((await deviceCall(w, "POST", "/queue/claim")).status).toBe(200);
+  });
+});
+
+describe("push register", () => {
+  it("AC-3.3 register is idempotent per token; unregister removes it; work devices get 403", async () => {
+    const d = await makeDevice("personal");
+    const token = `fcm-${crypto.randomUUID()}`;
+    const r1 = await deviceCall(d, "POST", "/push/register", { token, platform: "android", name: "pixel" });
+    expect(r1.status).toBe(200);
+    const b1 = (await r1.json()) as { id: string; platform: string; name: string };
+    expect(b1.platform).toBe("android");
+    expect(b1.name).toBe("pixel");
+    const r2 = await deviceCall(d, "POST", "/push/register", { token, platform: "android", name: "pixel" });
+    expect(((await r2.json()) as { id: string }).id).toBe(b1.id);
+    expect(await countRows("push_tokens", "token = ?", token)).toBe(1);
+    expect((await deviceCall(d, "POST", "/push/register", { token, platform: "pager" })).status).toBe(422);
+
+    expect((await deviceCall(d, "POST", "/push/unregister", { token })).status).toBe(200);
+    expect(await countRows("push_tokens", "token = ?", token)).toBe(0);
+    expect((await deviceCall(d, "POST", "/push/unregister", { token })).status).toBe(200);
+
+    const w = await makeDevice("work");
+    expect((await deviceCall(w, "POST", "/push/register", { token, platform: "android" })).status).toBe(403);
+  });
+});
+
+describe("upsert status rule (v2.1)", () => {
+  it("AC-3.4 a re-sync with status open does not reopen a done task; other fields still update", async () => {
+    const d = await makeDevice("personal");
+    const body = task();
+    const t = (await (await deviceCall(d, "POST", "/tasks/upsert", body)).json()) as { id: string };
+    expect((await personCall("PATCH", `/tasks/${t.id}`, { status: "done" })).status).toBe(200);
+    const r = await deviceCall(d, "POST", "/tasks/upsert", { ...body, title: "Essay (edited)" });
+    const after = (await r.json()) as { status: string; title: string };
+    expect(after.status).toBe("done");
+    expect(after.title).toBe("Essay (edited)");
+    const again = (await (await deviceCall(d, "POST", "/tasks/upsert", { ...body, title: "Essay (edited)", status: "in_progress" })).json()) as { status: string };
+    expect(again.status).toBe("done");
+    // PATCH still reopens.
+    expect(((await (await personCall("PATCH", `/tasks/${t.id}`, { status: "open" })).json()) as { status: string }).status).toBe("open");
+  });
+});
+
+describe("events type filter", () => {
+  it("AC-3.5 GET /events?type= returns only that type", async () => {
+    const d = await makeDevice("personal");
+    await deviceCall(d, "POST", "/tasks/upsert", task());
+    await personCall("PUT", "/settings", { intake_stale_hours: 13 });
+    const r = await personCall("GET", "/events?type=task.upserted");
+    expect(r.status).toBe(200);
+    const evs = (await r.json()) as { type: string }[];
+    expect(evs.length).toBeGreaterThan(0);
+    expect(evs.every((e) => e.type === "task.upserted")).toBe(true);
+    const s = (await (await personCall("GET", "/events?type=settings.changed&since=0")).json()) as { type: string }[];
+    expect(s.length).toBeGreaterThan(0);
+    expect(s.every((e) => e.type === "settings.changed")).toBe(true);
+  });
+});
