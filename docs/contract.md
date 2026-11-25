@@ -2,13 +2,14 @@
 
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
 v2 is v1, the v1 clarifications, and the v2 additions. Nothing in v1 was removed or renamed, and no v1 path,
-field or status code changed. Three v1 behaviours change; they are all listed here:
+field or status code changed. Four v1 behaviours change or grow; they are all listed here:
 
 | v1 route | v2 change | Rule |
 |---|---|---|
 | POST /tasks/upsert | Never moves done or dropped back to open or in_progress; records intake time | v2.1, v2.5 |
 | POST /queue/claim | Also 204 while the lane's usage_state is near_limit | v2.6 |
 | GET /events | New filter `type` | v2.3 |
+| POST /queue/:id/report | New optional field `pr_url`, so a job in review can be matched when its PR merges | v2.10 |
 
 Client: `@ops-hub/client` 0.2.0, released together with this contract, has a typed call for every route here
 (`gh release download client-v0.2.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then

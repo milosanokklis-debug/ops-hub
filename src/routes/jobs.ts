@@ -170,17 +170,20 @@ function ask(c: Ctx): Promise<Response> {
 
 function report(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["note", "state"]);
+  onlyKeys(b, ["note", "state", "pr_url"]);
   const note = reqStr(b.note, "note", 10_000);
+  // v2: report may set pr_url, so a job in review can be matched when its PR merges.
+  const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
   const state = b.state === undefined ? null : oneOf(b.state, "state", ["running", "review"] as const);
   // A job with an open question stays in questions (an answer moves it on). Leaving review starts a fresh lease,
   // since the timer does not watch review jobs. SET reads the old row values.
   const sets = [
     "note = ?",
+    "pr_url = CASE WHEN ? THEN ? ELSE pr_url END",
     "state = CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = jobs.id AND answer IS NULL) THEN ? ELSE state END",
     "lease_expires_at = CASE WHEN state = 'review' AND ? = 'running' THEN ? ELSE lease_expires_at END",
   ];
-  return leaseOp(c, "job.reported", sets.join(", "), [note, state, state, state, iso(c.now + LEASE_MS)]);
+  return leaseOp(c, "job.reported", sets.join(", "), [note, pr !== undefined ? 1 : 0, pr ?? null, state, state, state, iso(c.now + LEASE_MS)]);
 }
 
 function complete(c: Ctx): Promise<Response> {

@@ -1,0 +1,70 @@
+/** GitHub webhook (contract v2.10): verify, store once per delivery, process in the timer. */
+import { HttpError, json } from "./http";
+import { closeQuestions, JOB_DATA } from "./routes/jobs";
+import { eventFor, newToken } from "./events";
+import { iso } from "./time";
+
+const enc = new TextEncoder();
+const badSig = () => new HttpError(401, "bad_proof", "bad GitHub signature");
+
+function unhex(s: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[0-9a-f]{64}$/.test(s)) return null;
+  return Uint8Array.from(s.match(/../g)!, (h) => parseInt(h, 16));
+}
+
+/** X-Hub-Signature-256 = "sha256=" + hex HMAC-SHA256(raw body). crypto.subtle.verify compares in constant time. */
+async function verify(secret: string | undefined, header: string | null, body: string): Promise<boolean> {
+  if (!secret || !header?.startsWith("sha256=")) return false;
+  const mac = unhex(header.slice(7));
+  if (!mac) return false;
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("HMAC", key, mac, enc.encode(body));
+}
+
+export async function githubHook(env: Env, request: Request, body: string, nowMs: number): Promise<Response> {
+  if (request.method !== "POST") throw new HttpError(405, "method_not_allowed", "POST only");
+  if (!(await verify(env.GITHUB_WEBHOOK_SECRET, request.headers.get("X-Hub-Signature-256"), body))) throw badSig();
+  const event = request.headers.get("X-GitHub-Event") ?? "";
+  const delivery = request.headers.get("X-GitHub-Delivery") ?? "";
+  if (!event || !delivery || delivery.length > 200) throw new HttpError(422, "bad_body", "X-GitHub-Event and X-GitHub-Delivery are required");
+  if (event === "ping") return json({ ok: true });
+  await env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
+    .bind(delivery, event, body, iso(nowMs)).run();
+  return json({ queued: true }, 202);
+}
+
+const KEEP_MS = 30 * 24 * 3_600_000;
+
+/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github). */
+export async function processDeliveries(env: Env, nowMs: number): Promise<void> {
+  const db = env.DB;
+  const now = iso(nowMs);
+  await db.prepare("DELETE FROM webhook_deliveries WHERE processed_at IS NOT NULL AND processed_at < ?").bind(iso(nowMs - KEEP_MS)).run();
+  const { results } = await db.prepare("SELECT id, event, payload FROM webhook_deliveries WHERE processed_at IS NULL ORDER BY received_at LIMIT 50")
+    .all<{ id: string; event: string; payload: string }>();
+  for (const d of results) {
+    let result = "ignored";
+    const stmts: D1PreparedStatement[] = [];
+    try {
+      const p = JSON.parse(d.payload) as { action?: string; pull_request?: { html_url?: string; merged?: boolean } };
+      const url = p.pull_request?.html_url;
+      if (d.event === "pull_request" && p.action === "closed" && p.pull_request?.merged === true && typeof url === "string") {
+        const token = newToken();
+        const m = { at: now, actor: "github", type: "job.done" };
+        stmts.push(
+          db.prepare(
+            `UPDATE jobs SET state = 'done', lease_expires_at = NULL, updated_at = ?, wtoken = ?
+             WHERE pr_url = ? AND state NOT IN ('done', 'dead')`,
+          ).bind(now, token, url),
+          eventFor(db, "jobs", token, m, JOB_DATA),
+          ...closeQuestions(db, token, { ...m, type: "question.closed" }),
+        );
+        result = "merged";
+      }
+    } catch {
+      result = "bad_payload";
+    }
+    stmts.push(db.prepare("UPDATE webhook_deliveries SET processed_at = ?, result = ? WHERE id = ?").bind(now, result, d.id));
+    await db.batch(stmts);
+  }
+}

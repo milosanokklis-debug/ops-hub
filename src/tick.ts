@@ -1,4 +1,5 @@
 /** The hub timer (every minute). Each loop runs on its own, so one failing loop never stops the others. */
+import { processDeliveries } from "./github";
 import { expireLeases } from "./lease";
 import { eveningCheckin } from "./loops/checkin";
 import { progressCheck } from "./loops/progress";
@@ -24,6 +25,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["warn", () => deadlineWarnings(env, nowMs)],
     ["summary", () => morningSummary(env, nowMs)],
     ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
+    ["github", () => processDeliveries(env, nowMs)],
     ["lease", () => expireLeases(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
