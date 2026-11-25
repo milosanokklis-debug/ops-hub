@@ -46,7 +46,13 @@ Zero Trust dashboard (one.dash.cloudflare.com), team `little-heart-1c6e`:
 5. Health. Add an application → Self-hosted. Name `ops-hub health`, hostname `hub` . `milovonklis.cc`,
    path `health`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
 
-Then put the AUD tag in `wrangler.toml` (`ACCESS_AUD`; it is an identifier, not a secret) and deploy again.
+Then store the AUD tag as a Worker secret (done 2026-11-24). It is an identifier rather than a credential, but
+as a secret it stays out of the repo (the secret scanner flags it) and survives every deploy:
+
+```bash
+npx wrangler secret put ACCESS_AUD   # paste the AUD tag when asked
+```
+
 Until `ACCESS_AUD` is set the Worker refuses every /v1 request.
 
 ## Live checks

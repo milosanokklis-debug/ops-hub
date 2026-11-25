@@ -11,8 +11,8 @@ crons = ["* * * * *"]
 
 [vars]
 ACCESS_TEAM_DOMAIN = "little-heart-1c6e.cloudflareaccess.com"
-# ACCESS_AUD is the main Access application's audience tag, set at deploy (docs/deploy.md).
-ACCESS_AUD = ""
+# ACCESS_AUD (the main Access application's audience tag) is a Worker secret, not a var: `wrangler secret put
+# ACCESS_AUD` (docs/deploy.md). A secret survives deploys from this file; a var here would overwrite it.
 
 [[d1_databases]]
 binding = "DB"
