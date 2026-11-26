@@ -105,9 +105,9 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
 The hub no longer backs itself up (R2 needs a paid subscription). The owner's PC does it, as the owner's user.
 `scripts/backup-local.sh` runs `npx wrangler d1 export ops-hub --remote`, gzips the result into
 `~/backups/ops-hub/ops-hub-<UTC date>.sql.gz` and keeps the newest 14. If it fails it exits non-zero, logs
-`backup failed` to the journal and writes `~/backups/ops-hub/FAILED` (removed by the next success) for the Watchdog.
+`backup failed` to the journal and writes `~/backups/ops-hub/FAILED` (removed by the next success). Nothing reads FAILED yet: check `journalctl --user -u ops-hub-backup` or that file; a Watchdog check on it is a follow-up.
 
-Install (needs `npx wrangler login` done once as this user, and `npx` on the PATH that systemd --user sees: with nvm, add `Environment=PATH=<dir of npx>:/usr/bin:/bin` to the service):
+The repo path must have no spaces. The export briefly blocks writes to the database while it runs (a second or two at this size). Install (needs `npx wrangler login` done once as this user, and `npx` on the PATH that systemd --user sees: with nvm, add `Environment=PATH=<dir of npx>:/usr/bin:/bin` to the service):
 ```bash
 cd projects/ops-hub && npm ci
 mkdir -p ~/.config/systemd/user ~/backups/ops-hub
@@ -128,7 +128,7 @@ npx wrangler d1 time-travel restore ops-hub --timestamp <ISO time before the dam
 ```
 2. Second choice, the local file. Restore into a fresh or empty database (create one with
    `npx wrangler d1 create <name>`, then use that name below instead of `ops-hub`); running it on a database that
-   still has the tables fails on CREATE TABLE.
+   still has the tables fails on CREATE TABLE. Afterwards put the new `database_id` in wrangler.toml and redeploy.
 ```bash
 gunzip -k ~/backups/ops-hub/ops-hub-<YYYY-MM-DD>.sql.gz
 npx wrangler d1 execute ops-hub --remote --file ~/backups/ops-hub/ops-hub-<YYYY-MM-DD>.sql
