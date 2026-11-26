@@ -1,5 +1,4 @@
 /** The hub timer (every minute). Each loop runs on its own, so one failing loop never stops the others. */
-import { nightlyExport } from "./backup";
 import { processDeliveries } from "./github";
 import { expireLeases } from "./lease";
 import { eveningCheckin } from "./loops/checkin";
@@ -23,7 +22,6 @@ export async function runLoops(loops: Loop[]): Promise<void> {
 
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   await runLoops([
-    ["backup", () => nightlyExport(env, nowMs)],
     ["progress", () => progressCheck(env, nowMs)],
     ["warn", () => deadlineWarnings(env, nowMs)],
     ["summary", () => morningSummary(env, nowMs)],

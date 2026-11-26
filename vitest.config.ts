@@ -31,6 +31,10 @@ export default defineConfig(async () => {
         {
           test: { name: "client", include: ["packages/client/test/**/*.test.ts"], environment: "node" },
         },
+        {
+          // Shell script tests (run real processes, so plain node rather than the Workers pool).
+          test: { name: "scripts", include: ["scripts/**/*.test.ts"], environment: "node" },
+        },
       ],
     },
   };

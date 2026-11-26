@@ -100,15 +100,39 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
    `https://hub.milovonklis.cc/p/mcp/<token>` (the token in the path, since the form takes only a URL). Treat that
    URL as a secret. OAuth is not built; ask for it if a connector refuses the URL form.
 
-## 8. Nightly export bucket
+## 8. Nightly local backup (no paid product)
 
+The hub no longer backs itself up (R2 needs a paid subscription). The owner's PC does it, as the owner's user.
+`scripts/backup-local.sh` runs `npx wrangler d1 export ops-hub --remote`, gzips the result into
+`~/backups/ops-hub/ops-hub-<UTC date>.sql.gz` and keeps the newest 14. If it fails it exits non-zero, logs
+`backup failed` to the journal and writes `~/backups/ops-hub/FAILED` (removed by the next success). Nothing reads FAILED yet: check `journalctl --user -u ops-hub-backup` or that file; a Watchdog check on it is a follow-up.
+
+The repo path must have no spaces. The export briefly blocks writes to the database while it runs (a second or two at this size). Install (needs `npx wrangler login` done once as this user, and `npx` on the PATH that systemd --user sees: with nvm, add `Environment=PATH=<dir of npx>:/usr/bin:/bin` to the service):
 ```bash
-npx wrangler r2 bucket create ops-hub-backup   # R2 must be enabled on the account first (dashboard → R2)
+cd projects/ops-hub && npm ci
+mkdir -p ~/.config/systemd/user ~/backups/ops-hub
+sed "s|@HUB_DIR@|$PWD|" deploy/systemd/ops-hub-backup.service > ~/.config/systemd/user/ops-hub-backup.service
+cp deploy/systemd/ops-hub-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now ops-hub-backup.timer
+loginctl enable-linger "$USER"        # run even when not logged in
+systemctl --user start ops-hub-backup.service && ls -l ~/backups/ops-hub   # test now
+systemctl --user list-timers ops-hub-backup.timer                          # next run 03:30
 ```
-Keep the bucket private (no public access, no custom domain). It holds tasks, events and settings (email_to).
-Uncomment the `[[r2_buckets]]` block in wrangler.toml, commit, deploy. Check the next morning:
-`npx wrangler r2 object get ops-hub-backup/backups/<YYYY-MM-DD>/tasks.json --remote --pipe | head -c 200`.
-Until then each night logs `backup.skipped`.
+
+### Restore
+1. First choice, D1 Time Travel (built in, no extra cost, to the minute; how far back depends on the plan: 7 days free, 30 days paid):
+```bash
+npx wrangler d1 time-travel info ops-hub
+npx wrangler d1 time-travel restore ops-hub --timestamp <ISO time before the damage>
+```
+2. Second choice, the local file. Restore into a fresh or empty database (create one with
+   `npx wrangler d1 create <name>`, then use that name below instead of `ops-hub`); running it on a database that
+   still has the tables fails on CREATE TABLE. Afterwards put the new `database_id` in wrangler.toml and redeploy.
+```bash
+gunzip -k ~/backups/ops-hub/ops-hub-<YYYY-MM-DD>.sql.gz
+npx wrangler d1 execute ops-hub --remote --file ~/backups/ops-hub/ops-hub-<YYYY-MM-DD>.sql
+```
 
 ## 9. External uptime check on /health
 Any free monitor works, e.g. UptimeRobot: New monitor → HTTP(s), URL `https://hub.milovonklis.cc/health`,

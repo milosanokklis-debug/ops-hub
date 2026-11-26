@@ -6,7 +6,7 @@ workers_dev = false
 
 routes = [{ pattern = "hub.milovonklis.cc", custom_domain = true }]
 
-# Every minute: leases and the loops (src/tick.ts), and at 07:17 UTC the nightly export to R2.
+# Every minute: leases and the loops (src/tick.ts). The nightly backup is not here: scripts/backup-local.sh runs on the owner's PC.
 [triggers]
 crons = ["* * * * *"]
 
@@ -30,11 +30,6 @@ database_id = "c807612a-05f8-43af-87af-87a1058c305a"
 migrations_dir = "migrations"
 
 # ---- Owner steps first (docs/owner-steps.md), then uncomment. Deploy fails while a binding's resource is missing. ----
-# Nightly export bucket: npx wrangler r2 bucket create ops-hub-backup
-# [[r2_buckets]]
-# binding = "BACKUP"
-# bucket_name = "ops-hub-backup"
-#
 # Summary email: Email Routing enabled on milovonklis.cc with the owner's address verified as a destination.
 # [[send_email]]
 # name = "MAIL"
