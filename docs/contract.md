@@ -210,8 +210,7 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
 routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
 closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
-A once-a-day run (summary, check-in) that fails is tried again the next minute; a failed nightly export is not
-(it logs backup.failed). Proposals and settings are readable by both lanes' devices; only a person changes settings.
+A once-a-day run (summary, check-in) that fails is tried again the next minute. Proposals and settings are readable by both lanes' devices; only a person changes settings.
 Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
 show them only their lane.
 
@@ -310,8 +309,7 @@ A bad, expired or unsigned token, or LINK_SECRET unset or empty, returns 401.
   them, and may later turn failed (v2.7 retry rule). A prompt rolled by the check-in before its push went out may
   still be pushed later; its links still apply to the task, and the check-in item is the one that records the answer.
 - Ops: a device silent for heartbeat_stale_min gets one "PC offline" push per silence; a job that goes dead gets one
-  push. Once a day at or after 07:17 UTC the hub exports every table (not push_tokens or link_uses) as a JSON array to
-  `backups/<date>/<table>.json` in the R2 bucket BACKUP.
+  push. The nightly backup is not the hub's job: the owner's PC runs `scripts/backup-local.sh` (docs/owner-steps.md).
 
 `since` on /events is an event id (later ids) or an ISO time (later events), as in v1. Lists return at most 1000 rows
 (200 for notifications); page with since.

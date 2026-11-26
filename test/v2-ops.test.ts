@@ -61,27 +61,6 @@ describe("ops alerts", () => {
   });
 });
 
-describe("nightly export", () => {
-  it("AC-12.3 writes one JSON object per table under the date; without the bucket logs backup.skipped", async () => {
-    const puts = new Map<string, string>();
-    const BACKUP = { put: async (key: string, value: string) => void puts.set(key, value) } as unknown as R2Bucket;
-    await personCall("POST", "/proposals", { kind: "add", title: "Backup me" });
-    const at = Date.UTC(2026, 10, 26, 7, 17);
-    await tick(at, { BACKUP }, "17 7 * * *");
-    const keys = [...puts.keys()].sort();
-    for (const t of ["devices", "events", "jobs", "notifications", "proposals", "questions", "tasks", "settings_kv"].map((x) => (x === "settings_kv" ? "kv" : x)))
-      expect(keys).toContain(`backups/2026-11-26/${t}.json`);
-    expect(keys.every((k) => k.startsWith("backups/2026-11-26/"))).toBe(true);
-    const proposals = JSON.parse(puts.get("backups/2026-11-26/proposals.json")!) as { title: string }[];
-    expect(proposals.some((p) => p.title === "Backup me")).toBe(true);
-    expect(keys.some((k) => k.includes("d1_migrations") || k.includes("sqlite_"))).toBe(false);
-
-    await tick(at, { BACKUP: undefined }, "17 7 * * *");
-    const ev = (await (await personCall("GET", "/events?type=backup.skipped")).json()) as unknown[];
-    expect(ev.length).toBeGreaterThan(0);
-  });
-});
-
 describe("contract conformance", () => {
   it("AC-12.4 every route docs/contract.md lists exists", async () => {
     const d = await makeDevice("personal");

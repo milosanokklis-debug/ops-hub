@@ -21,6 +21,4 @@ interface Env {
   /** Sender address for the summary email (var) and the send_email binding. */
   EMAIL_FROM?: string;
   MAIL?: SendEmail;
-  /** R2 bucket for the nightly export. */
-  BACKUP?: R2Bucket;
 }

@@ -4,6 +4,7 @@
 # On failure: exits non-zero, logs "backup failed" to stderr (journald) and writes $BACKUP_DIR/FAILED
 # for the Watchdog to read. A later success removes FAILED.
 set -uo pipefail
+umask 077
 
 DIR="${BACKUP_DIR:-$HOME/backups/ops-hub}"
 KEEP=14
@@ -24,7 +25,7 @@ fail() {
 mkdir -p "$DIR" || fail "cannot create $DIR"
 cd "$(dirname "$0")/.." || fail "cannot enter project dir"
 
-npx wrangler d1 export ops-hub --remote --output "$OUT" 2>"$ERR" || fail "wrangler d1 export exited $?: $(tail -n 3 "$ERR" | tr '\n' ' ')"
+npx --no-install wrangler d1 export ops-hub --remote --output "$OUT" 2>"$ERR" || fail "wrangler d1 export exited $?: $(tail -n 3 "$ERR" | tr '\n' ' ')"
 [ -s "$OUT" ] || fail "export wrote an empty file"
 gzip -c "$OUT" > "$OUT.gz.tmp" || fail "gzip failed"
 mv -f "$OUT.gz.tmp" "$OUT.gz" && rm -f "$OUT"
