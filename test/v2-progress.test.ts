@@ -121,7 +121,7 @@ describe("progress check at block end", () => {
     await tick(now, { FCM_SERVICE_ACCOUNT: sa });
     expect(fcm.to(token).some((m) => m.data.body.includes("Quiet task"))).toBe(false);
     await tick(now + 32 * M, { FCM_SERVICE_ACCOUNT: sa });
-    expect(fcm.to(token).filter((m) => m.data.body.includes("Quiet task")).length).toBe(1);
+    expect(fcm.to(token).filter((m) => m.data.kind === "progress" && m.data.body.includes("Quiet task")).length).toBe(1);
   });
 
   it("AC-7.3 a failing loop does not stop the lease timer", async () => {
