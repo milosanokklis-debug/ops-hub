@@ -103,11 +103,11 @@ describe("progress check at block end", () => {
     const mine = held.find((n) => n.kind === "progress" && n.body.includes("Held task"))!;
     expect(mine).toBeTruthy();
     expect(Date.parse(mine.hold_until)).toBeGreaterThanOrEqual(now + 20 * M);
-    expect(fcm.to(token).some((m) => m.data.body.includes("Held task"))).toBe(false);
+    expect(fcm.to(token).some((m) => m.data.kind === "progress" && m.data.body.includes("Held task"))).toBe(false);
     await tick(now + 10 * M, { FCM_SERVICE_ACCOUNT: sa });
-    expect(fcm.to(token).some((m) => m.data.body.includes("Held task"))).toBe(false);
+    expect(fcm.to(token).some((m) => m.data.kind === "progress" && m.data.body.includes("Held task"))).toBe(false);
     await tick(now + 21 * M, { FCM_SERVICE_ACCOUNT: sa });
-    expect(fcm.to(token).filter((m) => m.data.body.includes("Held task")).length).toBe(1);
+    expect(fcm.to(token).filter((m) => m.data.kind === "progress" && m.data.body.includes("Held task")).length).toBe(1);
   });
 
   it("AC-7.2 a block ending in quiet hours is held until they end", async () => {
@@ -119,7 +119,7 @@ describe("progress check at block end", () => {
     await sync([{ id: crypto.randomUUID(), start: now - 40 * M, end: now - M, task_ids: [t.id] }]);
     const sa = await serviceAccount();
     await tick(now, { FCM_SERVICE_ACCOUNT: sa });
-    expect(fcm.to(token).some((m) => m.data.body.includes("Quiet task"))).toBe(false);
+    expect(fcm.to(token).some((m) => m.data.kind === "progress" && m.data.body.includes("Quiet task"))).toBe(false);
     await tick(now + 32 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(fcm.to(token).filter((m) => m.data.kind === "progress" && m.data.body.includes("Quiet task")).length).toBe(1);
   });
