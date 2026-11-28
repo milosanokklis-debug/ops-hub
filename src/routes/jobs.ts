@@ -4,6 +4,7 @@ import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { int, LANES, oneOf, onlyKeys, prUrls, relatedRepos, repoName, reqStr, str } from "../validate";
+import { loadSettings } from "../settings";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -13,7 +14,7 @@ export const MAX_ATTEMPTS = 3;
 
 const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at"] as const;
+const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 const JSON_COLS = ["related_repos", "pr_urls"] as const;
 const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].join(", ");
@@ -57,6 +58,10 @@ interface QuestionRow { id: string; job_id: string; text: string; answer: string
 const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
 export const badState = (detail: string) => new HttpError(409, "bad_state", detail);
 export const forbidden = (detail: string) => new HttpError(403, "forbidden", detail);
+/** v3.11: an audit entry in the job's progress log, by the caller, for each row of `table` carrying `token`. */
+const auditRow = (db: D1Database, c: Ctx, text: string, table: "jobs" | "questions", token: string) =>
+  db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ${table === "jobs" ? "id" : "job_id"}, ?, ?, ? FROM ${table} WHERE wtoken = ?`)
+    .bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, token);
 const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 /** Contract v3.7: device writes on a job set last_activity_at (bound value; null keeps the old one). */
 const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
@@ -151,9 +156,9 @@ async function create(c: Ctx): Promise<Response> {
   const token = newToken();
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
   ]);
@@ -180,18 +185,21 @@ async function list(c: Ctx): Promise<Response> {
 }
 
 /** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
-async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string): Promise<Response> {
+async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
   const cur = await jobHead(c, id);
   if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
   const db = c.env.DB;
   const token = newToken();
   const now = iso(c.now);
+  // An audited (device self-approval) change also needs the job to still be the caller's own personal job.
+  const own = audit ? " AND lane = 'personal' AND created_by = ?" : "";
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND flow = 'v3' AND state = ? RETURNING id`,
-    ).bind(...binds, now, token, activity(c), id, from),
+       WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
+    ).bind(...binds, now, token, activity(c), id, from, ...(audit ? [c.caller.actor] : [])),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
   ]);
   if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
   return json(await oneJob(db, id));
@@ -202,19 +210,35 @@ const submit = (c: Ctx) => {
   return transition(c, c.params[0], "draft", "state = 'qualifying'", [], "job.submitted");
 };
 
-function approve(c: Ctx): Promise<Response> {
+/**
+ * v3.11: a device may approve or reject only with device_self_approve on, as a personal-lane device, and only a
+ * personal job it created itself; 403 otherwise. Returns the audit text for a device, undefined for a person.
+ */
+async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
+  if (c.caller.kind !== "device") return undefined;
+  await jobHead(c, id);
+  const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
+  const allowed = !!c.caller.deviceId && c.caller.lane === "personal" && job?.lane === "personal"
+    && job.created_by === c.caller.actor && (await loadSettings(c.env.DB)).device_self_approve === true;
+  if (!allowed) throw forbidden("a device approves or rejects only its own personal jobs, with device_self_approve on");
+  return `${verb} by ${c.caller.actor} (setting device_self_approve)${note ? `: ${note}` : ""}`;
+}
+
+async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
+  const audit = await selfDecision(c, c.params[0], "approved", null);
   // v3.4: approval starts a new stage, so the attempts count starts again.
-  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved");
+  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
 }
 
-function reject(c: Ctx): Promise<Response> {
+async function reject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = reqStr(b.note, "note", 10_000);
-  return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected");
+  const audit = await selfDecision(c, c.params[0], "rejected", note);
+  return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected", audit);
 }
 
 /**
@@ -502,10 +526,16 @@ async function answer(c: Ctx): Promise<Response> {
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
+  // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs.
+  let audit: string | null = null;
   if (c.caller.deviceId) {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
-    if (q.audience !== "steven") throw forbidden("only a person answers an owner question");
+    if (q.audience !== "steven") {
+      const allowed = c.caller.lane === "personal" && q.lane === "personal" && (await loadSettings(db)).device_answer_personal === true;
+      if (!allowed) throw forbidden("only a person answers an owner question");
+      audit = `answered owner question ${qid} as ${c.caller.actor} (setting device_answer_personal)`;
+    }
   }
   const qtoken = newToken();
   const jtoken = newToken();
@@ -540,6 +570,8 @@ async function answer(c: Ctx): Promise<Response> {
        AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
     // v3.7: a device answer is activity on the job.
     db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
+    // v3.11: a device answer to an owner question leaves an audit row, only when the answer was written.
+    ...(audit ? [auditRow(db, c, audit, "questions", qtoken)] : []),
   ]);
   if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
   return json(await oneJob(db, q.job_id));
@@ -549,8 +581,8 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/submit$/, bases: ["device", "person"], handler: submit },
-  { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["person"], handler: approve },
-  { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["person"], handler: reject },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["device", "person"], handler: approve },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["device", "person"], handler: reject },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },

@@ -12,7 +12,8 @@ describe("Shared contract v3 document", () => {
     for (const r of ["POST /jobs/:id/submit", "POST /jobs/:id/approve", "POST /jobs/:id/reject", "POST /queue/:id/qualify", "POST /queue/:id/progress",
       "POST /jobs/:id/flags", "POST /jobs/:id/flags/:kind/clear"])
       expect(contract, r).toContain(`| ${r} |`);
-    for (const field of ["audience", "answered_by", "session_ref", "branch", "last_activity_at", "handoff", "brief", "tier", "reasoning", "decision_note"])
+    for (const field of ["audience", "answered_by", "session_ref", "branch", "last_activity_at", "handoff", "brief", "tier", "reasoning", "decision_note", "created_by", "device_answer_personal", "device_self_approve"])
       expect(contract, field).toContain(`| ${field} |`);
+    expect(contract).toContain("### v3.11 Device permissions");
   });
 });

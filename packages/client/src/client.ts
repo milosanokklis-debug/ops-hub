@@ -54,10 +54,13 @@ function taskCalls(send: Send) {
     createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
     submitJob: (id: string) => send<Job>("POST", `/jobs/${seg(id)}/submit`),
     /** Retires a job that is not terminal (it becomes failed, note "cancelled: ..."); a terminal job is returned unchanged. */
+    /** A person approves or rejects any job; a device only its own personal jobs with device_self_approve on (v3.11). */
+    approveJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/approve`, note === undefined ? {} : { note }),
+    rejectJob: (id: string, note: string) => send<Job>("POST", `/jobs/${seg(id)}/reject`, { note }),
     cancelJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/cancel`, { note }),
     setFlag: (id: string, f: FlagInput) => send<Job>("POST", `/jobs/${seg(id)}/flags`, f),
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
-    /** A person answers any question; a device only steven questions of its lane (v3.5). */
+    /** A person answers any question; a device steven questions of its lane (v3.5), and owner questions of personal jobs as a personal device with device_answer_personal on (v3.11). */
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
     // v2
     taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
@@ -143,8 +146,6 @@ export function personClient(o: PersonClientOptions) {
   };
   return {
     ...taskCalls(send),
-    approveJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/approve`, note === undefined ? {} : { note }),
-    rejectJob: (id: string, note: string) => send<Job>("POST", `/jobs/${seg(id)}/reject`, { note }),
     registerDevice: (d: DeviceInput) => send<Device>("POST", "/devices", d),
     listDevices: () => send<Device[]>("GET", "/devices"),
     /** since: an event id (later ids) or an ISO time (later events); type: one event type (v2). */

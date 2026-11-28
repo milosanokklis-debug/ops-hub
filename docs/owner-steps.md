@@ -1,3 +1,29 @@
+# Owner steps for device permissions (contract v3.11)
+
+Deploy is manual. ORDER IS A HARD RULE: back up, apply the migration FIRST, then deploy. The new Worker reads and
+writes `jobs.created_by`, so it fails on the old schema; the Worker running now keeps working on the new schema
+(0006 only adds a nullable column).
+
+```bash
+cd projects/ops-hub && git switch main && git pull
+npx wrangler whoami                                                        # logged in as the owner
+npx wrangler d1 export ops-hub --remote --output ops-hub-before-0006.sql   # backup; keep it out of the repo
+npx wrangler d1 migrations apply ops-hub --remote                          # 0006_job_created_by.sql FIRST
+npx wrangler deploy                                                        # only after the migration
+curl -s https://hub.example.com/health                                     # {"ok":true}
+```
+
+Then merge and deploy the personal-planner PR (its Settings page shows the two switches only when the hub returns
+them). Both switches start off. Client 0.5.0 (device `approveJob` / `rejectJob`, new types) is released as
+`client-v0.5.0` when callers need it; until then the docs' download line for 0.5.0 has nothing to fetch:
+
+```bash
+cd packages/client && npm pack                                  # ops-hub-client-0.5.0.tgz
+gh release create client-v0.5.0 ops-hub-client-0.5.0.tgz --prerelease --title "@ops-hub/client 0.5.0"
+```
+
+Rollback: redeploy the previous Worker; it runs on the new schema. The column can stay.
+
 # Owner steps for contract v3 (hub-jobs-v3)
 
 Only the deploy needs the owner. v3 adds no secret and no binding. Push stays off this round.
