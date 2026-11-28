@@ -7,7 +7,7 @@ interface Job { id: string; repo: string; state: string; note: string | null; le
 let seq = 0;
 const body = (over: Record<string, unknown> = {}) => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", repo: "owner/name", path: `p/${n}`, title: "T", prompt: "P", idempotency_key: `rc-${n}`, ...over };
+  return { lane: "work", repo: "owner/name", path: `p/${n}`, title: "T", prompt: "P", idempotency_key: `rc-${n}`, flow: "v1", ...over };
 };
 const create = (over: Record<string, unknown> = {}) => personCall("POST", "/jobs", body(over));
 const types = async (id: string) =>
