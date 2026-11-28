@@ -123,7 +123,7 @@ export async function jobHead(c: Ctx, id: string): Promise<Head> {
 async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow"]);
-  const flow = b.flow === undefined ? "v1" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
+  const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
     repo: repoName(b.repo, "repo"),

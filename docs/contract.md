@@ -7,7 +7,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Route | v3 change | Rule |
 |---|---|---|
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
-| POST /jobs | Optional `flow`; `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
+| POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane | v3.5 |
 
@@ -372,9 +372,9 @@ no model. Every rule below is lane-scoped like v1: a device sees and changes onl
 so work jobs only ever reach the work PC's devices.
 
 ### v3.1 Two flows
-`flow` is `v1` or `v3`. A job created without `flow` is a v1 job and keeps the v1 states and routes exactly as
-before, so the opsctl controller already deployed keeps working until pc-coding replaces it. A v3 job uses the v3
-states. Existing jobs are v1 jobs; the hub never moves a job from one flow to the other.
+`flow` is `v1` or `v3`. A job created without `flow` is a v3 draft (the default since hub-repo-validate); send
+`flow: "v1"` explicitly for a v1 job, which keeps the v1 states and routes exactly as before. A v3 job uses the v3
+states. Existing jobs keep their flow; the hub never moves a job from one flow to the other.
 
 v3 states: `draft` → `qualifying` → `needs_answers` → `qualifying` → `awaiting_approval` → `approved` → `building` →
 `review` → `done`, plus `failed` and `dead`. `failed` is kept from v1 and the hub does not set it: a failed run is

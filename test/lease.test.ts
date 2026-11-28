@@ -10,7 +10,7 @@ const MIN = 60_000;
 let seq = 0;
 async function createJob(): Promise<Job> {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  const r = await personCall("POST", "/jobs", { lane: "work", repo: "owner/lease", path: `p/${n}`, title: "t", prompt: "p", idempotency_key: `lease-${n}` });
+  const r = await personCall("POST", "/jobs", { lane: "work", repo: "owner/lease", path: `p/${n}`, title: "t", prompt: "p", idempotency_key: `lease-${n}`, flow: "v1" });
   return (await r.json()) as Job;
 }
 

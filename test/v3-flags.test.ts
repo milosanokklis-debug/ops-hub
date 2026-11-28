@@ -126,7 +126,7 @@ describe("v3 question audiences and flags", () => {
     expect((await personCall("GET", "/jobs?flag=sleepy")).status).toBe(422);
     expect((await personCall("GET", "/jobs?state=sleepy")).status).toBe(422);
     // v1 jobs carry no flags.
-    const v1 = (await (await personCall("POST", "/jobs", body({ flow: undefined }))).json()) as Job;
+    const v1 = (await (await personCall("POST", "/jobs", body({ flow: "v1" }))).json()) as Job;
     expect((await personCall("POST", `/jobs/${v1.id}/flags`, { kind: "devops", reason: "x" })).status).toBe(409);
   });
 

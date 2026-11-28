@@ -11,7 +11,7 @@ interface Job {
 let seq = 0;
 function jobBody(over: Record<string, unknown> = {}) {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", repo: "owner/repo", path: `src/${n}`, title: "Fix it", prompt: "Make the tests pass", idempotency_key: `key-${n}`, ...over };
+  return { lane: "work", repo: "owner/repo", path: `src/${n}`, title: "Fix it", prompt: "Make the tests pass", idempotency_key: `key-${n}`, flow: "v1", ...over };
 }
 
 async function createJob(over: Record<string, unknown> = {}): Promise<Job> {
@@ -49,7 +49,7 @@ describe("queue", () => {
     const j1 = (await r1.json()) as Job;
     const j2 = (await r2.json()) as Job;
     expect(j2).toEqual(j1);
-    expect(j1).toEqual({ id: j1.id, ...body, state: "ready", lease_expires_at: null, attempts: 0, pr_url: null, note: null, questions: [] });
+    expect(j1).toEqual({ id: j1.id, ...(({ flow: _f, ...rest }) => rest)(body), state: "ready", lease_expires_at: null, attempts: 0, pr_url: null, note: null, questions: [] });
     expect(await countRows("jobs", "idempotency_key = ?", body.idempotency_key)).toBe(1);
     expect(await events(j1.id)).toBe(1);
     // A device cannot create jobs.

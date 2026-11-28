@@ -48,7 +48,7 @@ describe("usage flag", () => {
   it("AC-3.2 near_limit makes claim 204 while upserts still work; ok lifts it", async () => {
     const w = await makeDevice("work");
     const key = crypto.randomUUID();
-    const job = { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key };
+    const job = { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key, flow: "v1" };
     expect((await personCall("POST", "/jobs", job)).status).toBe(201);
 
     const set = await deviceCall(w, "PUT", "/usage", { state: "near_limit" });
@@ -81,7 +81,7 @@ describe("usage flag", () => {
     await env.DB.prepare("UPDATE usage_state SET expires_at = ? WHERE lane = 'work'").bind(new Date(Date.now() - 1000).toISOString()).run();
     const w = await makeDevice("work");
     const key = crypto.randomUUID();
-    await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key });
+    await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key, flow: "v1" });
     expect((await deviceCall(w, "POST", "/queue/claim")).status).toBe(200);
   });
 });

@@ -25,7 +25,7 @@ const pr = (url: string, merged: boolean, action = "closed") => ({ action, pull_
 async function jobInReview(prUrl: string) {
   const w = await makeDevice("work");
   const key = crypto.randomUUID();
-  await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "Fix CI", prompt: "p", idempotency_key: key });
+  await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "Fix CI", prompt: "p", idempotency_key: key, flow: "v1" });
   let job: { id: string; idempotency_key: string } | null = null;
   for (let i = 0; i < 20 && job?.idempotency_key !== key; i++) {
     const r = await deviceCall(w, "POST", "/queue/claim");
