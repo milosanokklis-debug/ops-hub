@@ -1,3 +1,26 @@
+# Owner steps for device commands (contract v3.12)
+
+Deploy is manual. Apply the migration FIRST, then deploy: the new Worker reads and writes the `commands` and
+`device_updates` tables. 0007 only adds new tables, so the Worker running now keeps working on the new schema.
+
+```bash
+cd projects/ops-hub && git switch main && git pull
+npx wrangler d1 export ops-hub --remote --output ops-hub-before-0007.sql   # backup; keep it out of the repo
+npx wrangler d1 migrations apply ops-hub --remote                          # 0007_commands.sql FIRST (and 0006 if not yet applied)
+npx wrangler deploy                                                        # only after the migration
+```
+
+Then the listener's claims stop answering 404 (it retries within an hour) and update results stop being dropped.
+Results already in a device's `dropped.log` are lost; nothing replays them. Client 0.6.0 (command calls) is released
+as `client-v0.6.0` when callers need it; 0.5.0 was never released, so cut 0.6.0 instead:
+
+```bash
+cd packages/client && npm pack                                  # ops-hub-client-0.6.0.tgz
+gh release create client-v0.6.0 ops-hub-client-0.6.0.tgz --prerelease --title "@ops-hub/client 0.6.0"
+```
+
+Rollback: redeploy the previous Worker; the new tables can stay.
+
 # Owner steps for device permissions (contract v3.11)
 
 Deploy is manual. ORDER IS A HARD RULE: back up, apply the migration FIRST, then deploy. The new Worker reads and
