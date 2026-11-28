@@ -484,7 +484,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
   sent on qualify replaces the one from create; leaving it out keeps it). An array of at most 5 `owner/name` (or GitHub
   URLs, normalised as for `repo`); duplicates are dropped; the primary repo or a bare name is 422.
 - `pr_urls`: `POST /queue/:id/progress`, `report` and `complete` take `pr_urls`, an array of at most 10
-  `https://github.com/owner/name/pull/N`, deduped. It replaces the stored list; leaving it out keeps it. Not a PR url, not
+  `https://github.com/owner/name/pull/N`, deduped. It is the whole list the device sends: the last write wins (a later, shorter list drops the earlier entries), and leaving it out keeps the stored list. Not a PR url, not
   an array, or a v1 job: 422.
 - `repos` is computed (`[repo, ...related_repos]`) and is in every job response, including a claim, so a device can lock
   every repo the job touches. The hub's one-job-per-repo-and-path claim check still looks only at the primary repo.
