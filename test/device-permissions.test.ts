@@ -140,6 +140,25 @@ describe("device answers to owner questions (device_answer_personal)", () => {
     }
   });
 
+  it("setting on: a device answer to a building job's owner question (HELPMEE) clears the helpmee flag", async () => {
+    await settings({ device_answer_personal: true });
+    const d = await makeDevice("personal");
+    const j = await held(d, d);
+    expect((await post(d, `/queue/${j.id}/qualify`, QUALIFY)).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
+    expect((await post(d, "/queue/claim", { stage: "approved" })).status).toBe(200);
+    const a = await post(d, `/queue/${j.id}/ask`, { text: "Stuck, which way?", audience: "owner" });
+    expect(a.status).toBe(200);
+    const asked = (await a.json()) as Job & { flags: { kind: string; cleared_at: string | null; cleared_by: string | null }[] };
+    expect(asked.flags.find((f) => f.kind === "helpmee")?.cleared_at).toBeNull();
+    const r = await post(d, `/questions/${asked.questions[0].id}/answer`, { answer: "Left." });
+    expect(r.status).toBe(200);
+    const after = (await r.json()) as typeof asked;
+    expect(after.state).toBe("building");
+    expect(after.flags.find((f) => f.kind === "helpmee")).toMatchObject({ cleared_by: `device:${d.id}` });
+    expect(after.progress.at(-1)?.actor).toBe(`device:${d.id}`);
+  });
+
   it("setting on: a work device stays 403 on a work owner question; another lane is wrong_lane", async () => {
     await settings({ device_answer_personal: true, device_self_approve: true });
     const w = await makeDevice("work");

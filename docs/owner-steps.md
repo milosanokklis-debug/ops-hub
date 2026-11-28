@@ -15,7 +15,12 @@ curl -s https://hub.example.com/health                                     # {"o
 
 Then merge and deploy the personal-planner PR (its Settings page shows the two switches only when the hub returns
 them). Both switches start off. Client 0.5.0 (device `approveJob` / `rejectJob`, new types) is released as
-`client-v0.5.0` when callers need it (`cd packages/client && npm pack`, then `gh release create client-v0.5.0 --prerelease`).
+`client-v0.5.0` when callers need it; until then the docs' download line for 0.5.0 has nothing to fetch:
+
+```bash
+cd packages/client && npm pack                                  # ops-hub-client-0.5.0.tgz
+gh release create client-v0.5.0 ops-hub-client-0.5.0.tgz --prerelease --title "@ops-hub/client 0.5.0"
+```
 
 Rollback: redeploy the previous Worker; it runs on the new schema. The column can stay.
 

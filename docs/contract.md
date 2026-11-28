@@ -388,7 +388,7 @@ retried, then dead.
 | `draft` | Created, not yet in the queue | Person or device of the lane: POST /jobs/:id/submit |
 | `qualifying` | Waiting for a Qualifier (lease_expires_at null) or held by one (lease set) | Qualifier: ask or qualify |
 | `needs_answers` | The Qualifier asked the owner; no lease | The last owner answer returns it to qualifying |
-| `awaiting_approval` | Handoff and brief stored; no lease | Person: approve or reject |
+| `awaiting_approval` | Handoff and brief stored; no lease | Person: approve or reject (or the job's own personal device, v3.11) |
 | `approved` | Waiting for a Builder | Builder: claim {stage: approved} |
 | `building` | Held by a Builder under a lease | Builder: report, complete |
 | `review` | PR open, outside the lease timer | Builder complete, or the PR's webhook (v2.10) |
@@ -532,7 +532,7 @@ Flag: `{id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by}`. Kind
 
 ### v3.7 Last activity
 `last_activity_at` is set to the hub time of every device write on the job: create, submit, claim, renew, ask,
-answer, report, qualify, progress and complete. Flag writes do not count, so the watchdog's own stalled flag does not
+answer, report, qualify, progress, complete, and approve or reject (v3.11). Flag writes do not count, so the watchdog's own stalled flag does not
 look like work. The watchdog reads it from `GET /d/v1/jobs`.
 
 ### v3.8 Progress log
