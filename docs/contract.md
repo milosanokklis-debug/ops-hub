@@ -11,9 +11,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane | v3.5 |
 
-Client: `@ops-hub/client` 0.4.0 has a typed call for every v3 route
-(`gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
-`npm install ./ops-hub-client-0.4.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
+Client: `@ops-hub/client` 0.4.1 has a typed call for every v3 route
+(`gh release download client-v0.4.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
+`npm install ./ops-hub-client-0.4.1.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
 ## Contract v2 (v2.1), kept
 
