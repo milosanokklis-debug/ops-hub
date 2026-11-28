@@ -68,6 +68,7 @@ Device client only: `claim({ stage: "qualifying" | "approved" })` (`claim()` wit
 `ask(id, text, audience?)`, `qualify(id, { handoff, brief, agent, tier, reasoning })` and
 `progress(id, { text, issue_url?, pr_url?, step?, of?, session_ref?, branch? })`.
 Person client only: `approveJob(id, note?)` and `rejectJob(id, note)`.
+A v3 job may touch several repos: `createJob({ ..., related_repos })` and `qualify(id, { ..., related_repos })` set `related_repos`; `progress`, `report` and `complete` take `pr_urls`; jobs carry `related_repos`, `pr_urls` and `repos`.
 v3 jobs carry `flow`, the v3 fields, `flags` and `progress`; v1 jobs keep the v1 fields only. Rules: `docs/contract.md` v3.
 
 ## Queue notes
