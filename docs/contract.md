@@ -9,11 +9,12 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
-| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane | v3.5 |
+| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of personal jobs when the owner allows it) | v3.5, v3.11 |
+| POST /jobs/:id/approve, /reject | Also a device route, for a personal device's own personal jobs when the owner allows it | v3.11 |
 
-Client: `@ops-hub/client` 0.4.1 has a typed call for every v3 route
-(`gh release download client-v0.4.1 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
-`npm install ./ops-hub-client-0.4.1.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
+Client: `@ops-hub/client` 0.5.0 has a typed call for every v3 route
+(`gh release download client-v0.5.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
+`npm install ./ops-hub-client-0.5.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
 ## Contract v2 (v2.1), kept
 
@@ -119,6 +120,8 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 | heartbeat_stale_min | integer | 5 | A device silent this long gets a "PC offline" push |
 | replan_url | string or null | null | Optional URL the hub POSTs replan requests to (below) |
 | email_to | string or null | null | Morning summary email address. Null: no email |
+| device_answer_personal | boolean | false | "Let my PC answer questions on my personal jobs" (v3.11) |
+| device_self_approve | boolean | false | "Let my PC approve and reject its own personal jobs" (v3.11) |
 
 ### Block and calendar event (v2)
 The website owns the plan. It pushes the hub its work blocks and the other calendar events with `PUT /v1/schedule`.
@@ -420,6 +423,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | session_ref | string or null | The Builder's session, so a fresh session can continue it |
 | branch | string or null | The Builder's branch |
 | last_activity_at | string or null | Hub time of the last device write on the job (v3.7) |
+| created_by | string or null | The actor that created the job (`device:<id>`, `person:<email>`, `service:<name>`); null for old jobs with no `job.created` event (v3.11) |
 | flags | Flag[] | Every flag ever set on the job, oldest first (v3.6) |
 | progress | ProgressEntry[] | The progress log, oldest first (v3.8) |
 | related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
@@ -458,11 +462,12 @@ Question (v3 fields):
 |---|---|---|---|
 | POST /jobs/:id/submit | Both | none | draft → qualifying. 409 bad_state in any other state |
 | POST /queue/:id/qualify | Device | (holder) {handoff, brief, agent, tier: opus or sonnet, reasoning} | qualifying → awaiting_approval, lease released. 409 bad_state while an owner question is open |
-| POST /jobs/:id/approve | Person | {note?} | awaiting_approval → approved, attempts reset to 0 |
-| POST /jobs/:id/reject | Person | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
+| POST /jobs/:id/approve | Person (device: v3.11) | {note?} | awaiting_approval → approved, attempts reset to 0 |
+| POST /jobs/:id/reject | Person (device: v3.11) | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
 handoff is 1 to 100,000 characters, brief 1 to 2,000, agent 1 to 100, reasoning 1 to 500 on one line, note 1 to
-10,000. Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 404 (person only).
+10,000. Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 403 unless v3.11 allows
+the device.
 Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
 
 ### Job repo format and cancel (hub-repo-validate)
@@ -501,6 +506,8 @@ nullable columns; existing rows are unchanged and read as `[]`.
 - A person (and MCP `answer_question`) may answer any question; answered_by is the caller's actor.
 - A device (`POST /d/v1/questions/:id/answer`) may answer only `steven` questions of its own lane (403 for an owner
   question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
+  Exception (v3.11): with `device_answer_personal` on, a personal-lane device also answers owner questions of
+  personal v3 jobs.
 - When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
   holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
   cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared
@@ -549,4 +556,24 @@ Job events carry data `{state, attempts}` after the change.
 
 ### v3.10 Errors (v3)
 409 `bad_state`: the job is not in a state the route accepts. 403 `forbidden`: the caller's role may not do this
-(a device answering an owner question or clearing helpmee). Other errors as in v2.
+(a device answering an owner question or clearing helpmee, unless v3.11 allows it). Other errors as in v2.
+
+### v3.11 Device permissions (opt-in, personal lane only)
+Two Settings, both default false. Only a person changes them (`PUT /settings` stays person-only); the hub always reads
+them from its own store, never from a request. Old settings rows read as false.
+- `device_answer_personal`: a personal-lane device may answer `audience: owner` questions of any personal-lane v3 job,
+  whoever created it. The needs_answers → qualifying and helpmee rules of v3.5 apply as for a person.
+- `device_self_approve`: a personal-lane device may approve or reject a personal-lane job in `awaiting_approval` only
+  when the job's `created_by` is that same device (`device:<id>`). `device_answer_personal` alone grants nothing here.
+- Everything else stays 403: the setting off, a work-lane device or job (403 `forbidden`; another lane's job 403
+  `wrong_lane`), another device's job, a person-created job, or a job with `created_by` null. A v1 job's question
+  stays 404.
+- Each such device action appends an audit entry to the job's progress log (v3.8), actor `device:<id>`, in the same
+  transaction as the change (no change, no entry): `answered owner question <qid> as device:<id> (setting
+  device_answer_personal)`, `approved by device:<id> (setting device_self_approve)`, `rejected by device:<id> (setting
+  device_self_approve): <note>`. The `question.answered`, `job.approved` and `job.rejected` events carry the device
+  as actor.
+- `created_by` is set on create (an idempotent replay keeps the first creator). Migration `0006_job_created_by.sql`
+  adds the column and backfills it from each job's first `job.created` event.
+- With both switches on, a personal device can create, qualify and approve its own personal job with no human step.
+- The client's `approveJob` and `rejectJob` are on the device client too.

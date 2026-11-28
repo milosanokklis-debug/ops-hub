@@ -68,7 +68,7 @@ export interface Job {
   session_ref?: string | null;
   branch?: string | null;
   last_activity_at?: string | null;
-  /** v3.9: who created the job (device:<id>, person:<email> or service:<name>); null for old jobs. */
+  /** v3.11: who created the job (device:<id>, person:<email> or service:<name>); null for old jobs. */
   created_by?: string | null;
   flags?: Flag[];
   progress?: ProgressEntry[];
@@ -118,9 +118,9 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
-  /** v3.9: a personal-lane device may answer owner questions on personal jobs (default false). */
+  /** v3.11: a personal-lane device may answer owner questions on personal jobs (default false). */
   device_answer_personal: boolean;
-  /** v3.9: a personal-lane device may approve or reject the personal jobs it created (default false). */
+  /** v3.11: a personal-lane device may approve or reject the personal jobs it created (default false). */
   device_self_approve: boolean;
 }
 

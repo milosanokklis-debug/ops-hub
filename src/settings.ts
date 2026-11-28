@@ -11,9 +11,9 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
-  /** v3.9: a personal-lane device may answer owner questions on personal jobs. */
+  /** v3.11: a personal-lane device may answer owner questions on personal jobs. */
   device_answer_personal: boolean;
-  /** v3.9: a personal-lane device may approve or reject the personal jobs it created. */
+  /** v3.11: a personal-lane device may approve or reject the personal jobs it created. */
   device_self_approve: boolean;
 }
 
