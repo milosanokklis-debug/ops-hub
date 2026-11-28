@@ -62,7 +62,7 @@ Personal lane only: a work-lane device gets 403.
 ## Contract v3 job calls (0.4.0)
 
 Both clients: `createJob({ ..., flow: "v3" })` (a draft; a device may create only v3 jobs, in its own lane),
-`submitJob(id)`, `setFlag(id, { kind, reason })`, `clearFlag(id, kind)`, `answerQuestion(id, answer)` (a device
+`submitJob(id)`, `cancelJob(id, note?)`, `setFlag(id, { kind, reason })`, `clearFlag(id, kind)`, `answerQuestion(id, answer)` (a device
 answers only `steven` questions of its lane) and `listJobs({ flag, state })`.
 Device client only: `claim({ stage: "qualifying" | "approved" })` (`claim()` with no stage is the v1 claim),
 `ask(id, text, audience?)`, `qualify(id, { handoff, brief, agent, tier, reasoning })` and

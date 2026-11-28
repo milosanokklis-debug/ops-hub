@@ -7,7 +7,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Route | v3 change | Rule |
 |---|---|---|
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
-| POST /jobs | Optional `flow`; `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
+| POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane | v3.5 |
 
@@ -372,9 +372,9 @@ no model. Every rule below is lane-scoped like v1: a device sees and changes onl
 so work jobs only ever reach the work PC's devices.
 
 ### v3.1 Two flows
-`flow` is `v1` or `v3`. A job created without `flow` is a v1 job and keeps the v1 states and routes exactly as
-before, so the opsctl controller already deployed keeps working until pc-coding replaces it. A v3 job uses the v3
-states. Existing jobs are v1 jobs; the hub never moves a job from one flow to the other.
+`flow` is `v1` or `v3`. A job created without `flow` is a v3 draft (the default since hub-repo-validate); send
+`flow: "v1"` explicitly for a v1 job, which keeps the v1 states and routes exactly as before. A v3 job uses the v3
+states. Existing jobs keep their flow; the hub never moves a job from one flow to the other.
 
 v3 states: `draft` → `qualifying` → `needs_answers` → `qualifying` → `awaiting_approval` → `approved` → `building` →
 `review` → `done`, plus `failed` and `dead`. `failed` is kept from v1 and the hub does not set it: a failed run is
@@ -461,6 +461,17 @@ Question (v3 fields):
 handoff is 1 to 100,000 characters, brief 1 to 2,000, agent 1 to 100, reasoning 1 to 500 on one line, note 1 to
 10,000. Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 404 (person only).
 Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
+
+### Job repo format and cancel (hub-repo-validate)
+
+- `POST /jobs` takes `repo` as `owner/name` (GitHub rules: owner letters, digits and hyphens, no leading hyphen, up to 39;
+  name letters, digits, `.`, `_`, `-`, up to 100). A `https://github.com/owner/name`, `.git` or trailing-slash URL is
+  stored as `owner/name`. A bare name or any other form is 422 `bad_body` and the detail says to send `owner/name`.
+  Existing rows are not changed.
+- `POST /jobs/:id/cancel` (Both; a device only for a job of its own lane; body `{note?}`): a job that is not `done`,
+  `failed` or `dead` becomes `failed` with note `cancelled` or `cancelled: <note>`, no holder and no lease, and one
+  `job.cancelled` event. A job already terminal is returned unchanged (200, no event), so it is safe to repeat.
+  Nothing is deleted. The client calls it `cancelJob(id, note?)`.
 
 ### v3.5 Question audiences
 `POST /queue/:id/ask` takes `{text, audience?: "owner" | "steven"}` (holder only, as in v1).

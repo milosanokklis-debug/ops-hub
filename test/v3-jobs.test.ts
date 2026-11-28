@@ -13,7 +13,7 @@ interface Job {
 let seq = 0;
 function body(over: Record<string, unknown> = {}) {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", repo: "owner/v3", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `v3-${n}`, ...over };
+  return { lane: "work", repo: "owner/v3", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `v3-${n}`, flow: "v1", ...over };
 }
 
 async function createV3(over: Record<string, unknown> = {}): Promise<Job> {

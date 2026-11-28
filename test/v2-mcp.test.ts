@@ -69,7 +69,7 @@ describe("MCP endpoint", () => {
 
     // A work job's question cannot be answered with the personal token.
     const key = crypto.randomUUID();
-    const job = (await (await personCall("POST", "/jobs", { lane: "work", repo: `r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key })).json()) as { id: string };
+    const job = (await (await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key })).json()) as { id: string };
     const jobs = await tool("list_jobs", {});
     expect((jobs.data as { id: string }[]).some((j) => j.id === job.id)).toBe(false);
     expect((await tool("list_jobs", {}, WORK)).data as { id: string }[]).toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id })]));
