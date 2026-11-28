@@ -1,4 +1,5 @@
 import type { Route } from "../router";
+import { commandRoutes } from "./commands";
 import { conversationRoutes } from "./conversations";
 import { deviceRoutes } from "./devices";
 import { eventRoutes } from "./events";
@@ -12,5 +13,5 @@ import { taskRoutes } from "./tasks";
 
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
-  ...taskRoutes, ...jobRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes,
+  ...taskRoutes, ...jobRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes,
 ];
