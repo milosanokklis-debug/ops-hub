@@ -3,7 +3,7 @@ import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { int, LANES, oneOf, onlyKeys, prUrls, relatedRepos, repoName, reqStr, str } from "../validate";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -65,7 +65,9 @@ const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
 function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[]) {
   const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
   if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
-  const list = (v: unknown): string[] => (typeof v === "string" ? JSON.parse(v) : []);
+  const list = (v: unknown): string[] => {
+    try { return typeof v === "string" ? JSON.parse(v) : []; } catch { return []; }
+  };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
   return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], questions: qs, flags, progress };
@@ -245,6 +247,14 @@ async function cancel(c: Ctx): Promise<Response> {
   return json(await oneJob(db, id));
 }
 
+/** Optional `pr_urls` of a v3 job write: [bound-as-flag, JSON]; a v1 job has no list (422). */
+function prUrlsParam(b: Record<string, unknown>, flow: string): { set: string; binds: unknown[] } | null {
+  if (b.pr_urls === undefined) return null;
+  const list = prUrls(b.pr_urls);
+  if (flow !== "v3") throw new HttpError(422, "bad_body", "pr_urls is for v3 jobs");
+  return { set: "pr_urls = ?", binds: [JSON.stringify(list)] };
+}
+
 const STAGES = ["qualifying", "approved"] as const;
 
 async function claim(c: Ctx): Promise<Response> {
@@ -359,7 +369,7 @@ function ask(c: Ctx): Promise<Response> {
 
 function report(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["note", "state", "pr_url"]);
+  onlyKeys(b, ["note", "state", "pr_url", "pr_urls"]);
   const note = reqStr(b.note, "note", 10_000);
   // v2: report may set pr_url, so a job in review can be matched when its PR merges.
   const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
@@ -372,11 +382,13 @@ function report(c: Ctx): Promise<Response> {
       // v3.3: running means building; only a building or review job changes state by report.
       const to = state === "running" ? "building" : state;
       if (to && cur.state !== "building" && cur.state !== "review") throw badState(`a ${cur.state} job cannot report a state`);
+      const urls = prUrlsParam(b, cur.flow);
       return {
-        set: ["note = ?", prSet, "state = COALESCE(?, state)", "lease_expires_at = CASE WHEN state = 'review' AND ? = 'building' THEN ? ELSE lease_expires_at END"].join(", "),
-        binds: [note, ...prBinds, to, to, fresh],
+        set: ["note = ?", prSet, "state = COALESCE(?, state)", "lease_expires_at = CASE WHEN state = 'review' AND ? = 'building' THEN ? ELSE lease_expires_at END", ...(urls ? [urls.set] : [])].join(", "),
+        binds: [note, ...prBinds, to, to, fresh, ...(urls?.binds ?? [])],
       };
     }
+    prUrlsParam(b, cur.flow);
     // A job with an open question stays in questions (an answer moves it on). Leaving review starts a fresh lease,
     // since the timer does not watch review jobs. SET reads the old row values.
     const sets = [
@@ -391,7 +403,7 @@ function report(c: Ctx): Promise<Response> {
 
 function complete(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["result", "pr_url", "note"]);
+  onlyKeys(b, ["result", "pr_url", "pr_urls", "note"]);
   const result = oneOf(b.result, "result", ["done", "failed"] as const);
   const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
   const note = str(b.note, "note", { optional: true, nullable: true, max: 10_000 });
@@ -399,6 +411,8 @@ function complete(c: Ctx): Promise<Response> {
     // Fields not given keep their value.
     const sets = ["pr_url = CASE WHEN ? THEN ? ELSE pr_url END", "note = CASE WHEN ? THEN ? ELSE note END", "lease_expires_at = NULL"];
     const binds: unknown[] = [pr !== undefined ? 1 : 0, pr ?? null, note !== undefined ? 1 : 0, note ?? null];
+    const urls = prUrlsParam(b, cur.flow);
+    if (urls) { sets.push(urls.set); binds.push(...urls.binds); }
     // A Qualifier cannot finish a job: building needs the owner's approval (v3.3).
     if (result === "done" && cur.flow === "v3" && cur.state === "qualifying") throw badState("a qualifying job is qualified, not completed");
     if (result === "done") sets.push("state = 'done'");
@@ -414,7 +428,7 @@ function complete(c: Ctx): Promise<Response> {
 
 async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "reasoning"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "reasoning", "related_repos"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = reqStr(b.agent, "agent", 100);
@@ -423,20 +437,26 @@ async function qualify(c: Ctx): Promise<Response> {
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);
+  // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
+  let related: string | null = null;
+  if (b.related_repos !== undefined) {
+    const row = await c.env.DB.prepare("SELECT repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ repo: string }>();
+    related = JSON.stringify(relatedRepos(b.related_repos, row!.repo));
+  }
   const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
   if (open) throw badState("an owner question is still open");
   return leaseOp(c, "job.qualified", (cur) => {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, reasoning],
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, reasoning, related],
     };
   });
 }
 
 function progress(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["text", "issue_url", "pr_url", "step", "of", "session_ref", "branch"]);
+  onlyKeys(b, ["text", "issue_url", "pr_url", "pr_urls", "step", "of", "session_ref", "branch"]);
   const text = reqStr(b.text, "text", 10_000);
   const opt = (k: string, max: number) => (str(b[k], k, { optional: true, max }) ?? null) as string | null;
   const issue = opt("issue_url", 2000);
@@ -457,9 +477,10 @@ function progress(c: Ctx): Promise<Response> {
   // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.
   return leaseOp(c, "job.progress", (cur) => {
     if (cur.flow !== "v3") throw badState("the progress log is for v3 jobs");
+    const urls = prUrlsParam(b, cur.flow);
     return {
-      set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)",
-      binds: [pr, session, branch],
+      set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)" + (urls ? `, ${urls.set}` : ""),
+      binds: [pr, session, branch, ...(urls?.binds ?? [])],
       extra: (token) => [
         db.prepare(
           `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
