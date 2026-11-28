@@ -55,7 +55,7 @@ export function repoName(v: unknown, name: string): string {
   const m = /^https?:\/\/github\.com\/([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i.exec(s);
   if (m) s = `${m[1]}/${m[2]}`;
   const [owner, repo, ...rest] = s.split("/");
-  if (rest.length || !owner || !repo || !OWNER.test(owner) || !REPO.test(repo) || repo === "." || repo === "..")
+  if (rest.length || !owner || !repo || !OWNER.test(owner) || !REPO.test(repo) || repo === "." || repo === ".." || repo.endsWith(".git"))
     throw badBody(`${name} must be owner/name (or a https://github.com/owner/name URL), not "${s.slice(0, 100)}"`);
   return s;
 }

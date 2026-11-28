@@ -217,22 +217,24 @@ async function cancel(c: Ctx): Promise<Response> {
   onlyKeys(raw, ["note"]);
   const why = str(raw.note, "note", { optional: true, max: 5_000 });
   const id = c.params[0];
-  const cur = await jobHead(c, id);
+  await jobHead(c, id);
   const db = c.env.DB;
-  if (cur.state === "done" || cur.state === "failed" || cur.state === "dead") return json(await oneJob(db, id));
   const token = newToken();
+  const qtoken = newToken();
   const m = meta(c, "job.cancelled");
-  const [upd] = await db.batch([
+  await db.batch([
     db.prepare(
       `UPDATE jobs SET state = 'failed', note = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?,
          last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND state NOT IN ('done', 'failed', 'dead') RETURNING id`,
+       WHERE id = ? AND state NOT IN ('done', 'failed', 'dead')`,
     ).bind(why ? `cancelled: ${why}` : "cancelled", m.at, token, activity(c), id),
     eventFor(db, "jobs", token, m, JOB_DATA),
+    // Unlike a retry, a cancelled job (v1 or v3) is out of the run for good, so its open questions close.
+    db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE answer IS NULL AND job_id = ? AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")
+      .bind(CLOSED_ANSWER, m.at, m.actor, qtoken, id, token, id),
+    eventFor(db, "questions", qtoken, { ...m, type: "question.closed" }, "json_object('job_id', job_id)"),
   ]);
-  // Lost a race with another cancel or a finish: the job is terminal now, so answer with it as it is.
-  if (upd.results.length === 0) return json(await oneJob(db, id));
-  await db.batch(closeQuestions(db, token, m));
+  // upd is empty when the job was already terminal (or lost a race): nothing changed, answer with it as it is.
   return json(await oneJob(db, id));
 }
 
