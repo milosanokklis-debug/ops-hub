@@ -17,7 +17,9 @@ describe("job repo format", () => {
   it("AC-1.1 a bare repo name is rejected and the message says owner/name", async () => {
     const r = await create({ repo: "personal-planner" });
     expect(r.status).toBe(422);
-    expect(JSON.stringify(await r.json())).toContain("owner/name");
+    const text = JSON.stringify(await r.json());
+    expect(text).toContain("bad_body");
+    expect(text).toContain("owner/name");
   });
 
   it("AC-1.2 owner/name is accepted and stored as sent", async () => {
@@ -47,6 +49,8 @@ describe("job repo format", () => {
     "owner/",
     "-bad/name",
     "owner/..",
+    "owner/name.git",
+    "https://github.com/owner/.git",
   ])("AC-1.4 %s is rejected", async (repo) => {
     const r = await create({ repo });
     expect(r.status).toBe(422);
@@ -117,5 +121,39 @@ describe("job cancel", () => {
     const r = await deviceCall(d, "POST", `/jobs/${j.id}/cancel`);
     expect(r.status).toBe(200);
     expect(((await r.json()) as Job).state).toBe("failed");
+  });
+
+  it("AC-2.1 cancel clears the holder and lease of a claimed job", async () => {
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE state NOT IN ('done', 'dead', 'failed')").run();
+    const d = await makeDevice("work");
+    const j = (await (await create()).json()) as Job;
+    const claimed = await deviceCall(d, "POST", "/queue/claim");
+    expect(((await claimed.json()) as Job).id).toBe(j.id);
+    const before = await env.DB.prepare("SELECT lease_expires_at, claimed_by FROM jobs WHERE id = ?").bind(j.id).first<{ lease_expires_at: string | null; claimed_by: string | null }>();
+    expect(before!.lease_expires_at).not.toBeNull();
+    expect((await personCall("POST", `/jobs/${j.id}/cancel`)).status).toBe(200);
+    const after = await env.DB.prepare("SELECT lease_expires_at, claimed_by, state FROM jobs WHERE id = ?").bind(j.id).first<{ lease_expires_at: string | null; claimed_by: string | null; state: string }>();
+    expect(after).toEqual({ lease_expires_at: null, claimed_by: null, state: "failed" });
+  });
+
+  it.each(["v1", "v3"])("AC-2.1 cancel closes the open questions of a %s job", async (flow) => {
+    const j = (await (await create(flow === "v3" ? { flow: "v3" } : {})).json()) as Job;
+    await env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, 'q?', ?, 'owner')")
+      .bind(`q-${crypto.randomUUID()}`, j.id, new Date().toISOString()).run();
+    expect((await personCall("POST", `/jobs/${j.id}/cancel`)).status).toBe(200);
+    const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM questions WHERE job_id = ? AND answer IS NULL").bind(j.id).first<{ n: number }>();
+    expect(open!.n).toBe(0);
+  });
+
+  it.each(["done", "failed", "dead"])("AC-2.2 cancelling a %s job changes no state, note or event", async (state) => {
+    const j = (await (await create()).json()) as Job;
+    await env.DB.prepare("UPDATE jobs SET state = ?, note = 'orig' WHERE id = ?").bind(state, j.id).run();
+    const evs = await types(j.id);
+    const r = await personCall("POST", `/jobs/${j.id}/cancel`, { note: "x" });
+    expect(r.status).toBe(200);
+    const out = (await r.json()) as Job;
+    expect(out.state).toBe(state);
+    expect(out.note).toBe("orig");
+    expect(await types(j.id)).toEqual(evs);
   });
 });
