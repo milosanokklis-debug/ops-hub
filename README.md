@@ -1,7 +1,7 @@
 # ops-hub
 
 The hub every other part talks to: tasks, the job queue for coding work, an append-only event log, and device
-heartbeats. One Cloudflare Worker with one D1 database, at https://hub.milovonklis.cc. It uses no model.
+heartbeats. One Cloudflare Worker with one D1 database, at https://hub.example.com. It uses no model.
 
 - Devices call `/d/v1/*` with an Ed25519 signature (see packages/client/README.md for the string to sign).
 - People and websites call `/v1/*` behind Cloudflare Access (Google sign-in, or a service token).

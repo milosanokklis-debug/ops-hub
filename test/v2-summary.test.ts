@@ -54,7 +54,7 @@ describe("morning summary", () => {
         { id: crypto.randomUUID(), start_at: iso(now + 6 * M), end_at: iso(now + 7 * M), title: "Job: fix CI", task_ids: [], job_id: "job-9" },
       ],
     });
-    const over = { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: mail.MAIL, EMAIL_FROM: "hub@milovonklis.cc" };
+    const over = { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: mail.MAIL, EMAIL_FROM: "hub@example.com" };
     await tick(now, over);
     const pushes = fcm.to(token).filter((m) => m.data.kind === "summary");
     expect(pushes.length).toBe(1);
@@ -69,7 +69,7 @@ describe("morning summary", () => {
     expect(body).not.toContain("Job: fix CI");
     expect(body).not.toContain("Work ticket 42");
     expect(mail.sent.length).toBe(1);
-    expect(mail.sent[0].from).toBe("hub@milovonklis.cc");
+    expect(mail.sent[0].from).toBe("hub@example.com");
     expect(mail.sent[0].to).toBe("owner@example.edu");
     expect(mail.sent[0].raw).toMatch(/^Subject: Morning summary/m);
     expect(mail.sent[0].raw.replace(/\r\n/g, "\n")).toContain(body);
@@ -109,7 +109,7 @@ describe("morning summary", () => {
     const mail = fakeMail();
     const now = Date.now();
     await personCall("PUT", "/settings", { summary_time: hhmm(now), email_to: null });
-    await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: mail.MAIL, EMAIL_FROM: "hub@milovonklis.cc" });
+    await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount(), MAIL: mail.MAIL, EMAIL_FROM: "hub@example.com" });
     expect(fcm.to(token).filter((m) => m.data.kind === "summary").length).toBe(1);
     expect(mail.sent.length).toBe(0);
     const ev = (await (await personCall("GET", "/events?type=email.skipped")).json()) as { at: string; data: { result: string } }[];

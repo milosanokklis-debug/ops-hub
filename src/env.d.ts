@@ -16,7 +16,7 @@ interface Env {
   MCP_TOKEN_WORK?: string;
   /** Firebase service account JSON for FCM HTTP v1. */
   FCM_SERVICE_ACCOUNT?: string;
-  /** Public base URL for links (var), e.g. https://hub.milovonklis.cc */
+  /** Public base URL for links (var), e.g. https://hub.example.com */
   PUBLIC_BASE_URL?: string;
   /** Sender address for the summary email (var) and the send_email binding. */
   EMAIL_FROM?: string;

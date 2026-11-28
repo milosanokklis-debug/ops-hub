@@ -1,6 +1,9 @@
 # Deploy
 
-The hub is one Worker (`ops-hub`) with one D1 database (`ops-hub`), served at https://hub.milovonklis.cc.
+The hub is one Worker (`ops-hub`) with one D1 database (`ops-hub`), served at https://hub.example.com.
+
+The hostnames in this guide are placeholders (`hub.example.com`). Put your own hostname, `PUBLIC_BASE_URL`, `EMAIL_FROM` and the D1 `database_id` from `wrangler d1 create` into `wrangler.toml` before you deploy.
+
 wrangler must be logged in (`npx wrangler whoami`). Its OAuth login has no Access scope, so the Access
 applications are made in the dashboard (below).
 
@@ -9,8 +12,8 @@ applications are made in the dashboard (below).
 ```bash
 npx wrangler d1 create ops-hub            # put the database_id in wrangler.toml
 npx wrangler d1 migrations apply ops-hub --remote
-npx wrangler deploy                       # custom domain hub.milovonklis.cc, cron * * * * *
-curl -s https://hub.milovonklis.cc/health # {"ok":true}
+npx wrangler deploy                       # custom domain hub.example.com, cron * * * * *
+curl -s https://hub.example.com/health # {"ok":true}
 ```
 
 ## Later deploys
@@ -26,7 +29,7 @@ npx wrangler deploy
 Path-level bypass is done with separate Access applications, one per path. The more specific path wins and
 inherits nothing from the main application. All three are new; the calendar planner's application is not reused.
 
-Zero Trust dashboard (one.dash.cloudflare.com), team `little-heart-1c6e`:
+Zero Trust dashboard (one.dash.cloudflare.com), team `<your-team>`:
 
 1. Google sign-in. Settings → Authentication → Login methods. If Google is not listed, Add new → Google and
    follow the page (OAuth client id and secret from Google Cloud). Skip if it is already there.
@@ -34,16 +37,16 @@ Zero Trust dashboard (one.dash.cloudflare.com), team `little-heart-1c6e`:
    Name `ops-hub-smoke`, duration as you like. Copy the Client ID and Client Secret now (the secret is shown
    once). Keep them out of the repo.
 3. Main application. Access → Applications → Add an application → Self-hosted.
-   - Name `ops-hub`. Public hostname: subdomain `hub`, domain `milovonklis.cc`, path empty.
+   - Name `ops-hub`. Public hostname: subdomain `hub`, domain `example.com`, path empty.
    - Login methods: Google only (untick the others, such as One-time PIN).
    - Policy 1: name `owner`, action Allow, Include → Emails → your school address.
    - Policy 2: name `smoke`, action Service Auth, Include → Service Token → `ops-hub-smoke`.
    - Save. Open the application again and copy the **Application Audience (AUD) Tag** (Overview tab).
-4. Device lane. Add an application → Self-hosted. Name `ops-hub devices`, hostname `hub` . `milovonklis.cc`,
+4. Device lane. Add an application → Self-hosted. Name `ops-hub devices`, hostname `hub` . `example.com`,
    path `d/v1`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
    Requests here carry a device signature, which the Worker checks. An app path covers its subpaths
    (/d/v1/jobs); smoke check 2 fails with a redirect if it does not.
-5. Health. Add an application → Self-hosted. Name `ops-hub health`, hostname `hub` . `milovonklis.cc`,
+5. Health. Add an application → Self-hosted. Name `ops-hub health`, hostname `hub` . `example.com`,
    path `health`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
 
 Then store the AUD tag as a Worker secret (done 2026-11-24). It is an identifier rather than a credential, but
@@ -74,7 +77,7 @@ The client check from an empty folder:
 ```bash
 gh release download client-v0.4.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
 npm install ./ops-hub-client-0.4.0.tgz
-npx ops-hub health --url https://hub.milovonklis.cc   # ok https://hub.milovonklis.cc/health
+npx ops-hub health --url https://hub.example.com   # ok https://hub.example.com/health
 ```
 
 ## Contract v2 (hub-loops)

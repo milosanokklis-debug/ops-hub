@@ -14,7 +14,7 @@ npx wrangler whoami                                                   # logged i
 npx wrangler d1 export ops-hub --remote --output ops-hub-before-v3.sql   # backup; keep it out of the repo
 npx wrangler d1 migrations apply ops-hub --remote                     # 0002, 0003, 0004
 npx wrangler deploy
-curl -s https://hub.milovonklis.cc/health                             # {"ok":true}
+curl -s https://hub.example.com/health                             # {"ok":true}
 ```
 
 Migrate first, then deploy: the Worker running now keeps working on the v3 schema (every v1 state stays valid and
@@ -43,14 +43,14 @@ cd projects/ops-hub && git switch main && git pull
 npx wrangler whoami                                   # logged in as the owner
 npx wrangler d1 migrations apply ops-hub --remote     # 0002_loops.sql: new tables only
 npx wrangler deploy
-curl -s https://hub.milovonklis.cc/health             # {"ok":true}
+curl -s https://hub.example.com/health             # {"ok":true}
 ```
 
 ## 2. Access bypass for /p (Zero Trust dashboard)
 One more self-hosted application next to `ops-hub devices` and `ops-hub health` (docs/deploy.md):
-Access → Applications → Add an application → Self-hosted. Name `ops-hub public`, hostname `hub` . `milovonklis.cc`,
+Access → Applications → Add an application → Self-hosted. Name `ops-hub public`, hostname `hub` . `example.com`,
 path `p`. Policy: name `bypass`, action Bypass, Include → Everyone. Save.
-Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://hub.milovonklis.cc/p/a/x` prints 401 (not a
+Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://hub.example.com/p/a/x` prints 401 (not a
 redirect to the Access login).
 
 ## 3. Link and replan secrets
@@ -77,7 +77,7 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
    (`POST /v1/proposals {"kind":"other","title":"Push test"}`): the phone shows Approve/Reject within a minute.
 
 ## 5. Summary email: Cloudflare Email Routing
-1. Dashboard → milovonklis.cc → Email → Email Routing → Enable (adds the MX and SPF records).
+1. Dashboard → example.com → Email → Email Routing → Enable (adds the MX and SPF records).
 2. Destination addresses → Add the address the summary goes to → click the link in the verification email.
 3. In wrangler.toml, uncomment the `[[send_email]]` block (`name = "MAIL"`), commit, deploy.
 4. `PUT /v1/settings {"email_to": "<that address>"}` (the website's settings page or the client).
@@ -85,7 +85,7 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
 ## 6. GitHub webhook (marks a job done when its PR merges)
 1. Make the secret in the password manager. `npx wrangler secret put GITHUB_WEBHOOK_SECRET` and paste it at the prompt.
 2. For each repo the controller opens PRs in (or once at the account/org level): Settings → Webhooks → Add webhook.
-   Payload URL `https://hub.milovonklis.cc/p/github`, Content type `application/json`, Secret: the same value,
+   Payload URL `https://hub.example.com/p/github`, Content type `application/json`, Secret: the same value,
    "Let me select individual events" → only **Pull requests**. Save. GitHub's ping should show a green 200.
 
 ## 7. MCP endpoint for both Claude accounts
@@ -93,11 +93,11 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
    and paste the first; `npx wrangler secret put MCP_TOKEN_WORK` and paste the second.
 2. Claude Code (each account), with a leading space so the shell does not keep it in history (bash with
    HISTCONTROL=ignorespace; zsh with HIST_IGNORE_SPACE):
-   ` claude mcp add --transport http ops-hub-personal https://hub.milovonklis.cc/p/mcp --header "Authorization: Bearer <personal token>"`
+   ` claude mcp add --transport http ops-hub-personal https://hub.example.com/p/mcp --header "Authorization: Bearer <personal token>"`
    (and `ops-hub-work` with the work token where the work lane is used). The header form is preferred: the token
    stays out of URLs and request logs.
 3. Claude apps (claude.ai): Settings → Connectors → Add custom connector → URL
-   `https://hub.milovonklis.cc/p/mcp/<token>` (the token in the path, since the form takes only a URL). Treat that
+   `https://hub.example.com/p/mcp/<token>` (the token in the path, since the form takes only a URL). Treat that
    URL as a secret. OAuth is not built; ask for it if a connector refuses the URL form.
 
 ## 8. Nightly local backup (no paid product)
@@ -135,7 +135,7 @@ npx wrangler d1 execute ops-hub --remote --file ~/backups/ops-hub/ops-hub-<YYYY-
 ```
 
 ## 9. External uptime check on /health
-Any free monitor works, e.g. UptimeRobot: New monitor → HTTP(s), URL `https://hub.milovonklis.cc/health`,
+Any free monitor works, e.g. UptimeRobot: New monitor → HTTP(s), URL `https://hub.example.com/health`,
 interval 5 minutes, alert contact: the owner's email or phone. (The hub cannot watch itself being down.)
 
 ## Job repos and cancelling a job
