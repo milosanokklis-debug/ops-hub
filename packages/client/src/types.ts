@@ -94,6 +94,22 @@ export interface Heartbeat { at: string; running_jobs: number | string[]; disk_f
 export interface Device { id: string; name: string; lane: Lane; public_key: string; created_at: string; last_heartbeat: Heartbeat | null }
 export interface DeviceInput { name: string; lane: Lane; public_key: string }
 
+// ---- v3.12 Device commands (ops-controller docs/update.md calls it v3.11) ----
+export interface UpdateRepo { name: string; path: string; before: string | null; after: string | null; result: "updated" | "current" | "skipped_dirty" | "skipped_branch" | "rolled_back" | "failed"; detail: string }
+export interface UpdateStep { name: string; result: "ok" | "failed" | "skipped"; detail: string }
+/** One update pass of a device. detail is cut to 500 characters and summary to 2000 by the hub. */
+export interface UpdateResult {
+  command_id: string | null; trigger: "manual" | "timer" | "command"; device: string; status: "ok" | "partial" | "failed" | "skipped";
+  started_at: string; finished_at: string; repos: UpdateRepo[]; steps: UpdateStep[]; summary: string;
+}
+export interface Command {
+  id: string; kind: "update"; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
+  created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h */ result: UpdateResult | null;
+}
+export interface CommandInput { kind: "update"; devices: "all" | string[] }
+/** A timer or manual run reported with POST /d/v1/updates (latest 10 per device). */
+export interface DeviceUpdate { id: number; device_id: string; device_name: string; received_at: string; result: UpdateResult }
+
 export interface HubEvent { id: number; at: string; actor: string; type: string; subject_id: string; data: Record<string, unknown> }
 
 // ---- Shared contract v2 ----
