@@ -4,7 +4,7 @@ import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
 
 let seq = 0;
 function task(over: Record<string, unknown> = {}) {
-  return { source: "canvas", source_id: `c-${++seq}-${crypto.randomUUID().slice(0, 6)}`, lane: "personal", kind: "homework", title: "Essay", url: "https://canvas.example/a/1", due_at: "2026-12-01T05:00:00.000Z", estimate_min: 90, status: "open", important: true, meta: { course: "ENG101" }, ...over };
+  return { source: "canvas", source_id: `c-${++seq}-${crypto.randomUUID().slice(0, 6)}`, lane: "personal", kind: "homework", title: "Essay", url: "https://canvas.example/a/1", due_at: "2030-12-01T05:00:00.000Z", estimate_min: 90, status: "open", important: true, meta: { course: "ENG101" }, ...over };
 }
 
 const eventsFor = (id: string) => countRows("events", "subject_id = ?", id);
@@ -78,9 +78,9 @@ describe("tasks", () => {
 
   it("AC-5.5 PATCH changes status, estimate_min or due_at with one event; other fields or bad values give 422", async () => {
     const t = (await (await personCall("POST", "/tasks/upsert", task())).json()) as { id: string };
-    const r = await personCall("PATCH", `/tasks/${t.id}`, { status: "in_progress", estimate_min: 15, due_at: "2026-12-02T00:00:00Z" });
+    const r = await personCall("PATCH", `/tasks/${t.id}`, { status: "in_progress", estimate_min: 15, due_at: "2030-12-02T00:00:00Z" });
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ id: t.id, status: "in_progress", estimate_min: 15, due_at: "2026-12-02T00:00:00.000Z" });
+    expect(await r.json()).toMatchObject({ id: t.id, status: "in_progress", estimate_min: 15, due_at: "2030-12-02T00:00:00.000Z" });
     expect(await eventsFor(t.id)).toBe(2);
     expect((await (await personCall("PATCH", `/tasks/${t.id}`, { due_at: null, estimate_min: null })).json())).toMatchObject({ due_at: null, estimate_min: null });
     expect(await eventsFor(t.id)).toBe(3);
