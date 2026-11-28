@@ -68,6 +68,8 @@ export interface Job {
   session_ref?: string | null;
   branch?: string | null;
   last_activity_at?: string | null;
+  /** v3.9: who created the job (device:<id>, person:<email> or service:<name>); null for old jobs. */
+  created_by?: string | null;
   flags?: Flag[];
   progress?: ProgressEntry[];
   /** Multi-repo (v3 jobs only): other owner/name repos the job touches (at most 5). */
