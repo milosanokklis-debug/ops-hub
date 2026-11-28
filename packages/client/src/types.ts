@@ -70,16 +70,22 @@ export interface Job {
   last_activity_at?: string | null;
   flags?: Flag[];
   progress?: ProgressEntry[];
+  /** Multi-repo (v3 jobs only): other owner/name repos the job touches (at most 5). */
+  related_repos?: string[];
+  /** Every PR the job opened, one per repo; pr_url stays the primary repo's. */
+  pr_urls?: string[];
+  /** repo followed by related_repos: every repo the job touches, so a device can lock them all. */
+  repos?: string[];
 }
 export type Tier = "opus" | "sonnet";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3" }
+export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[] }
 export interface JobFilter { flag?: FlagKind; state?: JobState }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; reasoning: string }
-export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; reasoning: string; /** replaces the list set at create */ related_repos?: string[] }
+export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
 export interface FlagInput { kind: FlagKind; reason: string }
-export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string }
-export interface CompleteInput { result: "done" | "failed"; pr_url?: string; note?: string }
+export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string; pr_urls?: string[] }
+export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; note?: string }
 
 export interface HeartbeatInput { running_jobs: number | string[]; disk_free_gb: number }
 export interface Heartbeat { at: string; running_jobs: number | string[]; disk_free_gb: number | null }

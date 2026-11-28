@@ -422,6 +422,9 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | last_activity_at | string or null | Hub time of the last device write on the job (v3.7) |
 | flags | Flag[] | Every flag ever set on the job, oldest first (v3.6) |
 | progress | ProgressEntry[] | The progress log, oldest first (v3.8) |
+| related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
+| pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
+| repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
 
 Question (v3 fields):
 
@@ -472,6 +475,19 @@ Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
   `failed` or `dead` becomes `failed` with note `cancelled` or `cancelled: <note>`, no holder and no lease, and one
   `job.cancelled` event. A job already terminal is returned unchanged (200, no event), so it is safe to repeat.
   Nothing is deleted. The client calls it `cancelJob(id, note?)`.
+
+### Multi-repo jobs (hub-multi-repo)
+A v3 job keeps `repo` (primary) and may touch more repos. The three fields above are additive and v3 only (a v1 job keeps
+exactly the v1 fields; sending `related_repos` or `pr_urls` for one is 422). Migration `0005_multi_repo.sql` adds two
+nullable columns; existing rows are unchanged and read as `[]`.
+- `related_repos`: set by `POST /jobs` (`flow` v3) and by `POST /queue/:id/qualify` while the job is qualifying (a list
+  sent on qualify replaces the one from create; leaving it out keeps it). An array of at most 5 `owner/name` (or GitHub
+  URLs, normalised as for `repo`); duplicates are dropped; the primary repo or a bare name is 422.
+- `pr_urls`: `POST /queue/:id/progress`, `report` and `complete` take `pr_urls`, an array of at most 10
+  `https://github.com/owner/name/pull/N`, deduped. It is the whole list the device sends: the last write wins (a later, shorter list drops the earlier entries), and leaving it out keeps the stored list. Not a PR url, not
+  an array, or a v1 job: 422.
+- `repos` is computed (`[repo, ...related_repos]`) and is in every job response, including a claim, so a device can lock
+  every repo the job touches. The hub's one-job-per-repo-and-path claim check still looks only at the primary repo.
 
 ### v3.5 Question audiences
 `POST /queue/:id/ask` takes `{text, audience?: "owner" | "steven"}` (holder only, as in v1).
