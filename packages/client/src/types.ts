@@ -118,6 +118,10 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
+  /** v3.9: a personal-lane device may answer owner questions on personal jobs (default false). */
+  device_answer_personal: boolean;
+  /** v3.9: a personal-lane device may approve or reject the personal jobs it created (default false). */
+  device_self_approve: boolean;
 }
 
 export type UsageStateValue = "ok" | "near_limit";

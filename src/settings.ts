@@ -11,6 +11,10 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
+  /** v3.9: a personal-lane device may answer owner questions on personal jobs. */
+  device_answer_personal: boolean;
+  /** v3.9: a personal-lane device may approve or reject the personal jobs it created. */
+  device_self_approve: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -23,6 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
   heartbeat_stale_min: 5,
   replan_url: null,
   email_to: null,
+  device_answer_personal: false,
+  device_self_approve: false,
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -80,6 +86,11 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     const e = b.email_to;
     if (e !== null && (typeof e !== "string" || e.length > 320 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e))) throw badBody("email_to must be an email address or null");
     out.email_to = e as string | null;
+  }
+  for (const k of ["device_answer_personal", "device_self_approve"] as const) {
+    if (!(k in b)) continue;
+    if (typeof b[k] !== "boolean") throw badBody(`${k} must be true or false`);
+    out[k] = b[k];
   }
   return out;
 }

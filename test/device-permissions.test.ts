@@ -41,3 +41,23 @@ describe("jobs record their creator (created_by)", () => {
     expect("created_by" in ((await r.json()) as Job)).toBe(false);
   });
 });
+
+describe("device permission settings", () => {
+  it("both default false, round-trip as booleans, reject non-booleans, and only a person sets them", async () => {
+    const g = (await (await personCall("GET", "/settings")).json()) as Record<string, unknown>;
+    expect(g.device_answer_personal).toBe(false);
+    expect(g.device_self_approve).toBe(false);
+    const r = await personCall("PUT", "/settings", { device_answer_personal: true, device_self_approve: true });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ device_answer_personal: true, device_self_approve: true });
+    const d = await makeDevice("personal");
+    expect(await (await deviceCall(d, "GET", "/settings")).json()).toMatchObject({ device_answer_personal: true, device_self_approve: true });
+    for (const bad of [{ device_answer_personal: "yes" }, { device_self_approve: 1 }, { device_self_approve: null }]) {
+      const b = await personCall("PUT", "/settings", bad);
+      expect(b.status, JSON.stringify(bad)).toBe(422);
+      expect(((await b.json()) as { error: string }).error).toBe("bad_body");
+    }
+    expect((await deviceCall(d, "PUT", "/settings", { device_self_approve: false })).status).toBe(404);
+    expect(await (await personCall("GET", "/settings")).json()).toMatchObject({ device_answer_personal: true, device_self_approve: true });
+  });
+});

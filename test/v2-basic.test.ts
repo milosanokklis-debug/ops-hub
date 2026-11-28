@@ -12,6 +12,8 @@ const DEFAULTS = {
   heartbeat_stale_min: 5,
   replan_url: null,
   email_to: null,
+  device_answer_personal: false,
+  device_self_approve: false,
 };
 
 let seq = 0;
