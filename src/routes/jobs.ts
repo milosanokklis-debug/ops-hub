@@ -3,7 +3,7 @@ import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { int, LANES, oneOf, onlyKeys, repoName, reqStr, str } from "../validate";
+import { int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -14,14 +14,16 @@ export const MAX_ATTEMPTS = 3;
 const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
 const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at"] as const;
-const JOB_COLS = [...V1_COLS, ...V3_COLS].join(", ");
+/** JSON-text columns (migration 0005): the job shape turns them into arrays. */
+const JSON_COLS = ["related_repos", "pr_urls"] as const;
+const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].join(", ");
 const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = "json_object('state', state, 'attempts', attempts)";
 /** Job states in which the holder works under a lease (v1 and v3). */
 const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
-type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string };
+type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string };
 const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
@@ -63,7 +65,10 @@ const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
 function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[]) {
   const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
   if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), questions: qs, flags, progress };
+  const list = (v: unknown): string[] => (typeof v === "string" ? JSON.parse(v) : []);
+  const related = list(r.related_repos);
+  // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], questions: qs, flags, progress };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -122,7 +127,7 @@ export async function jobHead(c: Ctx, id: string): Promise<Head> {
 
 async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow"]);
+  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos"]);
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
@@ -132,6 +137,8 @@ async function create(c: Ctx): Promise<Response> {
     prompt: reqStr(b.prompt, "prompt", 100_000),
     idempotency_key: reqStr(b.idempotency_key, "idempotency_key", 500),
   };
+  if (b.related_repos !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "related_repos is for v3 jobs");
+  const related = b.related_repos === undefined ? null : JSON.stringify(relatedRepos(b.related_repos, j.repo));
   // v3.1: a device creates only v3 drafts, in its own lane (a person still approves before anything builds).
   if (c.caller.kind === "device") {
     if (flow !== "v3") throw notFound("a device creates only flow v3 jobs");
@@ -142,9 +149,9 @@ async function create(c: Ctx): Promise<Response> {
   const token = newToken();
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c)),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
   ]);
