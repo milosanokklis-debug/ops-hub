@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  CompleteInput, ConversationMessage, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobProgressInput, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobProgressInput, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
 } from "./types.js";
@@ -125,6 +125,12 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
+    /** v3.12: the oldest pending command of this device (now running), or null when there is none (204). */
+    claimCommand: () => send<Command | null>("POST", "/commands/claim"),
+    /** v3.12: the result of a claimed command; 409 when it is already done (count it delivered). */
+    commandResult: (id: string, r: UpdateResult) => send<Command>("POST", `/commands/${seg(id)}/result`, r),
+    /** v3.12: the result of a timer or manual run (command_id null). */
+    postUpdate: (r: UpdateResult) => send<{ ok: true; received_at: string }>("POST", "/updates", r),
   };
 }
 
@@ -152,6 +158,12 @@ export function personClient(o: PersonClientOptions) {
     listEvents: (q?: { since?: string; type?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
     putSettings: (s: Partial<Settings>) => send<Settings>("PUT", "/settings", s),
     putSchedule: (s: ScheduleInput) => send<ScheduleSynced>("PUT", "/schedule", s),
+    /** v3.12: one command per targeted device; a device's pending or running command is returned instead of a new one. */
+    createCommands: (c: CommandInput) => send<Command[]>("POST", "/commands", c),
+    /** v3.12: commands with results, newest first (at most 100). */
+    listCommands: (q?: { since?: string }) => send<Command[]>("GET", withQuery("/commands", q)),
+    /** v3.12: timer and manual update runs, newest first (at most 100). */
+    listUpdates: (q?: { since?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
   };
 }

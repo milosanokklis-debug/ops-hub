@@ -24,6 +24,10 @@ npx wrangler d1 migrations apply ops-hub --remote   # only when migrations/ chan
 npx wrangler deploy
 ```
 
+Device commands (contract v3.12) need `migrations/0007_commands.sql`: apply the migration first, then deploy. Until
+both are done the hub answers 404 to `POST /d/v1/commands/claim` and `POST /d/v1/updates`, and devices drop their
+update results. Steps: [owner-steps.md](owner-steps.md).
+
 ## Cloudflare Access (dashboard, one time)
 
 Path-level bypass is done with separate Access applications, one per path. The more specific path wins and
@@ -75,8 +79,8 @@ claimed; wait 11 minutes (the lease timer) before the next run, which clears rea
 The client check from an empty folder:
 
 ```bash
-gh release download client-v0.5.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
-npm install ./ops-hub-client-0.5.0.tgz
+gh release download client-v0.6.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz' --clobber
+npm install ./ops-hub-client-0.6.0.tgz
 npx ops-hub health --url https://hub.example.com   # ok https://hub.example.com/health
 ```
 

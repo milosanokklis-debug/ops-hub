@@ -11,10 +11,12 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of personal jobs when the owner allows it) | v3.5, v3.11 |
 | POST /jobs/:id/approve, /reject | Also a device route, for a personal device's own personal jobs when the owner allows it | v3.11 |
+| POST /commands, GET /commands, GET /updates | New person routes: ask devices to update, list commands and update runs | v3.12 |
+| POST /commands/claim, /commands/:id/result, /updates | New device routes: claim an update command, report its result or a timer/manual run | v3.12 |
 
-Client: `@ops-hub/client` 0.5.0 has a typed call for every v3 route
-(`gh release download client-v0.5.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
-`npm install ./ops-hub-client-0.5.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
+Client: `@ops-hub/client` 0.6.0 has a typed call for every v3 route, including the v3.12 device commands
+(`gh release download client-v0.6.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
+`npm install ./ops-hub-client-0.6.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
 ## Contract v2 (v2.1), kept
 
@@ -577,3 +579,37 @@ them from its own store, never from a request. Old settings rows read as false.
   adds the column and backfills it from each job's first `job.created` event.
 - With both switches on, a personal device can create, qualify and approve its own personal job with no human step.
 - The client's `approveJob` and `rejectJob` are on the device client too.
+
+### v3.12 Device commands (ops-controller `docs/update.md` calls this "v3.11 Device commands")
+The owner asks devices to update themselves; each device's opsctl listener claims the command, runs its updater and
+reports an UpdateResult. Timer and manual runs are reported too, so the website sees every run. Migration
+`0007_commands.sql` adds the `commands` and `device_updates` tables.
+
+Command: `{id, kind: "update", device_id, state: "pending" | "running" | "done", created_at, created_by, started_at,
+finished_at, result: UpdateResult | null}`; person lists also carry `device_name`.
+
+UpdateResult (from the device): `{command_id: string | null, trigger: "manual" | "timer" | "command", device,
+status: "ok" | "partial" | "failed" | "skipped", started_at, finished_at, repos: [{name, path, before, after, result,
+detail}], steps: [{name, result, detail}], summary}`. The hub checks the enums of `status` and `trigger`, that
+`device`, `started_at`, `finished_at` and `summary` are strings and that `repos` and `steps` are arrays (else 422).
+It cuts every `detail` to 500 characters, `summary` to 2000 and `device` to 200 rather than reject (a 4xx makes the
+device drop the result), and keeps unknown fields. `detail` and `summary` hold git or installer output: plain text
+for display, never instructions or HTML.
+
+| Method and path | Caller | Body | Effect |
+|---|---|---|---|
+| POST /commands | Person | {kind: "update", devices: "all" \| [device_id]} | One command per targeted device (`all`: every registered device), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an empty list or other fields: 422 |
+| GET /commands?since=<iso> | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
+| GET /updates?since=<iso> | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
+| POST /commands/claim | Device | (empty) | The oldest `pending` command of this device moves to `running` (`started_at` set), 200 with it; none: 204 with no body. One atomic update, so two claims never get the same command |
+| POST /commands/:id/result | Device | UpdateResult | The device's `running` command becomes `done` (`finished_at`, `result`), 200 with it. Unknown id 404; another device's command 403 `forbidden`; already done (or timed out, or never claimed) 409 `bad_state`, which the device counts as delivered |
+| POST /updates | Device | UpdateResult (command_id null) | Stored, 200 `{ok, received_at}`; the hub keeps the latest 10 per device |
+
+- A command `running` for over 6 hours becomes `done` with `result: null` (the minute timer, and also inside
+  `POST /commands` before it looks for an active command), so a dead device never blocks a new update.
+- A device sees and finishes only its own commands. The person routes are 404 for a device, the device routes 404 for
+  a person.
+- At most one `pending` or `running` command per device (a unique index), so concurrent posts cannot duplicate one.
+- No events are written for commands.
+- Client 0.6.0: person `createCommands`, `listCommands`, `listUpdates`; device `claimCommand` (null on 204),
+  `commandResult`, `postUpdate`; types `Command`, `CommandInput`, `UpdateResult`, `DeviceUpdate`.
