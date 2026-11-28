@@ -12,14 +12,14 @@ npm install ./ops-hub-client-0.4.0.tgz
 ```
 
 (`gh` must be signed in to an account that can read the repo. npm cannot install a subfolder of a git repo, hence
-the tarball.) Check it: `npx ops-hub health --url https://hub.milovonklis.cc`.
+the tarball.) Check it: `npx ops-hub health --url https://hub.example.com`.
 
 ## Device setup
 
 ```bash
 npx ops-hub keygen                 # prints the public key; stores the private key in the OS keychain or a 0600 file it names
 # a person registers it: POST /v1/devices {"name": "...", "lane": "personal|work", "public_key": "<printed key>"}
-npx ops-hub set-device <device-id> --url https://hub.milovonklis.cc
+npx ops-hub set-device <device-id> --url https://hub.example.com
 npx ops-hub call GET /tasks        # signed request to /d/v1/tasks
 npx ops-hub call --print POST /heartbeat '{"running_jobs":0,"disk_free_gb":50}'   # print only, sends nothing
 ```
@@ -34,11 +34,11 @@ Settings: `--url` or `OPS_HUB_URL`, `OPS_HUB_DEVICE_ID`, else `~/.config/ops-hub
 ```ts
 import { deviceClient, personClient, health, HubError } from "@ops-hub/client";
 
-const hub = deviceClient({ baseUrl: "https://hub.milovonklis.cc", deviceId, privateKey /* base64 PKCS#8 or CryptoKey */ });
+const hub = deviceClient({ baseUrl: "https://hub.example.com", deviceId, privateKey /* base64 PKCS#8 or CryptoKey */ });
 const job = await hub.claim();          // Job, or null on 204
 if (job) await hub.renew(job.id);       // throws HubError { status: 409, error, detail } if the lease was lost
 
-const me = personClient({ baseUrl: "https://hub.milovonklis.cc", headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } });
+const me = personClient({ baseUrl: "https://hub.example.com", headers: { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } });
 await me.createJob({ lane: "work", repo, path, title, prompt, idempotency_key });
 ```
 

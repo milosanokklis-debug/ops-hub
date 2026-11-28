@@ -264,7 +264,7 @@ values strings):
 
 ```
 { "notification_id": "...", "kind": "progress", "title": "...", "body": "...",
-  "actions": "[{\"label\":\"Approve\",\"url\":\"https://hub.milovonklis.cc/p/a/...\"}]",
+  "actions": "[{\"label\":\"Approve\",\"url\":\"https://hub.example.com/p/a/...\"}]",
   "items": "[{\"task_id\":\"...\",\"title\":\"...\",\"actions\":[{\"label\":\"Done\",\"url\":\"...\"}, ...]}]" }
 ```
 

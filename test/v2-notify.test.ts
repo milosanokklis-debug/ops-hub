@@ -6,8 +6,13 @@ import { callWith, fakeFcm, linkReq, serviceAccount, signLink, tick } from "./lo
 afterEach(() => vi.restoreAllMocks());
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+const H = 3_600_000;
+const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms);
 
 async function phone() {
+  // The morning summary and check-in fire for 3 hours after their time; keep both 12 hours away so these tests do not depend on the clock.
+  const now = Date.now();
+  expect((await personCall("PUT", "/settings", { summary_time: hhmm(now + 12 * H), checkin_time: hhmm(now + 12 * H) })).status).toBe(200);
   const d = await makeDevice("personal");
   const token = `fcm-${crypto.randomUUID()}`;
   expect((await deviceCall(d, "POST", "/push/register", { token, platform: "android" })).status).toBe(200);

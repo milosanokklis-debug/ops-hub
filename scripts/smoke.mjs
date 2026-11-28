@@ -2,7 +2,7 @@
 // Live checks for the deployed hub: the "Done when" list from the brief. See docs/deploy.md.
 //
 //   npm run build -w packages/client
-//   OPS_HUB_ACCESS_CLIENT_ID=... OPS_HUB_ACCESS_CLIENT_SECRET=... node scripts/smoke.mjs [--url https://hub.milovonklis.cc] [--skip-lease]
+//   OPS_HUB_ACCESS_CLIENT_ID=... OPS_HUB_ACCESS_CLIENT_SECRET=... node scripts/smoke.mjs [--url https://hub.example.com] [--skip-lease]
 //
 // The two variables are an Access service token allowed by the main Access application; they come from the
 // environment only and are never printed. The script registers three throwaway devices (keys kept in memory)
@@ -12,7 +12,7 @@ import { deviceClient, generateDeviceKeys, health, HubError, importPrivateKey, p
 
 const args = process.argv.slice(2);
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const url = (flag("--url") ?? process.env.OPS_HUB_URL ?? "https://hub.milovonklis.cc").replace(/\/+$/, "");
+const url = (flag("--url") ?? process.env.OPS_HUB_URL ?? "https://hub.example.com").replace(/\/+$/, "");
 const skipLease = args.includes("--skip-lease");
 const id = process.env.OPS_HUB_ACCESS_CLIENT_ID;
 const secret = process.env.OPS_HUB_ACCESS_CLIENT_SECRET;

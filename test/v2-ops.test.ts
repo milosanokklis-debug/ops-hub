@@ -25,11 +25,11 @@ describe("ops alerts", () => {
     const fcm = fakeFcm();
     const sa = await serviceAccount();
     const pc = await makeDevice("work");
-    await env.DB.prepare("UPDATE devices SET name = 'zeepo controller' WHERE id = ?").bind(pc.id).run();
+    await env.DB.prepare("UPDATE devices SET name = 'my-pc controller' WHERE id = ?").bind(pc.id).run();
     expect((await deviceCall(pc, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 })).status).toBe(200);
     const t0 = Date.now();
     await tick(t0 + 2 * M, { FCM_SERVICE_ACCOUNT: sa });
-    const offline = () => fcm.to(token).filter((m) => m.data.kind === "offline" && m.data.body.includes("zeepo controller"));
+    const offline = () => fcm.to(token).filter((m) => m.data.kind === "offline" && m.data.body.includes("my-pc controller"));
     expect(offline().length).toBe(0);
     await tick(t0 + 6 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(offline().length).toBe(1);

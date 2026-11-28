@@ -39,7 +39,7 @@ export function enqueue(db: D1Database, n: NewNotification, nowMs: number): D1Pr
 interface Row { id: string; kind: Kind; dedupe_key: string; title: string; body: string; actions: string; state: string; hold_until: string | null; created_at: string; sent_at: string | null; last_error: string | null; attempts: number }
 interface ItemRow { notification_id: string; task_id: string; title: string; answer: string | null; rolled_at: string | null }
 
-const baseUrl = (env: Env) => (env.PUBLIC_BASE_URL || "https://hub.milovonklis.cc").replace(/\/+$/, "");
+const baseUrl = (env: Env) => (env.PUBLIC_BASE_URL || "https://hub.example.com").replace(/\/+$/, "");
 
 async function link(env: Env, n: string, a: LinkAction, exp: number, target: { t?: string; p?: string }): Promise<string> {
   if (!env.LINK_SECRET) return "";
