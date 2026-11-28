@@ -185,18 +185,21 @@ async function list(c: Ctx): Promise<Response> {
 }
 
 /** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
-async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string): Promise<Response> {
+async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
   const cur = await jobHead(c, id);
   if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
   const db = c.env.DB;
   const token = newToken();
   const now = iso(c.now);
+  // An audited (device self-approval) change also needs the job to still be the caller's own personal job.
+  const own = audit ? " AND lane = 'personal' AND created_by = ?" : "";
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND flow = 'v3' AND state = ? RETURNING id`,
-    ).bind(...binds, now, token, activity(c), id, from),
+       WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
+    ).bind(...binds, now, token, activity(c), id, from, ...(audit ? [c.caller.actor] : [])),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
   ]);
   if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
   return json(await oneJob(db, id));
@@ -207,19 +210,35 @@ const submit = (c: Ctx) => {
   return transition(c, c.params[0], "draft", "state = 'qualifying'", [], "job.submitted");
 };
 
-function approve(c: Ctx): Promise<Response> {
+/**
+ * v3.9: a device may approve or reject only with device_self_approve on, as a personal-lane device, and only a
+ * personal job it created itself; 403 otherwise. Returns the audit text for a device, undefined for a person.
+ */
+async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
+  if (c.caller.kind !== "device") return undefined;
+  await jobHead(c, id);
+  const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
+  const allowed = !!c.caller.deviceId && c.caller.lane === "personal" && job?.lane === "personal"
+    && job.created_by === c.caller.actor && (await loadSettings(c.env.DB)).device_self_approve === true;
+  if (!allowed) throw forbidden("a device approves or rejects only its own personal jobs, with device_self_approve on");
+  return `${verb} by ${c.caller.actor} (setting device_self_approve)${note ? `: ${note}` : ""}`;
+}
+
+async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
+  const audit = await selfDecision(c, c.params[0], "approved", null);
   // v3.4: approval starts a new stage, so the attempts count starts again.
-  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved");
+  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
 }
 
-function reject(c: Ctx): Promise<Response> {
+async function reject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = reqStr(b.note, "note", 10_000);
-  return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected");
+  const audit = await selfDecision(c, c.params[0], "rejected", note);
+  return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected", audit);
 }
 
 /**
@@ -562,8 +581,8 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/submit$/, bases: ["device", "person"], handler: submit },
-  { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["person"], handler: approve },
-  { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["person"], handler: reject },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["device", "person"], handler: approve },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["device", "person"], handler: reject },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },

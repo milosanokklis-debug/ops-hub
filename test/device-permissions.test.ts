@@ -154,3 +154,91 @@ describe("device answers to owner questions (device_answer_personal)", () => {
     expect(((await x.json()) as { error: string }).error).toBe("wrong_lane");
   });
 });
+
+describe("device approve and reject of its own personal jobs (device_self_approve)", () => {
+  const approve = (d: TestDevice, id: string) => post(d, `/jobs/${id}/approve`, { note: "Go." });
+  const reject = (d: TestDevice, id: string) => post(d, `/jobs/${id}/reject`, { note: "Use the client." });
+  const state = async (id: string) => (await env.DB.prepare("SELECT state FROM jobs WHERE id = ?").bind(id).first<{ state: string }>())?.state;
+  const audits = async (id: string) =>
+    (await env.DB.prepare("SELECT actor, text FROM job_progress WHERE job_id = ? AND (text LIKE 'approved by %' OR text LIKE 'rejected by %')").bind(id).all<Progress>()).results;
+  const forbiddenBoth = async (d: TestDevice, id: string, error = "forbidden") => {
+    for (const r of [await approve(d, id), await reject(d, id)]) {
+      expect(r.status).toBe(403);
+      expect(((await r.json()) as { error: string }).error).toBe(error);
+    }
+    expect(await state(id)).toBe("awaiting_approval");
+    expect(await audits(id)).toEqual([]);
+  };
+
+  it("setting off: 403 on approve and reject of its own personal job", async () => {
+    const d = await makeDevice("personal");
+    await forbiddenBoth(d, (await awaiting(d, d)).id);
+  });
+
+  it("only device_answer_personal on: approve is 403 on an owner-created job and on its own job", async () => {
+    await settings({ device_answer_personal: true });
+    const d = await makeDevice("personal");
+    await forbiddenBoth(d, (await awaiting(d)).id);
+    await drain();
+    await forbiddenBoth(d, (await awaiting(d, d)).id);
+  });
+
+  it("setting on: approve its own personal job (approved) with an audit row and the device as event actor", async () => {
+    await settings({ device_self_approve: true });
+    const d = await makeDevice("personal");
+    const j = await awaiting(d, d);
+    const r = await approve(d, j.id);
+    expect(r.status).toBe(200);
+    const a = (await r.json()) as Job;
+    expect(a.state).toBe("approved");
+    expect(a.decision_note).toBe("Go.");
+    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `approved by device:${d.id} (setting device_self_approve)` });
+    expect(await lastEvent(j.id)).toEqual({ type: "job.approved", actor: `device:${d.id}` });
+    // Not awaiting approval any more: 409, no second audit row.
+    expect((await approve(d, j.id)).status).toBe(409);
+    expect((await audits(j.id)).length).toBe(1);
+  });
+
+  it("setting on: reject its own personal job (back to qualifying) with an audit row", async () => {
+    await settings({ device_self_approve: true });
+    const d = await makeDevice("personal");
+    const j = await awaiting(d, d);
+    const r = await reject(d, j.id);
+    expect(r.status).toBe(200);
+    const a = (await r.json()) as Job;
+    expect(a.state).toBe("qualifying");
+    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `rejected by device:${d.id} (setting device_self_approve): Use the client.` });
+    expect(await lastEvent(j.id)).toEqual({ type: "job.rejected", actor: `device:${d.id}` });
+  });
+
+  it("setting on: another device's job, a person-created job and a job with no creator stay 403", async () => {
+    await settings({ device_answer_personal: true, device_self_approve: true });
+    const d = await makeDevice("personal");
+    const other = await makeDevice("personal");
+    await forbiddenBoth(d, (await awaiting(d, other)).id);
+    await drain();
+    await forbiddenBoth(d, (await awaiting(d)).id);
+    await drain();
+    const old = await awaiting(d, d);
+    await env.DB.prepare("UPDATE jobs SET created_by = NULL WHERE id = ?").bind(old.id).run();
+    await forbiddenBoth(d, old.id);
+  });
+
+  it("setting on: a work device on its own work job is 403; on a personal job wrong_lane", async () => {
+    await settings({ device_answer_personal: true, device_self_approve: true });
+    const w = await makeDevice("work");
+    await forbiddenBoth(w, (await awaiting(w, w)).id);
+    const p = await makeDevice("personal");
+    await forbiddenBoth(w, (await awaiting(p, p)).id, "wrong_lane");
+  });
+
+  it("a person still approves any job, with no device audit row", async () => {
+    await settings({ device_self_approve: true });
+    const d = await makeDevice("personal");
+    const j = await awaiting(d, d);
+    const r = await personCall("POST", `/jobs/${j.id}/approve`, {});
+    expect(r.status).toBe(200);
+    expect(await audits(j.id)).toEqual([]);
+    expect(await lastEvent(j.id)).toEqual({ type: "job.approved", actor: "person:owner@example.edu" });
+  });
+});

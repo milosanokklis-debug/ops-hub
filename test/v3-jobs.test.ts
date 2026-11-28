@@ -163,13 +163,14 @@ describe("v3 job lifecycle", () => {
     expect((await post(d, j.id, "qualify", QUALIFY)).status).toBe(409);
   });
 
-  it("AC-3.6 approve and reject (person only) move awaiting_approval on", async () => {
+  it("AC-3.6 approve and reject (person; see device-permissions for devices) move awaiting_approval on", async () => {
     const d = await makeDevice("work");
     const j = await heldQualifying(d);
     await post(d, j.id, "qualify", QUALIFY);
     await env.DB.prepare("UPDATE jobs SET attempts = 2 WHERE id = ?").bind(j.id).run();
-    expect((await deviceCall(d, "POST", `/jobs/${j.id}/approve`, {})).status).toBe(404);
-    expect((await deviceCall(d, "POST", `/jobs/${j.id}/reject`, { note: "no" })).status).toBe(404);
+    // v3.9: a device reaches approve and reject, but a work-lane device is always refused.
+    expect((await deviceCall(d, "POST", `/jobs/${j.id}/approve`, {})).status).toBe(403);
+    expect((await deviceCall(d, "POST", `/jobs/${j.id}/reject`, { note: "no" })).status).toBe(403);
     expect((await personCall("POST", `/jobs/${j.id}/reject`, {})).status).toBe(422);
 
     const rej = await personCall("POST", `/jobs/${j.id}/reject`, { note: "Use the existing client." });

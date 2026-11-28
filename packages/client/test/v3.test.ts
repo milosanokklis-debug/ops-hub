@@ -36,19 +36,21 @@ describe("contract v3 calls", () => {
     await c.setFlag("j1", { kind: "stalled", reason: "quiet" });
     await c.clearFlag("j1", "stalled");
     await c.answerQuestion("q 1", "use 0.4.0");
+    await c.approveJob("j1");
+    await c.rejectJob("j1", "no");
     await c.listJobs({ flag: "question", state: "building" });
     await c.listJobs();
     expect(seen.map(line)).toEqual([
       "POST /d/v1/queue/claim", "POST /d/v1/queue/claim", "POST /d/v1/queue/claim", "POST /d/v1/jobs", "POST /d/v1/jobs/j%201/submit",
       "POST /d/v1/queue/j1/ask", "POST /d/v1/queue/j1/ask", "POST /d/v1/queue/j1/qualify", "POST /d/v1/queue/j1/progress",
       "POST /d/v1/jobs/j1/flags", "POST /d/v1/jobs/j1/flags/stalled/clear", "POST /d/v1/questions/q%201/answer",
-      "GET /d/v1/jobs?flag=question&state=building", "GET /d/v1/jobs",
+      "POST /d/v1/jobs/j1/approve", "POST /d/v1/jobs/j1/reject", "GET /d/v1/jobs?flag=question&state=building", "GET /d/v1/jobs",
     ]);
     expect(seen.map(bodyOf)).toEqual([
       undefined, { stage: "qualifying" }, { stage: "approved" }, { ...JOB, flow: "v3" }, undefined,
       { text: "Which db?", audience: "steven" }, { text: "Old style?" }, QUAL,
       { text: "step", step: 1, of: 2, session_ref: "s", branch: "b", pr_url: "https://x/pull/1", issue_url: "https://x/issues/1" },
-      { kind: "stalled", reason: "quiet" }, undefined, { answer: "use 0.4.0" }, undefined, undefined,
+      { kind: "stalled", reason: "quiet" }, undefined, { answer: "use 0.4.0" }, {}, { note: "no" }, undefined, undefined,
     ]);
     for (const s of seen) {
       const u = new URL(s.url);
