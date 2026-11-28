@@ -1,8 +1,12 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, personCall } from "./helpers";
+import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
-interface Job { id: string; lane: string; state: string; created_by?: string | null }
+interface Progress { actor: string; text: string }
+interface Job {
+  id: string; lane: string; state: string; created_by?: string | null; decision_note?: string | null;
+  questions: { id: string; audience: string; answer: string | null; answered_by: string | null }[]; progress: Progress[];
+}
 
 let seq = 0;
 function body(over: Record<string, unknown> = {}) {
@@ -10,8 +14,47 @@ function body(over: Record<string, unknown> = {}) {
   return { lane: "personal", repo: "owner/perm", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `perm-${n}`, flow: "v3", ...over };
 }
 
+const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "builder", tier: "sonnet", reasoning: "Small change." };
+const drain = () => env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run();
+const settings = (s: Record<string, boolean>) => personCall("PUT", "/settings", s);
+const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
+const lastEvent = (id: string) =>
+  env.DB.prepare("SELECT type, actor FROM events WHERE subject_id = ? ORDER BY id DESC LIMIT 1").bind(id).first<{ type: string; actor: string }>();
+
+/** A v3 job created by `by` (a device, or the person when omitted), submitted and held in qualifying by device q. */
+async function held(q: TestDevice, by?: TestDevice, over: Record<string, unknown> = {}): Promise<Job> {
+  const b = body({ lane: q.lane, ...over });
+  const r = by ? await deviceCall(by, "POST", "/jobs", b) : await personCall("POST", "/jobs", b);
+  expect(r.status).toBe(201);
+  const j = (await r.json()) as Job;
+  expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
+  const c = await post(q, "/queue/claim", { stage: "qualifying" });
+  expect(c.status).toBe(200);
+  expect(((await c.json()) as Job).id).toBe(j.id);
+  return j;
+}
+
+/** A job in needs_answers with one open owner question asked by device q. */
+async function asked(q: TestDevice, by?: TestDevice): Promise<{ job: Job; qid: string }> {
+  const j = await held(q, by);
+  const a = await post(q, `/queue/${j.id}/ask`, { text: "Which database?" });
+  expect(a.status).toBe(200);
+  const job = (await a.json()) as Job;
+  expect(job.state).toBe("needs_answers");
+  expect(job.questions[0].audience).toBe("owner");
+  return { job, qid: job.questions[0].id };
+}
+
+/** A job in awaiting_approval, created by `by` (person when omitted) and qualified by device q. */
+async function awaiting(q: TestDevice, by?: TestDevice): Promise<Job> {
+  const j = await held(q, by);
+  expect((await post(q, `/queue/${j.id}/qualify`, QUALIFY)).status).toBe(200);
+  return j;
+}
+
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM kv WHERE key = 'settings'").run();
+  await drain();
 });
 
 describe("jobs record their creator (created_by)", () => {
@@ -59,5 +102,55 @@ describe("device permission settings", () => {
     }
     expect((await deviceCall(d, "PUT", "/settings", { device_self_approve: false })).status).toBe(404);
     expect(await (await personCall("GET", "/settings")).json()).toMatchObject({ device_answer_personal: true, device_self_approve: true });
+  });
+});
+
+describe("device answers to owner questions (device_answer_personal)", () => {
+  it("setting off: a personal device gets 403 on an owner question, as before", async () => {
+    const d = await makeDevice("personal");
+    const { job, qid } = await asked(d, d);
+    const r = await post(d, `/questions/${qid}/answer`, { answer: "D1" });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: string }).error).toBe("forbidden");
+    await settings({ device_self_approve: true });
+    expect((await post(d, `/questions/${qid}/answer`, { answer: "D1" })).status).toBe(403);
+    const after = (await (await personCall("GET", "/jobs")).json() as Job[]).find((x) => x.id === job.id)!;
+    expect(after.state).toBe("needs_answers");
+    expect(after.progress.some((p) => p.text.startsWith("answered owner question"))).toBe(false);
+  });
+
+  it("setting on: allowed on a device-created and on a person-created personal job, with an audit row", async () => {
+    await settings({ device_answer_personal: true });
+    const d = await makeDevice("personal");
+    for (const by of [d, undefined]) {
+      await drain();
+      const { job, qid } = await asked(d, by);
+      const r = await post(d, `/questions/${qid}/answer`, { answer: "D1" });
+      expect(r.status).toBe(200);
+      const j = (await r.json()) as Job;
+      expect(j.created_by).toBe(by ? `device:${d.id}` : "person:owner@example.edu");
+      expect(j.state).toBe("qualifying");
+      expect(j.questions[0]).toMatchObject({ answer: "D1", answered_by: `device:${d.id}` });
+      expect(j.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `answered owner question ${qid} as device:${d.id} (setting device_answer_personal)` });
+      expect(job.id).toBe(j.id);
+      // Answered once: a second answer is refused and writes no second audit row.
+      expect((await post(d, `/questions/${qid}/answer`, { answer: "again" })).status).toBe(422);
+      const again = (await (await personCall("GET", "/jobs")).json() as Job[]).find((x) => x.id === j.id)!;
+      expect(again.progress.filter((p) => p.text.startsWith("answered owner question")).length).toBe(1);
+    }
+  });
+
+  it("setting on: a work device stays 403 on a work owner question; another lane is wrong_lane", async () => {
+    await settings({ device_answer_personal: true, device_self_approve: true });
+    const w = await makeDevice("work");
+    const { qid } = await asked(w, w);
+    const r = await post(w, `/questions/${qid}/answer`, { answer: "D1" });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: string }).error).toBe("forbidden");
+    const p = await makeDevice("personal");
+    const { qid: pq } = await asked(p, p);
+    const x = await post(w, `/questions/${pq}/answer`, { answer: "D1" });
+    expect(x.status).toBe(403);
+    expect(((await x.json()) as { error: string }).error).toBe("wrong_lane");
   });
 });

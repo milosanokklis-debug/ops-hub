@@ -4,6 +4,7 @@ import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { int, LANES, oneOf, onlyKeys, prUrls, relatedRepos, repoName, reqStr, str } from "../validate";
+import { loadSettings } from "../settings";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -57,6 +58,10 @@ interface QuestionRow { id: string; job_id: string; text: string; answer: string
 const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
 export const badState = (detail: string) => new HttpError(409, "bad_state", detail);
 export const forbidden = (detail: string) => new HttpError(403, "forbidden", detail);
+/** v3.9: an audit entry in the job's progress log, by the caller, for each row of `table` carrying `token`. */
+const auditRow = (db: D1Database, c: Ctx, text: string, table: "jobs" | "questions", token: string) =>
+  db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ${table === "jobs" ? "id" : "job_id"}, ?, ?, ? FROM ${table} WHERE wtoken = ?`)
+    .bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, token);
 const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 /** Contract v3.7: device writes on a job set last_activity_at (bound value; null keeps the old one). */
 const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
@@ -502,10 +507,16 @@ async function answer(c: Ctx): Promise<Response> {
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
+  // v3.9: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs.
+  let audit: string | null = null;
   if (c.caller.deviceId) {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
-    if (q.audience !== "steven") throw forbidden("only a person answers an owner question");
+    if (q.audience !== "steven") {
+      const allowed = c.caller.lane === "personal" && q.lane === "personal" && (await loadSettings(db)).device_answer_personal === true;
+      if (!allowed) throw forbidden("only a person answers an owner question");
+      audit = `answered owner question ${qid} as ${c.caller.actor} (setting device_answer_personal)`;
+    }
   }
   const qtoken = newToken();
   const jtoken = newToken();
@@ -540,6 +551,8 @@ async function answer(c: Ctx): Promise<Response> {
        AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
     // v3.7: a device answer is activity on the job.
     db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
+    // v3.9: a device answer to an owner question leaves an audit row, only when the answer was written.
+    ...(audit ? [auditRow(db, c, audit, "questions", qtoken)] : []),
   ]);
   if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
   return json(await oneJob(db, q.job_id));
