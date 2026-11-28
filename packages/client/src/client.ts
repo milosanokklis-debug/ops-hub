@@ -53,6 +53,8 @@ function taskCalls(send: Send) {
     /** flow v3 creates a draft; a device may create only v3 jobs in its own lane. */
     createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
     submitJob: (id: string) => send<Job>("POST", `/jobs/${seg(id)}/submit`),
+    /** Retires a job that is not terminal (it becomes failed, note "cancelled: ..."); a terminal job is returned unchanged. */
+    cancelJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/cancel`, note === undefined ? {} : { note }),
     setFlag: (id: string, f: FlagInput) => send<Job>("POST", `/jobs/${seg(id)}/flags`, f),
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
     /** A person answers any question; a device only steven questions of its lane (v3.5). */

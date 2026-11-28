@@ -69,7 +69,7 @@ describe("typed calls", () => {
     await c.upsertTask({ source: "manual", source_id: "m", lane: "work", kind: "email", title: "t", url: null, due_at: null, estimate_min: null, status: "open", important: true, meta: {} });
     await c.listTasks({ lane: "work" });
     await c.patchTask("t1", { estimate_min: 30 });
-    await c.createJob({ lane: "work", repo: "r", path: "p", title: "t", prompt: "q", idempotency_key: "k" });
+    await c.createJob({ lane: "work", repo: "o/r", path: "p", title: "t", prompt: "q", idempotency_key: "k" });
     await c.listJobs();
     await c.answerQuestion("q1", "yes");
     await c.registerDevice({ name: "pc", lane: "work", public_key: "AAAA" });

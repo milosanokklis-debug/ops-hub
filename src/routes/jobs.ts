@@ -3,7 +3,7 @@ import type { Caller } from "../auth";
 import { eventFor, newToken, type EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { int, LANES, oneOf, onlyKeys, repoName, reqStr, str } from "../validate";
 import { usagePaused } from "./settings";
 import { wrongLane } from "./tasks";
 
@@ -126,7 +126,7 @@ async function create(c: Ctx): Promise<Response> {
   const flow = b.flow === undefined ? "v1" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
-    repo: reqStr(b.repo, "repo", 500),
+    repo: repoName(b.repo, "repo"),
     path: reqStr(b.path, "path", 1000),
     title: reqStr(b.title, "title", 1000),
     prompt: reqStr(b.prompt, "prompt", 100_000),
@@ -206,6 +206,34 @@ function reject(c: Ctx): Promise<Response> {
   onlyKeys(b, ["note"]);
   const note = reqStr(b.note, "note", 10_000);
   return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected");
+}
+
+/**
+ * Retires a job that is not terminal: it goes to failed (the existing terminal state, so no migration) with a
+ * "cancelled" note, no holder and its open questions closed. A job already done, failed or dead is returned unchanged.
+ */
+async function cancel(c: Ctx): Promise<Response> {
+  const raw = jsonBody(c);
+  onlyKeys(raw, ["note"]);
+  const why = str(raw.note, "note", { optional: true, max: 5_000 });
+  const id = c.params[0];
+  const cur = await jobHead(c, id);
+  const db = c.env.DB;
+  if (cur.state === "done" || cur.state === "failed" || cur.state === "dead") return json(await oneJob(db, id));
+  const token = newToken();
+  const m = meta(c, "job.cancelled");
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET state = 'failed', note = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?,
+         last_activity_at = COALESCE(?, last_activity_at)
+       WHERE id = ? AND state NOT IN ('done', 'failed', 'dead') RETURNING id`,
+    ).bind(why ? `cancelled: ${why}` : "cancelled", m.at, token, activity(c), id),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+  ]);
+  // Lost a race with another cancel or a finish: the job is terminal now, so answer with it as it is.
+  if (upd.results.length === 0) return json(await oneJob(db, id));
+  await db.batch(closeQuestions(db, token, m));
+  return json(await oneJob(db, id));
 }
 
 const STAGES = ["qualifying", "approved"] as const;
@@ -493,6 +521,7 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/submit$/, bases: ["device", "person"], handler: submit },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["person"], handler: approve },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["person"], handler: reject },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/ask$/, bases: ["device"], handler: ask },

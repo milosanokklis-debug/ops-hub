@@ -20,7 +20,7 @@ const row = (id: string) => env.DB.prepare("SELECT state, last_error, attempts F
 describe("verifier gaps", () => {
   it("AC-11.2 the personal MCP token cannot answer a real work-lane question", async () => {
     const key = crypto.randomUUID();
-    const job = (await (await personCall("POST", "/jobs", { lane: "work", repo: `r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key })).json()) as { id: string };
+    const job = (await (await personCall("POST", "/jobs", { lane: "work", repo: `o/r-${key}`, path: ".", title: "J", prompt: "p", idempotency_key: key })).json()) as { id: string };
     const qid = crypto.randomUUID();
     await env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at) VALUES (?, ?, 'Which branch?', ?)").bind(qid, job.id, iso(Date.now())).run();
     const r = await rpcCall("answer_question", { question_id: qid, answer: "main" }, "test-mcp-personal");

@@ -462,6 +462,17 @@ handoff is 1 to 100,000 characters, brief 1 to 2,000, agent 1 to 100, reasoning 
 10,000. Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 404 (person only).
 Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
 
+### Job repo format and cancel (hub-repo-validate)
+
+- `POST /jobs` takes `repo` as `owner/name` (GitHub rules: owner letters, digits and hyphens, no leading hyphen, up to 39;
+  name letters, digits, `.`, `_`, `-`, up to 100). A `https://github.com/owner/name`, `.git` or trailing-slash URL is
+  stored as `owner/name`. A bare name or any other form is 422 `bad_body` and the detail says to send `owner/name`.
+  Existing rows are not changed.
+- `POST /jobs/:id/cancel` (Both; a device only for a job of its own lane; body `{note?}`): a job that is not `done`,
+  `failed` or `dead` becomes `failed` with note `cancelled` or `cancelled: <note>`, no holder and no lease, and one
+  `job.cancelled` event. A job already terminal is returned unchanged (200, no event), so it is safe to repeat.
+  Nothing is deleted. The client calls it `cancelJob(id, note?)`.
+
 ### v3.5 Question audiences
 `POST /queue/:id/ask` takes `{text, audience?: "owner" | "steven"}` (holder only, as in v1).
 - v1 job: audience must be owner (the default); v1 behaviour.
