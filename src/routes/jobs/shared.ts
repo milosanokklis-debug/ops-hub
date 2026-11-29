@@ -136,13 +136,13 @@ export async function transition(c: Ctx, id: string, from: string, set: string, 
   const db = c.env.DB;
   const token = newToken();
   const now = iso(c.now);
-  // An audited (device self-approval) change also needs the job to still be the caller's own personal job.
-  const own = audit ? " AND lane = 'personal' AND created_by = ?" : "";
+  // An audited (device self-approval) change also needs the job to still be the caller's own job of its lane.
+  const own = audit ? " AND lane = ? AND created_by = ?" : "";
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
        WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
-    ).bind(...binds, now, token, activity(c), id, from, ...(audit ? [c.caller.actor] : [])),
+    ).bind(...binds, now, token, activity(c), id, from, ...(audit ? [c.caller.lane, c.caller.actor] : [])),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
     ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
   ]);

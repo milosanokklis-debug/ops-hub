@@ -1,3 +1,27 @@
+# Owner steps for lane isolation (contract v3.13)
+
+Deploy is manual. Back up, apply the migration FIRST, then deploy: the new Worker reads and writes
+`proposals.lane`, so it fails on the old schema. 0008 only adds a column with a default, so the Worker running now
+keeps working on the new schema. Existing proposals become personal.
+
+```bash
+cd projects/ops-hub && git switch main && git pull
+npx wrangler d1 export ops-hub --remote --output ops-hub-before-0008.sql   # backup; keep it out of the repo
+npx wrangler d1 migrations apply ops-hub --remote                          # 0008_proposal_lane.sql FIRST
+npx wrangler deploy                                                        # only after the migration
+```
+
+A work-lane device no longer sees personal proposals or the personal permission switches. Turn on
+`device_answer_work` / `device_self_approve_work` with `PUT /v1/settings` if a work PC should have those rights.
+Client 0.7.0 (lane fields) is released as `client-v0.7.0`:
+
+```bash
+cd packages/client && npm pack                                  # ops-hub-client-0.7.0.tgz
+gh release create client-v0.7.0 ops-hub-client-0.7.0.tgz --prerelease --title "@ops-hub/client 0.7.0"
+```
+
+Rollback: redeploy the previous Worker; the column can stay.
+
 # Owner steps for device commands (contract v3.12)
 
 Deploy is manual. Apply the migration FIRST, then deploy: the new Worker reads and writes the `commands` and

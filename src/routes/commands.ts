@@ -1,7 +1,7 @@
 /** Device commands and update results (contract v3.12; ops-controller docs/update.md calls it v3.11). */
 import { HttpError, json, notFound } from "../http";
-import { jsonBody, type Route } from "../router";
-import { badBody, isoTime, oneOf, onlyKeys } from "../validate";
+import { jsonBody, type Ctx, type Route } from "../router";
+import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../validate";
 
 /** A command running longer than this is done with result null, so a dead device never blocks a new update. */
 export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
@@ -43,6 +43,34 @@ function since(url: URL): string {
   return s === null ? "" : isoTime(s, "since");
 }
 
+const BAD_TARGET = `devices must be "all", {lane: "personal" | "work"} or a list of 1 to ${LIST_CAP} device ids`;
+
+/** v3.13: the device ids a command goes to: "all", every device of { lane }, or a list of known ids (422 otherwise). */
+export async function resolveTargets(db: D1Database, devices: unknown): Promise<string[]> {
+  if (devices === "all") return (await db.prepare("SELECT id FROM devices ORDER BY created_at, id").all<{ id: string }>()).results.map((r) => r.id);
+  if (Array.isArray(devices)) {
+    if (devices.length === 0 || devices.length > LIST_CAP || devices.some((x) => typeof x !== "string")) throw badBody(BAD_TARGET);
+    const ids = [...new Set(devices as string[])];
+    const known = new Set((await db.prepare("SELECT id FROM devices WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: string }>()).results.map((r) => r.id));
+    const unknown = ids.filter((id) => !known.has(id));
+    if (unknown.length) throw badBody(`unknown device(s): ${unknown.join(", ").slice(0, 300)}`);
+    return ids;
+  }
+  if (!devices || typeof devices !== "object") throw badBody(BAD_TARGET);
+  const t = devices as Record<string, unknown>;
+  onlyKeys(t, ["lane"]);
+  const lane = oneOf(t.lane, "devices.lane", LANES);
+  return (await db.prepare("SELECT id FROM devices WHERE lane = ? ORDER BY created_at, id").bind(lane).all<{ id: string }>()).results.map((r) => r.id);
+}
+
+/** v3.13: optional ?lane= and ?device= filters of GET /commands and /updates, as SQL on the joined devices row `d`. */
+function deviceFilter(c: Ctx): { sql: string; binds: (string | null)[] } {
+  const q = c.url.searchParams;
+  const lane = q.has("lane") ? oneOf(q.get("lane"), "lane", LANES) : null;
+  const device = q.get("device");
+  return { sql: "AND (?1 IS NULL OR d.lane = ?1) AND (?2 IS NULL OR d.id = ?2)", binds: [lane, device] };
+}
+
 export const commandRoutes: Route[] = [
   {
     method: "POST",
@@ -53,17 +81,7 @@ export const commandRoutes: Route[] = [
       onlyKeys(b, ["kind", "devices"]);
       const kind = oneOf(b.kind, "kind", ["update"]);
       const db = c.env.DB;
-      let ids: string[];
-      if (b.devices === "all") {
-        ids = (await db.prepare("SELECT id FROM devices ORDER BY created_at, id").all<{ id: string }>()).results.map((r) => r.id);
-      } else {
-        if (!Array.isArray(b.devices) || b.devices.length === 0 || b.devices.length > LIST_CAP || b.devices.some((x) => typeof x !== "string"))
-          throw badBody(`devices must be "all" or a list of 1 to ${LIST_CAP} device ids`);
-        ids = [...new Set(b.devices as string[])];
-        const known = new Set((await db.prepare("SELECT id FROM devices WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all<{ id: string }>()).results.map((r) => r.id));
-        const unknown = ids.filter((id) => !known.has(id));
-        if (unknown.length) throw badBody(`unknown device(s): ${unknown.join(", ").slice(0, 300)}`);
-      }
+      const ids = await resolveTargets(db, b.devices);
       if (!ids.length) return json([]);
       await sweepCommands(db, c.now);
       const at = new Date(c.now).toISOString();
@@ -85,10 +103,11 @@ export const commandRoutes: Route[] = [
     pattern: /^\/commands$/,
     bases: ["person"],
     handler: async (c) => {
+      const f = deviceFilter(c);
       const { results } = await c.env.DB.prepare(
         `SELECT c.*, d.name AS device_name FROM commands c JOIN devices d ON d.id = c.device_id
-         WHERE c.created_at > ? ORDER BY c.created_at DESC, c.rowid DESC LIMIT ${LIST_CAP}`,
-      ).bind(since(c.url)).all<CommandRow>();
+         WHERE c.created_at > ?3 ${f.sql} ORDER BY c.created_at DESC, c.rowid DESC LIMIT ${LIST_CAP}`,
+      ).bind(...f.binds, since(c.url)).all<CommandRow>();
       return json(results.map(toCommand));
     },
   },
@@ -97,10 +116,11 @@ export const commandRoutes: Route[] = [
     pattern: /^\/updates$/,
     bases: ["person"],
     handler: async (c) => {
+      const f = deviceFilter(c);
       const { results } = await c.env.DB.prepare(
         `SELECT u.id, u.device_id, d.name AS device_name, u.received_at, u.result FROM device_updates u JOIN devices d ON d.id = u.device_id
-         WHERE u.received_at > ? ORDER BY u.id DESC LIMIT ${LIST_CAP}`,
-      ).bind(since(c.url)).all<{ result: string }>();
+         WHERE u.received_at > ?3 ${f.sql} ORDER BY u.id DESC LIMIT ${LIST_CAP}`,
+      ).bind(...f.binds, since(c.url)).all<{ result: string }>();
       return json(results.map((r) => ({ ...r, result: JSON.parse(r.result) })));
     },
   },

@@ -14,6 +14,8 @@ const DEFAULTS = {
   email_to: null,
   device_answer_personal: false,
   device_self_approve: false,
+  device_answer_work: false,
+  device_self_approve_work: false,
 };
 
 let seq = 0;
@@ -28,7 +30,9 @@ describe("settings", () => {
     expect(r0.status).toBe(200);
     expect(await r0.json()).toEqual(DEFAULTS);
     const d = await makeDevice("personal");
-    expect(await (await deviceCall(d, "GET", "/settings")).json()).toEqual(DEFAULTS);
+    // v3.13: a personal device reads everything except the work-lane permission switches.
+    const { device_answer_work: _a, device_self_approve_work: _s, ...personalView } = DEFAULTS;
+    expect(await (await deviceCall(d, "GET", "/settings")).json()).toEqual(personalView);
 
     const r1 = await personCall("PUT", "/settings", { summary_time: "06:45", quiet_hours: { start: "23:00", end: "06:30" } });
     expect(r1.status).toBe(200);

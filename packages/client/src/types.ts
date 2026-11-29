@@ -106,7 +106,8 @@ export interface Command {
   id: string; kind: "update"; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
   created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h */ result: UpdateResult | null;
 }
-export interface CommandInput { kind: "update"; devices: "all" | string[] }
+/** v3.13: `{lane}` targets every device of that lane. */
+export interface CommandInput { kind: "update"; devices: "all" | { lane: Lane } | string[] }
 /** A timer or manual run reported with POST /d/v1/updates (latest 10 per device). */
 export interface DeviceUpdate { id: number; device_id: string; device_name: string; received_at: string; result: UpdateResult }
 
@@ -134,10 +135,14 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
-  /** v3.11: a personal-lane device may answer owner questions on personal jobs (default false). */
+  /** v3.11: a personal-lane device may answer owner questions on personal jobs (default false). Not shown to a work device (v3.13). */
   device_answer_personal: boolean;
-  /** v3.11: a personal-lane device may approve or reject the personal jobs it created (default false). */
+  /** v3.11: a personal-lane device may approve or reject the personal jobs it created (default false). Not shown to a work device (v3.13). */
   device_self_approve: boolean;
+  /** v3.13: a work-lane device may answer owner questions on work jobs (default false). Not shown to a personal device. */
+  device_answer_work?: boolean;
+  /** v3.13: a work-lane device may approve or reject the work jobs it created (default false). Not shown to a personal device. */
+  device_self_approve_work?: boolean;
 }
 
 export type UsageStateValue = "ok" | "near_limit";
@@ -153,9 +158,10 @@ export interface Schedule { blocks: Block[]; events: CalendarEvent[]; synced_at:
 
 export type ProposalKind = "add" | "move" | "delete" | "other";
 export type ProposalState = "pending" | "approved" | "rejected";
-export interface ProposalInput { kind: ProposalKind; title: string; detail?: Record<string, unknown> }
+/** lane: person callers only (default personal); a device's proposal is in its own lane (v3.13). */
+export interface ProposalInput { kind: ProposalKind; title: string; detail?: Record<string, unknown>; lane?: Lane }
 export interface Proposal {
-  id: string; kind: ProposalKind; title: string; detail: Record<string, unknown>; state: ProposalState;
+  id: string; /** v3.13 */ lane: Lane; kind: ProposalKind; title: string; detail: Record<string, unknown>; state: ProposalState;
   created_at: string; created_by: string; decided_at: string | null; decided_by: string | null;
 }
 

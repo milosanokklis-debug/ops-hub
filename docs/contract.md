@@ -9,14 +9,16 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
-| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of personal jobs when the owner allows it) | v3.5, v3.11 |
-| POST /jobs/:id/approve, /reject | Also a device route, for a personal device's own personal jobs when the owner allows it | v3.11 |
+| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
+| POST /jobs/:id/approve, /reject | Also a device route, for a device's own jobs of its lane when the owner allows it for that lane | v3.11, v3.13 |
 | POST /commands, GET /commands, GET /updates | New person routes: ask devices to update, list commands and update runs | v3.12 |
 | POST /commands/claim, /commands/:id/result, /updates | New device routes: claim an update command, report its result or a timer/manual run | v3.12 |
+| POST /proposals, GET /proposals, GET /settings | A device creates and lists proposals only in its own lane and reads only its own lane's permission switches | v3.13 |
+| POST /commands, GET /commands, GET /updates | `devices` may also be `{lane}`; the lists filter by `?lane=` and `?device=` | v3.13 |
 
-Client: `@ops-hub/client` 0.6.0 has a typed call for every v3 route, including the v3.12 device commands
-(`gh release download client-v0.6.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
-`npm install ./ops-hub-client-0.6.0.tgz`). Releases 0.2.0 and 0.3.0 still work against the v3 hub.
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route, including the v3.12 device commands and the
+v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
+`npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
 ## Contract v2 (v2.1), kept
 
@@ -124,6 +126,10 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 | email_to | string or null | null | Morning summary email address. Null: no email |
 | device_answer_personal | boolean | false | "Let my PC answer questions on my personal jobs" (v3.11) |
 | device_self_approve | boolean | false | "Let my PC approve and reject its own personal jobs" (v3.11) |
+| device_answer_work | boolean | false | "Let my work PC answer questions on my work jobs" (v3.13) |
+| device_self_approve_work | boolean | false | "Let my work PC approve and reject its own work jobs" (v3.13) |
+
+A device reads every field except the other lane's two permission switches (v3.13).
 
 ### Block and calendar event (v2)
 The website owns the plan. It pushes the hub its work blocks and the other calendar events with `PUT /v1/schedule`.
@@ -155,8 +161,8 @@ Action: {label, url}. `url` is a signed one-tap link (`/p/a/<token>`). One POST 
 Progress labels are exactly `Done`, `Partly`, `Not started`. Proposal labels are exactly `Approve`, `Reject`.
 
 ### Proposal (v2)
-A calendar change that needs the owner's approval: id, kind (add, move, delete or other), title, detail (object,
-free-form, e.g. the event and its new time), state (pending, approved or rejected), created_at, created_by,
+A calendar change that needs the owner's approval: id, lane (personal or work, v3.13), kind (add, move, delete or
+other), title, detail (object, free-form, e.g. the event and its new time), state (pending, approved or rejected), created_at, created_by,
 decided_at, decided_by. The website applies approved proposals; the hub only stores and asks.
 
 ## Endpoints
@@ -200,8 +206,8 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 | GET /usage | Both | none | [{lane, state, set_at, expires_at}] (a device sees its lane only) |
 | PUT /schedule | Person | {from, to, blocks: Block[], events: CalendarEvent[]} | Counts: {blocks: n, events: n, synced_at} |
 | GET /schedule | Both | from, to (ISO) | Arrays: {blocks: Block[], events: CalendarEvent[], synced_at} |
-| POST /proposals | Both | {kind, title, detail?} | Proposal, 201 |
-| GET /proposals | Both | state? | Proposal[] |
+| POST /proposals | Both | {kind, title, detail?}; a person may add lane? (default personal) | Proposal, 201 (v3.13: a device's is in its own lane) |
+| GET /proposals | Both | state?; a person may add lane? | Proposal[] (v3.13: a device sees only its own lane) |
 | POST /proposals/:id/decide | Person | {decision: approve or reject} | Proposal. 409 when already decided |
 | GET /notifications | Both | since? (ISO created_at, later ones), state? | Notification[] (oldest first, 200 max) |
 | GET /notifications/:id | Both | none | Notification (the full items list, when a push was truncated) |
@@ -215,7 +221,7 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
 routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
 closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
-A once-a-day run (summary, check-in) that fails is tried again the next minute. Proposals and settings are readable by both lanes' devices; only a person changes settings.
+A once-a-day run (summary, check-in) that fails is tried again the next minute. A device reads proposals and settings only for its own lane (v3.13); only a person changes settings.
 Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
 show them only their lane.
 
@@ -509,7 +515,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
 - A device (`POST /d/v1/questions/:id/answer`) may answer only `steven` questions of its own lane (403 for an owner
   question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
   Exception (v3.11): with `device_answer_personal` on, a personal-lane device also answers owner questions of
-  personal v3 jobs.
+  personal v3 jobs (v3.13: likewise a work-lane device on work jobs with `device_answer_work` on).
 - When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
   holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
   cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared
@@ -560,14 +566,15 @@ Job events carry data `{state, attempts}` after the change.
 409 `bad_state`: the job is not in a state the route accepts. 403 `forbidden`: the caller's role may not do this
 (a device answering an owner question or clearing helpmee, unless v3.11 allows it). Other errors as in v2.
 
-### v3.11 Device permissions (opt-in, personal lane only)
+### v3.11 Device permissions (opt-in, personal lane only; v3.13 adds the work-lane switches)
 Two Settings, both default false. Only a person changes them (`PUT /settings` stays person-only); the hub always reads
 them from its own store, never from a request. Old settings rows read as false.
 - `device_answer_personal`: a personal-lane device may answer `audience: owner` questions of any personal-lane v3 job,
   whoever created it. The needs_answers → qualifying and helpmee rules of v3.5 apply as for a person.
 - `device_self_approve`: a personal-lane device may approve or reject a personal-lane job in `awaiting_approval` only
   when the job's `created_by` is that same device (`device:<id>`). `device_answer_personal` alone grants nothing here.
-- Everything else stays 403: the setting off, a work-lane device or job (403 `forbidden`; another lane's job 403
+- v3.13: `device_answer_work` and `device_self_approve_work` give a work-lane device the same rights on work jobs.
+- Everything else stays 403: the lane's setting off (403 `forbidden`; another lane's job 403
   `wrong_lane`), another device's job, a person-created job, or a job with `created_by` null. A v1 job's question
   stays 404.
 - Each such device action appends an audit entry to the job's progress log (v3.8), actor `device:<id>`, in the same
@@ -598,9 +605,9 @@ for display, never instructions or HTML.
 
 | Method and path | Caller | Body | Effect |
 |---|---|---|---|
-| POST /commands | Person | {kind: "update", devices: "all" \| [device_id]} | One command per targeted device (`all`: every registered device), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an empty list or other fields: 422 |
-| GET /commands?since=<iso> | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
-| GET /updates?since=<iso> | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
+| POST /commands | Person | {kind: "update", devices: "all" \| {lane: "personal" \| "work"} \| [device_id]} | One command per targeted device (`all`: every registered device; `{lane}`: every device of that lane, v3.13), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an unknown lane, an empty list or other fields: 422 |
+| GET /commands?since=<iso>&lane=&device= | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
+| GET /updates?since=<iso>&lane=&device= | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
 | POST /commands/claim | Device | (empty) | The oldest `pending` command of this device moves to `running` (`started_at` set), 200 with it; none: 204 with no body. One atomic update, so two claims never get the same command |
 | POST /commands/:id/result | Device | UpdateResult | The device's `running` command becomes `done` (`finished_at`, `result`), 200 with it. Unknown id 404; another device's command 403 `forbidden`; already done (or timed out, or never claimed) 409 `bad_state`, which the device counts as delivered |
 | POST /updates | Device | UpdateResult (command_id null) | Stored, 200 `{ok, received_at}`; the hub keeps the latest 10 per device |
@@ -613,3 +620,24 @@ for display, never instructions or HTML.
 - No events are written for commands.
 - Client 0.6.0: person `createCommands`, `listCommands`, `listUpdates`; device `claimCommand` (null on 204),
   `commandResult`, `postUpdate`; types `Command`, `CommandInput`, `UpdateResult`, `DeviceUpdate`.
+
+### v3.13 Lane isolation
+A device (and an MCP caller, which has a lane and no device id) only sees and changes things in its own lane. A person
+sees both lanes.
+- Proposals have a `lane`. Migration `0008_proposal_lane.sql` adds the column; existing rows are `personal`. A device's
+  proposal is in its own lane, and a `lane` field in a device's body is 422. A person may send `lane` (default
+  `personal`). `GET /proposals` returns only the device's lane; a person may filter with `?lane=` (a device sending
+  `?lane=` gets 422). Deciding stays person-only (also through the signed link), for both lanes.
+- Per-lane permission switches: `device_answer_personal` and `device_self_approve` keep their v3.11 meaning for the
+  personal lane; `device_answer_work` and `device_self_approve_work` (default false) give a work-lane device the same
+  rights on work jobs. A switch only ever applies to a job of the device's own lane; another lane's job is 403
+  `wrong_lane` whatever the switches. All other v3.11 rules stay (own job only for approve and reject, `created_by`
+  match). The audit text names the setting used, e.g. `approved by device:<id> (setting device_self_approve_work)`.
+- `GET /settings` for a device returns every field except the other lane's two switches: a work device sees no
+  `device_answer_personal` or `device_self_approve`, a personal device no `_work` switches. `email_to` and
+  `replan_url` are still shown to both lanes. A person sees and sets everything.
+- `POST /commands` also takes `devices: {lane: "personal" | "work"}` (every device of that lane; none: 200 `[]`).
+  It stays a person route (`"all"` included); a device still gets 404. `GET /commands` and `GET /updates` take
+  optional `?lane=` and `?device=<id>` filters.
+- Client 0.7.0: `Proposal.lane`, `ProposalInput.lane`, `listProposals({lane})`, the two `_work` Settings keys,
+  `CommandInput.devices` with `{lane}`, and `lane`/`device` on `listCommands` and `listUpdates`.

@@ -2,7 +2,7 @@ import { eventFor, newToken } from "../../events";
 import { json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { onlyKeys, reqStr, str } from "../../validate";
-import { loadSettings } from "../../settings";
+import { lanePermission, loadSettings } from "../../settings";
 import { activity, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
@@ -11,17 +11,19 @@ export const submit = (c: Ctx) => {
 };
 
 /**
- * v3.11: a device may approve or reject only with device_self_approve on, as a personal-lane device, and only a
- * personal job it created itself; 403 otherwise. Returns the audit text for a device, undefined for a person.
+ * v3.11: a device may approve or reject only with its lane's self-approve switch on (v3.13: device_self_approve for
+ * personal, device_self_approve_work for work), and only a job of its lane it created itself; 403 otherwise.
+ * Returns the audit text for a device, undefined for a person.
  */
 export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
   if (c.caller.kind !== "device") return undefined;
   await jobHead(c, id);
   const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
-  const allowed = !!c.caller.deviceId && c.caller.lane === "personal" && job?.lane === "personal"
-    && job.created_by === c.caller.actor && (await loadSettings(c.env.DB)).device_self_approve === true;
-  if (!allowed) throw forbidden("a device approves or rejects only its own personal jobs, with device_self_approve on");
-  return `${verb} by ${c.caller.actor} (setting device_self_approve)${note ? `: ${note}` : ""}`;
+  const lane = c.caller.lane;
+  const perm = lane ? lanePermission(await loadSettings(c.env.DB), lane, "self_approve") : null;
+  const allowed = !!c.caller.deviceId && !!perm?.on && job?.lane === lane && job.created_by === c.caller.actor;
+  if (!allowed || !perm) throw forbidden("a device approves or rejects only its own jobs of its lane, with that lane's self-approve setting on");
+  return `${verb} by ${c.caller.actor} (setting ${perm.key})${note ? `: ${note}` : ""}`;
 }
 
 export async function approve(c: Ctx): Promise<Response> {

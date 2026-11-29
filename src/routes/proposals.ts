@@ -3,13 +3,13 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { enqueue } from "../notify";
 import { iso } from "../time";
-import { badBody, oneOf, onlyKeys, reqStr } from "../validate";
+import { badBody, LANES, oneOf, onlyKeys, reqStr } from "../validate";
 
 const KINDS = ["add", "move", "delete", "other"] as const;
 const STATES = ["pending", "approved", "rejected"] as const;
 const KIND_WORD = { add: "Add", move: "Move", delete: "Delete", other: "Change" } as const;
 
-interface ProposalRow { id: string; kind: string; title: string; detail: string; state: string; created_at: string; created_by: string; decided_at: string | null; decided_by: string | null }
+interface ProposalRow { id: string; lane: string; kind: string; title: string; detail: string; state: string; created_at: string; created_by: string; decided_at: string | null; decided_by: string | null }
 const toProposal = (r: ProposalRow) => ({ ...r, detail: JSON.parse(r.detail) as Record<string, unknown> });
 
 export const alreadyDecided = () => new HttpError(409, "already_decided", "the proposal is already decided");
@@ -31,7 +31,9 @@ export async function decideProposal(db: D1Database, id: string, decision: "appr
 
 async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["kind", "title", "detail"]);
+  // v3.13: a device's (or MCP caller's) proposal is in its own lane; a person may pick one (default personal).
+  onlyKeys(b, c.caller.lane ? ["kind", "title", "detail"] : ["kind", "title", "detail", "lane"]);
+  const lane = c.caller.lane ?? (b.lane === undefined ? "personal" : oneOf(b.lane, "lane", LANES));
   const kind = oneOf(b.kind, "kind", KINDS);
   const title = reqStr(b.title, "title", 1000);
   const detail = b.detail ?? {};
@@ -42,7 +44,7 @@ async function create(c: Ctx): Promise<Response> {
   const at = iso(c.now);
   const db = c.env.DB;
   const [, , sel] = await db.batch([
-    db.prepare("INSERT INTO proposals (id, kind, title, detail, state, created_at, created_by) VALUES (?, ?, ?, ?, 'pending', ?, ?)").bind(id, kind, title, text, at, c.caller.actor),
+    db.prepare("INSERT INTO proposals (id, lane, kind, title, detail, state, created_at, created_by) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)").bind(id, lane, kind, title, text, at, c.caller.actor),
     eventDirect(db, id, { at, actor: c.caller.actor, type: "proposal.created" }, { kind }),
     db.prepare("SELECT * FROM proposals WHERE id = ?").bind(id),
     ...enqueue(db, {
@@ -58,9 +60,12 @@ async function create(c: Ctx): Promise<Response> {
 
 async function list(c: Ctx): Promise<Response> {
   const q = c.url.searchParams;
-  onlyKeys(Object.fromEntries(q), ["state"]);
+  // v3.13: a device lists only its own lane; a person sees both and may filter with ?lane=.
+  onlyKeys(Object.fromEntries(q), c.caller.lane ? ["state"] : ["state", "lane"]);
   const state = q.has("state") ? oneOf(q.get("state"), "state", STATES) : null;
-  const { results } = await c.env.DB.prepare("SELECT * FROM proposals WHERE ?1 IS NULL OR state = ?1 ORDER BY created_at, id LIMIT 1000").bind(state).all<ProposalRow>();
+  const lane = c.caller.lane ?? (q.has("lane") ? oneOf(q.get("lane"), "lane", LANES) : null);
+  const { results } = await c.env.DB.prepare("SELECT * FROM proposals WHERE (?1 IS NULL OR state = ?1) AND (?2 IS NULL OR lane = ?2) ORDER BY created_at, id LIMIT 1000")
+    .bind(state, lane).all<ProposalRow>();
   return json(results.map(toProposal));
 }
 
