@@ -14,6 +14,8 @@ const DEFAULTS = {
   email_to: null,
   device_answer_personal: false,
   device_self_approve: false,
+  device_answer_work: false,
+  device_self_approve_work: false,
 };
 
 let seq = 0;

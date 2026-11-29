@@ -1,3 +1,4 @@
+import type { Lane } from "./auth";
 import { badBody, int, onlyKeys } from "./validate";
 
 /** Shared contract v2 Settings. Local times are HH:MM in `timezone`. */
@@ -15,6 +16,10 @@ export interface Settings {
   device_answer_personal: boolean;
   /** v3.11: a personal-lane device may approve or reject the personal jobs it created. */
   device_self_approve: boolean;
+  /** v3.13: a work-lane device may answer owner questions on work jobs. */
+  device_answer_work: boolean;
+  /** v3.13: a work-lane device may approve or reject the work jobs it created. */
+  device_self_approve_work: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -29,7 +34,27 @@ export const DEFAULT_SETTINGS: Settings = {
   email_to: null,
   device_answer_personal: false,
   device_self_approve: false,
+  device_answer_work: false,
+  device_self_approve_work: false,
 };
+
+/** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
+export const LANE_PERMISSION_KEYS = {
+  personal: { answer_owner: "device_answer_personal", self_approve: "device_self_approve" },
+  work: { answer_owner: "device_answer_work", self_approve: "device_self_approve_work" },
+} as const satisfies Record<Lane, Record<string, keyof Settings>>;
+
+/** The switch `perm` of `lane`: its setting name and whether it is on. */
+export function lanePermission(s: Settings, lane: Lane, perm: "answer_owner" | "self_approve"): { key: string; on: boolean } {
+  const key = LANE_PERMISSION_KEYS[lane][perm];
+  return { key, on: s[key] === true };
+}
+
+/** v3.13: what a device of `lane` reads: everything except the other lane's permission switches. */
+export function laneView(s: Settings, lane: Lane): Partial<Settings> {
+  const other = Object.values(LANE_PERMISSION_KEYS[lane === "personal" ? "work" : "personal"]) as string[];
+  return Object.fromEntries(Object.entries(s).filter(([k]) => !other.includes(k)));
+}
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -87,7 +112,7 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     if (e !== null && (typeof e !== "string" || e.length > 320 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e))) throw badBody("email_to must be an email address or null");
     out.email_to = e as string | null;
   }
-  for (const k of ["device_answer_personal", "device_self_approve"] as const) {
+  for (const k of ["device_answer_personal", "device_self_approve", "device_answer_work", "device_self_approve_work"] as const) {
     if (!(k in b)) continue;
     if (typeof b[k] !== "boolean") throw badBody(`${k} must be true or false`);
     out[k] = b[k];

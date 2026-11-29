@@ -3,7 +3,7 @@ import { eventFor, newToken } from "../../events";
 import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
-import { loadSettings } from "../../settings";
+import { lanePermission, loadSettings } from "../../settings";
 import { wrongLane } from "../tasks";
 import { activity, auditRow, badState, clearFlag, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, oneJob, setFlag } from "./shared";
 
@@ -58,15 +58,16 @@ export async function answer(c: Ctx): Promise<Response> {
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
-  // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs.
+  // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs;
+  // v3.13: likewise device_answer_work for a work-lane device and work jobs.
   let audit: string | null = null;
   if (c.caller.deviceId) {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
     if (q.audience !== "steven") {
-      const allowed = c.caller.lane === "personal" && q.lane === "personal" && (await loadSettings(db)).device_answer_personal === true;
-      if (!allowed) throw forbidden("only a person answers an owner question");
-      audit = `answered owner question ${qid} as ${c.caller.actor} (setting device_answer_personal)`;
+      const perm = c.caller.lane ? lanePermission(await loadSettings(db), c.caller.lane, "answer_owner") : null;
+      if (!perm?.on) throw forbidden("only a person answers an owner question");
+      audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
     }
   }
   const qtoken = newToken();

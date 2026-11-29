@@ -261,3 +261,77 @@ describe("device approve and reject of its own personal jobs (device_self_approv
     expect(await lastEvent(j.id)).toEqual({ type: "job.approved", actor: "person:owner@example.edu" });
   });
 });
+
+describe("per-lane permission switches (v3.13)", () => {
+  const approve = (d: TestDevice, id: string) => post(d, `/jobs/${id}/approve`, { note: "Go." });
+  const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
+
+  it("only the personal switches on: a work device is still 403 on its own work job and work owner question", async () => {
+    await settings({ device_self_approve: true, device_answer_personal: true });
+    const w = await makeDevice("work");
+    const r = await approve(w, (await awaiting(w, w)).id);
+    expect(r.status).toBe(403);
+    expect(await errorOf(r)).toBe("forbidden");
+    await drain();
+    const { qid } = await asked(w, w);
+    const a = await post(w, `/questions/${qid}/answer`, { answer: "D1" });
+    expect(a.status).toBe(403);
+    expect(await errorOf(a)).toBe("forbidden");
+  });
+
+  it("device_self_approve_work on: a work device approves its own work job; a personal device stays 403", async () => {
+    await settings({ device_self_approve_work: true });
+    const w = await makeDevice("work");
+    const j = await awaiting(w, w);
+    const r = await approve(w, j.id);
+    expect(r.status).toBe(200);
+    const a = (await r.json()) as Job;
+    expect(a.state).toBe("approved");
+    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${w.id}`, text: `approved by device:${w.id} (setting device_self_approve_work)` });
+    await drain();
+    const p = await makeDevice("personal");
+    const pj = await awaiting(p, p);
+    const x = await approve(p, pj.id);
+    expect(x.status).toBe(403);
+    expect(await errorOf(x)).toBe("forbidden");
+    await settings({ device_self_approve: true });
+    expect((await approve(p, pj.id)).status).toBe(200);
+  });
+
+  it("device_answer_work on: a work device answers a work owner question; a personal device stays 403", async () => {
+    await settings({ device_answer_work: true });
+    const w = await makeDevice("work");
+    const { qid } = await asked(w, w);
+    const r = await post(w, `/questions/${qid}/answer`, { answer: "D1" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Job).progress.at(-1)).toMatchObject({
+      actor: `device:${w.id}`, text: `answered owner question ${qid} as device:${w.id} (setting device_answer_work)`,
+    });
+    await drain();
+    const p = await makeDevice("personal");
+    const { qid: pq } = await asked(p, p);
+    const x = await post(p, `/questions/${pq}/answer`, { answer: "D1" });
+    expect(x.status).toBe(403);
+    expect(await errorOf(x)).toBe("forbidden");
+    await settings({ device_answer_personal: true });
+    expect((await post(p, `/questions/${pq}/answer`, { answer: "D1" })).status).toBe(200);
+  });
+
+  it("all switches on: approving or answering another lane's job is wrong_lane, both ways", async () => {
+    await settings({ device_answer_personal: true, device_self_approve: true, device_answer_work: true, device_self_approve_work: true });
+    const w = await makeDevice("work");
+    const p = await makeDevice("personal");
+    for (const [owner, other] of [[w, p], [p, w]] as const) {
+      await drain();
+      const j = await awaiting(owner, owner);
+      const r = await approve(other, j.id);
+      expect(r.status).toBe(403);
+      expect(await errorOf(r)).toBe("wrong_lane");
+      await drain();
+      const { qid } = await asked(owner, owner);
+      const a = await post(other, `/questions/${qid}/answer`, { answer: "D1" });
+      expect(a.status).toBe(403);
+      expect(await errorOf(a)).toBe("wrong_lane");
+    }
+  });
+});
