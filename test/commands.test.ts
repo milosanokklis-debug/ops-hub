@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
 interface Command { id: string; kind: string; device_id: string; device_name?: string; state: string; created_at: string; created_by: string; started_at: string | null; finished_at: string | null; result: Record<string, unknown> | null }
@@ -13,7 +13,7 @@ const result = (o: Record<string, unknown> = {}) => ({
   summary: "1 repo updated", ...o,
 });
 
-async function create(devices: "all" | string[]): Promise<Command[]> {
+async function create(devices: "all" | string[] | { lane: string }): Promise<Command[]> {
   const res = await personCall("POST", "/commands", { kind: "update", devices });
   expect(res.status).toBe(200);
   return (await res.json()) as Command[];
@@ -173,5 +173,57 @@ describe("device commands (v3.12)", () => {
     expect((await deviceCall(d, "GET", "/updates")).status).toBe(404);
     expect((await personCall("POST", "/commands/claim")).status).toBe(404);
     expect((await personCall("POST", "/updates", result())).status).toBe(404);
+  });
+});
+
+describe("command targets (v3.13)", () => {
+  const laneOf = async (id: string) => (await env.DB.prepare("SELECT lane FROM devices WHERE id = ?").bind(id).first<{ lane: string }>())?.lane;
+
+  it("{ lane } creates commands only for that lane's devices", async () => {
+    const w = await makeDevice("work");
+    const p = await makeDevice("personal");
+    const got = await create({ lane: "work" });
+    expect(got.map((c) => c.device_id)).toContain(w.id);
+    expect(got.map((c) => c.device_id)).not.toContain(p.id);
+    for (const c of got) expect(await laneOf(c.device_id)).toBe("work");
+    expect(await countRows("commands", "device_id = ?", p.id)).toBe(0);
+    const pg = await create({ lane: "personal" });
+    expect(pg.map((c) => c.device_id)).toContain(p.id);
+    for (const c of pg) expect(await laneOf(c.device_id)).toBe("personal");
+  });
+
+  it("a list of ids and \"all\" still work for a person", async () => {
+    const a = await makeDevice("work");
+    const b = await makeDevice("personal");
+    expect((await create([a.id])).map((c) => c.device_id)).toEqual([a.id]);
+    expect((await create("all")).map((c) => c.device_id)).toEqual(expect.arrayContaining([a.id, b.id]));
+  });
+
+  it("a bad lane, an empty list or a bad target shape is 422", async () => {
+    for (const devices of [{ lane: "home" }, { lane: "work", extra: 1 }, {}, [], null, 5]) {
+      const r = await personCall("POST", "/commands", { kind: "update", devices });
+      expect(r.status, JSON.stringify(devices)).toBe(422);
+    }
+  });
+
+  it("a device cannot create commands for its lane or for all (404)", async () => {
+    const d = await makeDevice("work");
+    for (const devices of [{ lane: "work" }, "all", [d.id]]) expect((await deviceCall(d, "POST", "/commands", { kind: "update", devices })).status).toBe(404);
+  });
+
+  it("GET /commands and /updates filter by ?lane= and ?device=", async () => {
+    const w = await makeDevice("work");
+    const p = await makeDevice("personal");
+    await create([w.id, p.id]);
+    for (const d of [w, p]) expect((await deviceCall(d, "POST", "/updates", result({ trigger: "timer" }))).status).toBe(200);
+    for (const path of ["/commands", "/updates"]) {
+      const byLane = (await (await personCall("GET", `${path}?lane=work`)).json()) as { device_id: string }[];
+      expect(byLane.map((x) => x.device_id)).toContain(w.id);
+      for (const x of byLane) expect(await laneOf(x.device_id)).toBe("work");
+      const byDev = (await (await personCall("GET", `${path}?device=${p.id}`)).json()) as { device_id: string }[];
+      expect(byDev.length).toBeGreaterThan(0);
+      expect(byDev.every((x) => x.device_id === p.id)).toBe(true);
+      expect((await personCall("GET", `${path}?lane=home`)).status).toBe(422);
+    }
   });
 });
