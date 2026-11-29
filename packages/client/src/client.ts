@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobProgressInput, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
 } from "./types.js";
@@ -49,6 +49,13 @@ function taskCalls(send: Send) {
     patchTask: (id: string, p: TaskPatch) => send<Task>("PATCH", `/tasks/${seg(id)}`, p),
     /** v3.6: optional filters flag (active flag kind) and state. */
     listJobs: (f?: JobFilter) => send<Job[]>("GET", withQuery("/jobs", f as Query)),
+    /** v3.15: compact items (id, lane, repo, title, state, pr_url, lease_expires_at, flags, open_questions) in one array. */
+    listJobSummaries: (f?: JobFilter) => send<JobSummary[]>("GET", withQuery("/jobs", { ...f, fields: "summary" } as Query)),
+    /** v3.15: keyset paging, `{jobs, next_cursor}` (next_cursor null on the last page); `fields: "summary"` gives summaries. */
+    listJobsPage: ((f?: JobPageFilter) => send<JobPage<Job | JobSummary>>("GET", withQuery("/jobs", { limit: 100, ...f } as Query))) as {
+      (f: JobPageFilter & { fields: "summary" }): Promise<JobPage<JobSummary>>;
+      (f?: JobPageFilter): Promise<JobPage<Job>>;
+    },
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
     // v3: jobs (both bases)

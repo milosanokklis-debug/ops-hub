@@ -71,12 +71,15 @@ describe("contract v3 calls", () => {
     await p.setFlag("j1", { kind: "devops", reason: "stuck" });
     await p.clearFlag("j1", "helpmee");
     await p.listJobs({ flag: "helpmee" });
+    await p.listJobSummaries({ state: "review" });
+    await p.listJobsPage({ limit: 2, cursor: "abc", fields: "summary" });
     expect(seen.map(line)).toEqual([
       "POST /v1/jobs", "POST /v1/jobs/j1/submit", "POST /v1/jobs/j1/approve", "POST /v1/jobs/j1/approve", "POST /v1/jobs/j1/reject",
       "POST /v1/jobs/j1/flags", "POST /v1/jobs/j1/flags/helpmee/clear", "GET /v1/jobs?flag=helpmee",
+      "GET /v1/jobs?state=review&fields=summary", "GET /v1/jobs?limit=2&cursor=abc&fields=summary",
     ]);
     expect(seen.map(bodyOf)).toEqual([
-      { ...JOB, flow: "v3" }, undefined, {}, { note: "Go." }, { note: "Use the client." }, { kind: "devops", reason: "stuck" }, undefined, undefined,
+      { ...JOB, flow: "v3" }, undefined, {}, { note: "Go." }, { note: "Use the client." }, { kind: "devops", reason: "stuck" }, undefined, undefined, undefined, undefined,
     ]);
   });
 

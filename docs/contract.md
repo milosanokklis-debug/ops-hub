@@ -7,6 +7,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Route | v3 change | Rule |
 |---|---|---|
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
+| GET /jobs | Optional `fields=summary`, `limit`, `cursor`; default unchanged | v3.15 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
@@ -18,7 +19,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /updates, /commands/:id/result | UpdateResult `trigger` may also be `merge` (with `job_id`) | v3.14 |
 | POST /queue/:id/progress | The holder may also append to its `done` v3 job | v3.14 |
 
-Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route, including the v3.12 device commands and the
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` follow in the next release), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
@@ -653,3 +654,19 @@ sees both lanes.
   An unknown trigger is still 422.
 - `POST /queue/:id/progress` also appends to a v3 job in `done` when `claimed_by` is the caller, so the device can post
   the update result to the merged job. The state does not change. Other devices, and failed or dead jobs, get 409.
+
+### v3.15 Job list summary and paging
+`GET /jobs` (both bases) takes three optional params. With none of them the response is unchanged: an array of full
+jobs, oldest first (`created_at`, `id`), at most 1000. The lane rule is unchanged too (a device sees its lane, a person all).
+- `fields=summary`: each item is only `{id, lane, repo, title, state, pr_url, lease_expires_at, flags, open_questions}`.
+  `flags` is the array of active flag kinds, oldest set first (`[]` for v1 jobs); `open_questions` is the number of
+  unanswered questions. No prompt, handoff, brief or progress. `flag` and `state` filters apply as before.
+  Without `limit`/`cursor` the response is a plain array (cap 1000).
+- `limit`: an integer 1 to 1000 (decimal digits only). Sending `limit` or `cursor` turns paging on; the default limit is 100.
+- `cursor`: an opaque string, the `next_cursor` of the previous page (keyset on `created_at`, `id`, so no gaps or
+  duplicates while jobs are added). Paging returns `{ "jobs": [...], "next_cursor": string | null }`; `null` is the last page.
+  The items are full jobs, or summaries with `fields=summary`.
+- 422 `bad_body`: `fields` other than `summary`, a `limit` outside 1 to 1000 or not an integer, a `cursor` that is not
+  one the hub issued, and any other query key.
+- Client: `listJobSummaries(filter?)` returns `JobSummary[]`; `listJobsPage({limit?, cursor?, fields?, flag?, state?})`
+  returns `{jobs, next_cursor}` (no version bump yet).
