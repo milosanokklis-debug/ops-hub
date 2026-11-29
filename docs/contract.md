@@ -554,7 +554,7 @@ look like work. The watchdog reads it from `GET /d/v1/jobs`.
 ProgressEntry: `{id, job_id, at, actor, text, issue_url, pr_url, step, of}`. The log is append-only.
 - The job must be held by the device: qualifying or building under a live lease, or review (409 lease_lost).
   v3.14: also a `done` job whose `claimed_by` is the device (the webhook and complete keep it); that only appends the
-  entry and changes no job field or state. Another device, and a failed or dead job, still get 409 lease_lost.
+  entry; the state and the job's fields stay (only `updated_at` and `last_activity_at` move). Another device, and a failed or dead job, still get 409 lease_lost.
 - text is 1 to 10,000 characters; urls up to 2,000; step and of are integers 1 to 10,000 with step <= of when both
   are given; session_ref and branch up to 500. Unknown fields are 422.
 - pr_url, session_ref and branch, when given, are also stored on the job (pr_url so the PR webhook matches it, v2.10).
@@ -651,4 +651,4 @@ sees both lanes.
   carries `job_id` (an unknown field the hub keeps, like each repo's `fix`: the step that clears a skipped repo).
   An unknown trigger is still 422.
 - `POST /queue/:id/progress` also appends to a v3 job in `done` when `claimed_by` is the caller, so the device can post
-  the update result to the merged job. No job field or state changes. Other devices, and failed or dead jobs, get 409.
+  the update result to the merged job. The state does not change. Other devices, and failed or dead jobs, get 409.
