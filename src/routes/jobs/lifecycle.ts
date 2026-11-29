@@ -1,0 +1,72 @@
+import { eventFor, newToken } from "../../events";
+import { json } from "../../http";
+import { jsonBody, type Ctx } from "../../router";
+import { onlyKeys, reqStr, str } from "../../validate";
+import { loadSettings } from "../../settings";
+import { activity, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
+
+export const submit = (c: Ctx) => {
+  onlyKeys(jsonBody(c), []);
+  return transition(c, c.params[0], "draft", "state = 'qualifying'", [], "job.submitted");
+};
+
+/**
+ * v3.11: a device may approve or reject only with device_self_approve on, as a personal-lane device, and only a
+ * personal job it created itself; 403 otherwise. Returns the audit text for a device, undefined for a person.
+ */
+export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
+  if (c.caller.kind !== "device") return undefined;
+  await jobHead(c, id);
+  const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
+  const allowed = !!c.caller.deviceId && c.caller.lane === "personal" && job?.lane === "personal"
+    && job.created_by === c.caller.actor && (await loadSettings(c.env.DB)).device_self_approve === true;
+  if (!allowed) throw forbidden("a device approves or rejects only its own personal jobs, with device_self_approve on");
+  return `${verb} by ${c.caller.actor} (setting device_self_approve)${note ? `: ${note}` : ""}`;
+}
+
+export async function approve(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["note"]);
+  const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
+  const audit = await selfDecision(c, c.params[0], "approved", null);
+  // v3.4: approval starts a new stage, so the attempts count starts again.
+  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
+}
+
+export async function reject(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["note"]);
+  const note = reqStr(b.note, "note", 10_000);
+  const audit = await selfDecision(c, c.params[0], "rejected", note);
+  return transition(c, c.params[0], "awaiting_approval", "state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, decision_note = ?", [note], "job.rejected", audit);
+}
+
+/**
+ * Retires a job that is not terminal: it goes to failed (the existing terminal state, so no migration) with a
+ * "cancelled" note, no holder and its open questions closed. A job already done, failed or dead is returned unchanged.
+ */
+export async function cancel(c: Ctx): Promise<Response> {
+  const raw = jsonBody(c);
+  onlyKeys(raw, ["note"]);
+  const why = str(raw.note, "note", { optional: true, max: 5_000 });
+  const id = c.params[0];
+  await jobHead(c, id);
+  const db = c.env.DB;
+  const token = newToken();
+  const qtoken = newToken();
+  const m = meta(c, "job.cancelled");
+  await db.batch([
+    db.prepare(
+      `UPDATE jobs SET state = 'failed', note = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?,
+         last_activity_at = COALESCE(?, last_activity_at)
+       WHERE id = ? AND state NOT IN ('done', 'failed', 'dead')`,
+    ).bind(why ? `cancelled: ${why}` : "cancelled", m.at, token, activity(c), id),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    // Unlike a retry, a cancelled job (v1 or v3) is out of the run for good, so its open questions close.
+    db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE answer IS NULL AND job_id = ? AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")
+      .bind(CLOSED_ANSWER, m.at, m.actor, qtoken, id, token, id),
+    eventFor(db, "questions", qtoken, { ...m, type: "question.closed" }, "json_object('job_id', job_id)"),
+  ]);
+  // upd is empty when the job was already terminal (or lost a race): nothing changed, answer with it as it is.
+  return json(await oneJob(db, id));
+}

@@ -1,0 +1,165 @@
+import { iso } from "../../time";
+import { eventFor, newToken } from "../../events";
+import { HttpError, json } from "../../http";
+import { jsonBody, type Ctx } from "../../router";
+import { int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
+import { usagePaused } from "../settings";
+import { badState, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, RUNNING, STAGES } from "./shared";
+
+export async function claim(c: Ctx): Promise<Response> {
+  // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
+  let b: unknown = null;
+  try { b = c.body ? JSON.parse(c.body) : null; } catch { /* v1: the body is ignored */ }
+  const given = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>).stage : undefined;
+  const stage = given === undefined ? null : oneOf(given, "stage", STAGES);
+  const db = c.env.DB;
+  // v2.6: coding jobs pause while the lane is near its usage limit.
+  if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
+  const token = newToken();
+  // v3.3: no stage is the v1 claim (ready jobs only); qualifying keeps its state; approved moves to building.
+  // A held qualifying job has a holder; one-job-per-repo-and-path applies to the claims that start work.
+  const from = stage ?? "ready";
+  const to = stage === "qualifying" ? "qualifying" : stage === "approved" ? "building" : "claimed";
+  const pick = stage === "qualifying"
+    ? "j.state = 'qualifying' AND j.claimed_by IS NULL"
+    : `j.state = '${from}' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
+  const [upd] = await db.batch([
+    // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
+    db.prepare(
+      `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3
+       WHERE id = (SELECT id FROM jobs j WHERE ${pick} AND j.lane = ?5 ORDER BY j.created_at, j.id LIMIT 1)
+         AND state = ?7
+       RETURNING id`,
+    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from),
+    eventFor(db, "jobs", token, meta(c, "job.claimed"), JOB_DATA),
+  ]);
+  const got = (upd.results as { id: string }[])[0];
+  if (!got) return new Response(null, { status: 204 });
+  return json(await oneJob(db, got.id));
+}
+
+export const renew = (c: Ctx) => leaseOp(c, "job.renewed", () => ({ set: "lease_expires_at = ?", binds: [iso(c.now + LEASE_MS)] }));
+
+export function report(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["note", "state", "pr_url", "pr_urls"]);
+  const note = reqStr(b.note, "note", 10_000);
+  // v2: report may set pr_url, so a job in review can be matched when its PR merges.
+  const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
+  const state = b.state === undefined ? null : oneOf(b.state, "state", ["running", "review"] as const);
+  const prSet = "pr_url = CASE WHEN ? THEN ? ELSE pr_url END";
+  const prBinds = [pr !== undefined ? 1 : 0, pr ?? null];
+  const fresh = iso(c.now + LEASE_MS);
+  return leaseOp(c, "job.reported", (cur) => {
+    if (cur.flow === "v3") {
+      // v3.3: running means building; only a building or review job changes state by report.
+      const to = state === "running" ? "building" : state;
+      if (to && cur.state !== "building" && cur.state !== "review") throw badState(`a ${cur.state} job cannot report a state`);
+      const urls = prUrlsParam(b, cur.flow);
+      return {
+        set: ["note = ?", prSet, "state = COALESCE(?, state)", "lease_expires_at = CASE WHEN state = 'review' AND ? = 'building' THEN ? ELSE lease_expires_at END", ...(urls ? [urls.set] : [])].join(", "),
+        binds: [note, ...prBinds, to, to, fresh, ...(urls?.binds ?? [])],
+      };
+    }
+    prUrlsParam(b, cur.flow);
+    // A job with an open question stays in questions (an answer moves it on). Leaving review starts a fresh lease,
+    // since the timer does not watch review jobs. SET reads the old row values.
+    const sets = [
+      "note = ?",
+      prSet,
+      "state = CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = jobs.id AND answer IS NULL) THEN ? ELSE state END",
+      "lease_expires_at = CASE WHEN state = 'review' AND ? = 'running' THEN ? ELSE lease_expires_at END",
+    ];
+    return { set: sets.join(", "), binds: [note, ...prBinds, state, state, state, fresh] };
+  });
+}
+
+export function complete(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["result", "pr_url", "pr_urls", "note"]);
+  const result = oneOf(b.result, "result", ["done", "failed"] as const);
+  const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
+  const note = str(b.note, "note", { optional: true, nullable: true, max: 10_000 });
+  return leaseOp(c, result === "done" ? "job.done" : "job.failed", (cur) => {
+    // Fields not given keep their value.
+    const sets = ["pr_url = CASE WHEN ? THEN ? ELSE pr_url END", "note = CASE WHEN ? THEN ? ELSE note END", "lease_expires_at = NULL"];
+    const binds: unknown[] = [pr !== undefined ? 1 : 0, pr ?? null, note !== undefined ? 1 : 0, note ?? null];
+    const urls = prUrlsParam(b, cur.flow);
+    if (urls) { sets.push(urls.set); binds.push(...urls.binds); }
+    // A Qualifier cannot finish a job: building needs the owner's approval (v3.3).
+    if (result === "done" && cur.flow === "v3" && cur.state === "qualifying") throw badState("a qualifying job is qualified, not completed");
+    if (result === "done") sets.push("state = 'done'");
+    else {
+      // v1 retries from ready; v3 retries its stage (v3.3).
+      const retry = cur.flow !== "v3" ? "ready" : cur.state === "qualifying" ? "qualifying" : "approved";
+      sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE ? END", "claimed_by = NULL");
+      binds.push(MAX_ATTEMPTS, retry);
+    }
+    return { set: sets.join(", "), binds, extra: (token) => closeQuestions(c.env.DB, token, meta(c, "question.closed")) };
+  });
+}
+
+export async function qualify(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "reasoning", "related_repos"]);
+  const handoff = reqStr(b.handoff, "handoff", 100_000);
+  const brief = reqStr(b.brief, "brief", 2000);
+  const agent = reqStr(b.agent, "agent", 100);
+  const tier = oneOf(b.tier, "tier", ["opus", "sonnet"] as const);
+  const reasoning = reqStr(b.reasoning, "reasoning", 500);
+  if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
+  // v3.4: never while an owner question is open (lane and existence are checked first).
+  await jobHead(c, c.params[0]);
+  // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
+  let related: string | null = null;
+  if (b.related_repos !== undefined) {
+    const row = await c.env.DB.prepare("SELECT repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ repo: string }>();
+    related = JSON.stringify(relatedRepos(b.related_repos, row!.repo));
+  }
+  const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
+  if (open) throw badState("an owner question is still open");
+  return leaseOp(c, "job.qualified", (cur) => {
+    if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
+    return {
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, reasoning, related],
+    };
+  });
+}
+
+export function progress(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text", "issue_url", "pr_url", "pr_urls", "step", "of", "session_ref", "branch"]);
+  const text = reqStr(b.text, "text", 10_000);
+  const opt = (k: string, max: number) => (str(b[k], k, { optional: true, max }) ?? null) as string | null;
+  const issue = opt("issue_url", 2000);
+  const pr = opt("pr_url", 2000);
+  const session = opt("session_ref", 500);
+  const branch = opt("branch", 500);
+  const num = (k: string) => {
+    if (b[k] === undefined) return null;
+    const n = int(b[k], k, 1);
+    if (n > 10_000) throw new HttpError(422, "bad_body", `${k} must be at most 10000`);
+    return n;
+  };
+  const step = num("step");
+  const of = num("of");
+  if (step !== null && of !== null && step > of) throw new HttpError(422, "bad_body", "step must be <= of");
+  const [id] = c.params;
+  const db = c.env.DB;
+  // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.
+  return leaseOp(c, "job.progress", (cur) => {
+    if (cur.flow !== "v3") throw badState("the progress log is for v3 jobs");
+    const urls = prUrlsParam(b, cur.flow);
+    return {
+      set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)" + (urls ? `, ${urls.set}` : ""),
+      binds: [pr, session, branch, ...(urls?.binds ?? [])],
+      extra: (token) => [
+        db.prepare(
+          `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
+           SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
+        ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
+      ],
+    };
+  });
+}

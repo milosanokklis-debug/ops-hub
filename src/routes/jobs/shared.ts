@@ -1,0 +1,197 @@
+import { iso } from "../../time";
+import type { Caller } from "../../auth";
+import { eventFor, newToken, type EventMeta } from "../../events";
+import { HttpError, json, notFound } from "../../http";
+import type { Ctx } from "../../router";
+import { prUrls } from "../../validate";
+import { wrongLane } from "../tasks";
+
+export const LEASE_MS = 10 * 60 * 1000;
+/** A job whose attempts reach this goes to dead instead of back to ready. */
+export const MAX_ATTEMPTS = 3;
+
+export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
+/** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
+/** JSON-text columns (migration 0005): the job shape turns them into arrays. */
+export const JSON_COLS = ["related_repos", "pr_urls"] as const;
+export const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].join(", ");
+export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
+/** Event data for a job change. */
+export const JOB_DATA = "json_object('state', state, 'attempts', attempts)";
+/** Job states in which the holder works under a lease (v1 and v3). */
+export const RUNNING = "('claimed', 'questions', 'running', 'building')";
+
+export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string };
+export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
+export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
+export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
+export const STATES = ["ready", "claimed", "questions", "running", "draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead"] as const;
+
+/**
+ * Statements that set flag `kind` on job `jobId` unless one is active (v3.6), with a flag.set event.
+ * `guard` is an SQL condition (with its binds) the insert also needs, e.g. that the job update in the batch matched.
+ */
+export function setFlag(db: D1Database, jobId: string, kind: string, reason: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  const token = newToken();
+  return [
+    db.prepare(`INSERT OR IGNORE INTO job_flags (id, job_id, kind, reason, set_by, set_at, wtoken) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`)
+      .bind(crypto.randomUUID(), jobId, kind, reason.slice(0, 2000), m.actor, m.at, token, ...gb),
+    eventFor(db, "job_flags", token, { ...m, type: "flag.set" }, "json_object('job_id', job_id, 'kind', kind)"),
+  ];
+}
+
+/** Statements that clear the active flag `kind` of job `jobId` (when `guard` holds), with a flag.cleared event. */
+export function clearFlag(db: D1Database, jobId: string, kind: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  const token = newToken();
+  return [
+    db.prepare(`UPDATE job_flags SET cleared_at = ?, cleared_by = ?, wtoken = ? WHERE job_id = ? AND kind = ? AND cleared_at IS NULL AND ${guard}`)
+      .bind(m.at, m.actor, token, jobId, kind, ...gb),
+    eventFor(db, "job_flags", token, { ...m, type: "flag.cleared" }, "json_object('job_id', job_id, 'kind', kind)"),
+  ];
+}
+
+export interface QuestionRow { id: string; job_id: string; text: string; answer: string | null; asked_at: string; answered_at: string | null; audience: string; answered_by: string | null }
+
+export const leaseLost = () => new HttpError(409, "lease_lost", "this device does not hold a live lease on the job");
+export const badState = (detail: string) => new HttpError(409, "bad_state", detail);
+export const forbidden = (detail: string) => new HttpError(403, "forbidden", detail);
+/** v3.11: an audit entry in the job's progress log, by the caller, for each row of `table` carrying `token`. */
+export const auditRow = (db: D1Database, c: Ctx, text: string, table: "jobs" | "questions", token: string) =>
+  db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ${table === "jobs" ? "id" : "job_id"}, ?, ?, ? FROM ${table} WHERE wtoken = ?`)
+    .bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, token);
+export const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
+/** Contract v3.7: device writes on a job set last_activity_at (bound value; null keeps the old one). */
+export const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
+
+/** The JSON of a job: the v1 shape for v1 jobs, plus the v3 fields, flags and progress for v3 jobs. */
+export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[]) {
+  const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
+  if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
+  const list = (v: unknown): string[] => {
+    try { return typeof v === "string" ? JSON.parse(v) : []; } catch { return []; }
+  };
+  const related = list(r.related_repos);
+  // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], questions: qs, flags, progress };
+}
+
+/** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
+export async function byJob<T extends { job_id: string }>(db: D1Database, ids: string[], cols: string, table: string, order: string) {
+  const out = new Map<string, T[]>(ids.map((id) => [id, []]));
+  const { results } = await db.prepare(`SELECT ${cols} FROM ${table} WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY ${order}`)
+    .bind(JSON.stringify(ids)).all<T>();
+  for (const r of results) out.get(r.job_id)!.push(r);
+  return out;
+}
+
+/** Jobs with their questions (oldest question first) and, for v3 jobs, their flags and progress, in the order given. */
+export async function withQuestions(db: D1Database, rows: JobRow[]) {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
+  const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
+  const none = new Map<string, never[]>();
+  const flags = v3.length ? await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid") : none;
+  const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, "id, job_id, at, actor, text, issue_url, pr_url, step, of", "job_progress", "at, rowid") : none;
+  return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
+}
+
+/** Text that closes a question left open when its job leaves the run (failed, completed or lease expired). */
+export const CLOSED_ANSWER = "(closed: the job left this run unanswered)";
+
+/**
+ * Statements that close the open questions of the job rows carrying `jobToken`, one event each, so a job
+ * back in the queue starts its next run with no open question. Run in the same batch after the job update.
+ * A v3 job keeps its open questions on a retry (v3.3): only done and dead close them.
+ */
+export function closeQuestions(db: D1Database, jobToken: string, m: EventMeta): D1PreparedStatement[] {
+  const qtoken = newToken();
+  return [
+    db.prepare(
+      `UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ?
+       WHERE answer IS NULL AND job_id IN (SELECT id FROM jobs WHERE wtoken = ? AND (flow = 'v1' OR state IN ('done', 'dead')))`,
+    ).bind(CLOSED_ANSWER, m.at, m.actor, qtoken, jobToken),
+    eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
+  ];
+}
+
+export async function oneJob(db: D1Database, id: string) {
+  const row = await db.prepare(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?`).bind(id).first<JobRow>();
+  if (!row) throw notFound("no such job");
+  return (await withQuestions(db, [row]))[0];
+}
+
+/** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
+export async function jobHead(c: Ctx, id: string): Promise<Head> {
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state FROM jobs WHERE id = ?").bind(id).first<Head>();
+  if (!cur) throw notFound("no such job");
+  if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
+  return cur;
+}
+/** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
+export async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
+  const cur = await jobHead(c, id);
+  if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
+  const db = c.env.DB;
+  const token = newToken();
+  const now = iso(c.now);
+  // An audited (device self-approval) change also needs the job to still be the caller's own personal job.
+  const own = audit ? " AND lane = 'personal' AND created_by = ?" : "";
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
+       WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
+    ).bind(...binds, now, token, activity(c), id, from, ...(audit ? [c.caller.actor] : [])),
+    eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
+  ]);
+  if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
+  return json(await oneJob(db, id));
+}
+
+/** Optional `pr_urls` of a v3 job write: [bound-as-flag, JSON]; a v1 job has no list (422). */
+export function prUrlsParam(b: Record<string, unknown>, flow: string): { set: string; binds: unknown[] } | null {
+  if (b.pr_urls === undefined) return null;
+  const list = prUrls(b.pr_urls);
+  if (flow !== "v3") throw new HttpError(422, "bad_body", "pr_urls is for v3 jobs");
+  return { set: "pr_urls = ?", binds: [JSON.stringify(list)] };
+}
+
+export const STAGES = ["qualifying", "approved"] as const;
+
+export function deviceId(caller: Caller): string {
+  if (!caller.deviceId) throw notFound();
+  return caller.deviceId;
+}
+
+export interface Head { lane: string; flow: string; state: string }
+export interface LeaseChange { set: string; binds: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
+
+/**
+ * Runs a lease operation on job `id` for the calling device. `plan` sees the job's flow and state and returns the
+ * SQL SET list (bound to `binds`) and `extra` statements that run in the same batch after the job update and only
+ * act when the job row carries the token. The job must be held by this device: claimed, questions, running,
+ * qualifying or building under a live lease, or review (outside the lease timer, so only the holder is checked),
+ * and still in the state `plan` saw.
+ */
+export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseChange): Promise<Response> {
+  const [id] = c.params;
+  const db = c.env.DB;
+  const cur = await jobHead(c, id);
+  const p = plan(cur);
+  const token = newToken();
+  const now = iso(c.now);
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET ${p.set}, updated_at = ?, wtoken = ?, last_activity_at = ?
+       WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review')
+         AND (state = 'review' OR lease_expires_at > ?)
+       RETURNING id`,
+    ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
+    eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...(p.extra?.(token) ?? []),
+  ]);
+  if (upd.results.length === 0) throw leaseLost();
+  return json(await oneJob(db, id));
+}
