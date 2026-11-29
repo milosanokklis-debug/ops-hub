@@ -31,5 +31,5 @@ migrations_dir = "migrations"
 
 # ---- Owner steps first (docs/owner-steps.md), then uncomment. Deploy fails while a binding's resource is missing. ----
 # Summary email: Email Routing enabled on milovonklis.cc with the owner's address verified as a destination.
-# [[send_email]]
-# name = "MAIL"
+[[send_email]]
+name = "MAIL"
