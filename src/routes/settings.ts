@@ -2,7 +2,7 @@ import { iso } from "../time";
 import { eventDirect } from "../events";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { loadSettings, parseSettingsPatch } from "../settings";
+import { laneView, loadSettings, parseSettingsPatch } from "../settings";
 import { badBody, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
@@ -85,7 +85,11 @@ async function unregisterPush(c: Ctx): Promise<Response> {
 }
 
 export const settingsRoutes: Route[] = [
-  { method: "GET", pattern: /^\/settings$/, bases: ["device", "person"], handler: async (c) => json(await loadSettings(c.env.DB)) },
+  // v3.13: a device (or MCP caller) reads only its own lane's permission switches.
+  { method: "GET", pattern: /^\/settings$/, bases: ["device", "person"], handler: async (c) => {
+    const s = await loadSettings(c.env.DB);
+    return json(c.caller.lane ? laneView(s, c.caller.lane) : s);
+  } },
   { method: "PUT", pattern: /^\/settings$/, bases: ["person"], handler: putSettings },
   { method: "PUT", pattern: /^\/usage$/, bases: ["device", "person"], handler: putUsage },
   { method: "GET", pattern: /^\/usage$/, bases: ["device", "person"], handler: getUsage },
