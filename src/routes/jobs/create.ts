@@ -57,3 +57,14 @@ export async function list(c: Ctx): Promise<Response> {
     .all<JobRow>();
   return json(await withQuestions(c.env.DB, results));
 }
+
+export async function get(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const [id] = c.params;
+  const row = await c.env.DB
+    .prepare(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?1 AND (?2 IS NULL OR lane = ?2)`)
+    .bind(id, c.caller.lane)
+    .first<JobRow>();
+  if (!row) throw notFound("no such job");
+  return json((await withQuestions(c.env.DB, [row]))[0]);
+}

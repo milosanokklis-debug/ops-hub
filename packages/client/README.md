@@ -42,8 +42,8 @@ const me = personClient({ baseUrl: "https://hub.example.com", headers: { "CF-Acc
 await me.createJob({ lane: "work", repo, path, title, prompt, idempotency_key });
 ```
 
-Device client: upsertTask, listTasks, patchTask, listJobs, claim, renew, ask, report, complete, heartbeat.
-Person client: upsertTask, listTasks, patchTask, createJob, listJobs, answerQuestion, registerDevice, listDevices,
+Device client: upsertTask, listTasks, patchTask, listJobs, getJob, claim, renew, ask, report, complete, heartbeat.
+Person client: upsertTask, listTasks, patchTask, createJob, listJobs, getJob, answerQuestion, registerDevice, listDevices,
 listEvents. Every non-2xx reply throws `HubError` with the hub's `status`, `error` and `detail`.
 
 ## Contract v2 calls (0.2.0)
