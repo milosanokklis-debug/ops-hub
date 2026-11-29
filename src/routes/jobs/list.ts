@@ -1,0 +1,54 @@
+import { HttpError, json } from "../../http";
+import type { Ctx } from "../../router";
+import { onlyKeys, oneOf } from "../../validate";
+import { FLAG_KINDS, JOB_COLS, STATES, withQuestions, type JobRow } from "./shared";
+
+const bad = (detail: string) => new HttpError(422, "bad_body", detail);
+const SUMMARY_COLS = `id, lane, repo, title, state, pr_url, lease_expires_at,
+  (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
+  (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
+
+const encodeCursor = (createdAt: string, id: string) => btoa(JSON.stringify([createdAt, id])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+function decodeCursor(s: string): [string, string] {
+  try {
+    const v = JSON.parse(atob(s.replace(/-/g, "+").replace(/_/g, "/")));
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string") return [v[0], v[1]];
+  } catch { /* falls through */ }
+  throw bad("cursor is not a valid cursor");
+}
+
+/** GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor. */
+export async function list(c: Ctx): Promise<Response> {
+  const q = Object.fromEntries(c.url.searchParams);
+  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor"]);
+  // v3.6: filter by an active flag and by state.
+  const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
+  const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
+  const summary = q.fields !== undefined && oneOf(q.fields, "fields", ["summary"] as const) === "summary";
+  const paging = q.limit !== undefined || q.cursor !== undefined;
+  let limit = 100;
+  if (q.limit !== undefined) {
+    limit = /^\d{1,4}$/.test(q.limit) ? Number(q.limit) : 0;
+    if (limit < 1 || limit > 1000) throw bad("limit must be an integer from 1 to 1000");
+  }
+  const [cAt, cId] = q.cursor === undefined ? [null, null] : decodeCursor(q.cursor);
+  const take = paging ? limit + 1 : 1000;
+  const { results } = await c.env.DB
+    .prepare(
+      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2)
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
+         AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))
+       ORDER BY created_at, id LIMIT ?6`,
+    )
+    .bind(c.caller.lane, state, flag, cAt, cId, take)
+    .all<JobRow & { created_at: string }>();
+  const more = paging && results.length > limit;
+  const page = more ? results.slice(0, limit) : results;
+  const last = page[page.length - 1];
+  const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
+  const items = summary
+    ? (rows as unknown as { flags: string }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[] }))
+    : await withQuestions(c.env.DB, rows);
+  return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
+}

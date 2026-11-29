@@ -4,7 +4,7 @@ import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../validate";
 import { wrongLane } from "../tasks";
-import { activity, FLAG_KINDS, JOB_COLS, JOB_DATA, meta, STATES, withQuestions, type JobRow } from "./shared";
+import { activity, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -39,23 +39,6 @@ export async function create(c: Ctx): Promise<Response> {
   const { wtoken, ...row } = (sel.results as (JobRow & { wtoken: string })[])[0];
   if (c.caller.lane && row.lane !== c.caller.lane) throw wrongLane();
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
-}
-
-export async function list(c: Ctx): Promise<Response> {
-  const q = Object.fromEntries(c.url.searchParams);
-  onlyKeys(q, ["flag", "state"]);
-  // v3.6: filter by an active flag and by state.
-  const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
-  const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
-  const { results } = await c.env.DB
-    .prepare(
-      `SELECT ${JOB_COLS} FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2)
-         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
-       ORDER BY created_at, id LIMIT 1000`,
-    )
-    .bind(c.caller.lane, state, flag)
-    .all<JobRow>();
-  return json(await withQuestions(c.env.DB, results));
 }
 
 export async function get(c: Ctx): Promise<Response> {
