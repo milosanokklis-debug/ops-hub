@@ -1,0 +1,110 @@
+import { iso } from "../../time";
+import { eventFor, newToken } from "../../events";
+import { HttpError, json, notFound } from "../../http";
+import { jsonBody, type Ctx } from "../../router";
+import { oneOf, onlyKeys, reqStr } from "../../validate";
+import { loadSettings } from "../../settings";
+import { wrongLane } from "../tasks";
+import { activity, auditRow, badState, clearFlag, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, oneJob, setFlag } from "./shared";
+
+export function ask(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text", "audience"]);
+  const text = reqStr(b.text, "text", 10_000);
+  const audience = b.audience === undefined ? null : oneOf(b.audience, "audience", ["owner", "steven"] as const);
+  const [id] = c.params;
+  const db = c.env.DB;
+  const fresh = iso(c.now + LEASE_MS);
+  return leaseOp(c, "job.asked", (cur) => {
+    const insert = (aud: string) => (token: string) => {
+      const qtoken = newToken();
+      return [
+        db.prepare(`INSERT INTO questions (id, job_id, text, asked_at, wtoken, audience) SELECT ?, id, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`)
+          .bind(crypto.randomUUID(), text, iso(c.now), qtoken, aud, id, token),
+        eventFor(db, "questions", qtoken, meta(c, "question.asked"), "json_object('job_id', job_id)"),
+      ];
+    };
+    if (cur.flow !== "v3") {
+      if (audience === "steven") throw new HttpError(422, "bad_body", "a v1 job asks the owner only");
+      // Asking is the holder at work: start a fresh lease (a review job may hold a lease that already ran out).
+      return { set: "state = 'questions', lease_expires_at = ?", binds: [fresh], extra: insert("owner") };
+    }
+    if (cur.state === "qualifying") {
+      if (audience === "steven") throw new HttpError(422, "bad_body", "a qualifying job asks the owner only");
+      // v3.5: the Qualifier's run ends here; the last answer puts the job back in the queue.
+      return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], extra: insert("owner") };
+    }
+    if (cur.state === "building" || cur.state === "review") {
+      // v3.5: a steven question raises the question flag; an owner question here is a HELPMEE.
+      const aud = audience ?? "steven";
+      return {
+        set: "lease_expires_at = ?", binds: [fresh],
+        extra: (token) => [...insert(aud)(token), ...setFlag(db, id, aud === "steven" ? "question" : "helpmee", text, meta(c, "flag.set"),
+          "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [id, token])],
+      };
+    }
+    throw badState(`a ${cur.state} job cannot ask`);
+  });
+}
+
+export async function answer(c: Ctx): Promise<Response> {
+  const [qid] = c.params;
+  const b = jsonBody(c);
+  onlyKeys(b, ["answer"]);
+  const text = reqStr(b.answer, "answer", 10_000);
+  const db = c.env.DB;
+  const q = await db.prepare("SELECT q.job_id, q.audience, j.lane, j.flow FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<{ job_id: string; audience: string; lane: string; flow: string }>();
+  if (!q) throw notFound("no such question");
+  // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
+  // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
+  // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs.
+  let audit: string | null = null;
+  if (c.caller.deviceId) {
+    if (q.flow !== "v3") throw notFound();
+    if (q.lane !== c.caller.lane) throw wrongLane();
+    if (q.audience !== "steven") {
+      const allowed = c.caller.lane === "personal" && q.lane === "personal" && (await loadSettings(db)).device_answer_personal === true;
+      if (!allowed) throw forbidden("only a person answers an owner question");
+      audit = `answered owner question ${qid} as ${c.caller.actor} (setting device_answer_personal)`;
+    }
+  }
+  const qtoken = newToken();
+  const jtoken = newToken();
+  const v3token = newToken();
+  const at = iso(c.now);
+  const answered = "EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ?)";
+  const [upd] = await db.batch([
+    db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE id = ? AND answer IS NULL RETURNING id")
+      .bind(text, at, c.caller.actor, qtoken, qid),
+    eventFor(db, "questions", qtoken, meta(c, "question.answered"), "json_object('job_id', job_id)"),
+    // When this answer closed the last open question, a v1 job goes back to running.
+    db.prepare(
+      `UPDATE jobs SET state = 'running', updated_at = ?, wtoken = ?
+       WHERE id = ? AND state = 'questions' AND ${answered}
+         AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL)`,
+    ).bind(at, jtoken, q.job_id, qid, qtoken, q.job_id),
+    eventFor(db, "jobs", jtoken, meta(c, "job.running"), JOB_DATA),
+    // v3.5: the last open owner question of a needs_answers job puts it back in the queue for a Qualifier.
+    db.prepare(
+      `UPDATE jobs SET state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?
+       WHERE id = ? AND flow = 'v3' AND state = 'needs_answers' AND ${answered}
+         AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`,
+    ).bind(at, v3token, q.job_id, qid, qtoken, q.job_id),
+    eventFor(db, "jobs", v3token, meta(c, "job.qualifying"), JOB_DATA),
+    // v3.5: the last open steven question clears the question flag; the last owner question of a build clears helpmee.
+    ...clearFlag(db, q.job_id, "question", meta(c, "flag.cleared"),
+      `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'steven')
+       AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [qid, qtoken, q.job_id]),
+    ...clearFlag(db, q.job_id, "helpmee", meta(c, "flag.cleared"),
+      `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'owner')
+       AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state IN ('building', 'review'))
+       AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
+    // v3.7: a device answer is activity on the job.
+    db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
+    // v3.11: a device answer to an owner question leaves an audit row, only when the answer was written.
+    ...(audit ? [auditRow(db, c, audit, "questions", qtoken)] : []),
+  ]);
+  if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
+  return json(await oneJob(db, q.job_id));
+}
