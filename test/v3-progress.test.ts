@@ -96,4 +96,26 @@ describe("v3 progress log and activity", () => {
     await personCall("POST", `/jobs/${j.id}/submit`);
     expect(await activityOf(j.id)).toBeNull();
   });
+
+  it("AC-5.4 the claiming device appends progress to a done job; others and failed or dead jobs are refused", async () => {
+    const d = await makeDevice("work");
+    const other = await makeDevice("work");
+    const b = await building(d);
+    expect((await post(d, b.id, "complete", { result: "done" })).status).toBe(200);
+    const res = await post(d, b.id, "progress", { text: "update after merge: ok" });
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as Job;
+    expect(j.state).toBe("done");
+    expect(j.progress.map((e) => e.text)).toContain("update after merge: ok");
+    expect((await post(other, b.id, "progress", { text: "not mine" })).status).toBe(409);
+    // The webhook marks a job done without clearing claimed_by, so the holder can still post.
+    const w = await building(d);
+    await env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL WHERE id = ?").bind(w.id).run();
+    expect((await post(d, w.id, "progress", { text: "after webhook" })).status).toBe(200);
+    for (const state of ["failed", "dead"]) {
+      const f = await building(d);
+      await env.DB.prepare("UPDATE jobs SET state = ?, lease_expires_at = NULL WHERE id = ?").bind(state, f.id).run();
+      expect((await post(d, f.id, "progress", { text: "late" })).status).toBe(409);
+    }
+  });
 });

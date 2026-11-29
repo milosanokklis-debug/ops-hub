@@ -173,9 +173,9 @@ export interface LeaseChange { set: string; binds: unknown[]; extra?: (token: st
  * SQL SET list (bound to `binds`) and `extra` statements that run in the same batch after the job update and only
  * act when the job row carries the token. The job must be held by this device: claimed, questions, running,
  * qualifying or building under a live lease, or review (outside the lease timer, so only the holder is checked),
- * and still in the state `plan` saw.
+ * and still in the state `plan` saw. With `orDone`, a done job held by this device also passes (progress only).
  */
-export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseChange): Promise<Response> {
+export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseChange, orDone = false): Promise<Response> {
   const [id] = c.params;
   const db = c.env.DB;
   const cur = await jobHead(c, id);
@@ -185,8 +185,8 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE jobs SET ${p.set}, updated_at = ?, wtoken = ?, last_activity_at = ?
-       WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review')
-         AND (state = 'review' OR lease_expires_at > ?)
+       WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review'${orDone ? ", 'done'" : ""})
+         AND (state IN ('review', 'done') OR lease_expires_at > ?)
        RETURNING id`,
     ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),

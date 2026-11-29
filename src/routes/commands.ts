@@ -31,7 +31,7 @@ function withDetails(v: unknown, name: string): unknown[] {
  * unknown fields are kept (a newer opsctl may add some).
  */
 function updateResult(b: Record<string, unknown>): Record<string, unknown> {
-  oneOf(b.trigger, "trigger", ["manual", "timer", "command"]);
+  oneOf(b.trigger, "trigger", ["manual", "timer", "command", "merge"]);
   oneOf(b.status, "status", ["ok", "partial", "failed", "skipped"]);
   if (b.command_id !== null && b.command_id !== undefined && typeof b.command_id !== "string") throw badBody("command_id must be a string or null");
   for (const k of ["device", "started_at", "finished_at", "summary"]) if (typeof b[k] !== "string") throw badBody(`${k} must be a string`);
