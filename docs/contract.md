@@ -179,6 +179,7 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 | PATCH /tasks/:id | Both | Changes status, estimate_min or due_at |
 | POST /jobs | Person | Creates a job in ready |
 | GET /jobs | Both | Lists jobs with their questions |
+| GET /jobs/:id | Both | One job, same shape as a GET /jobs item (questions, flags, progress). A device sees only its own lane's jobs: another lane's job is 404, as is an unknown id |
 | POST /queue/claim | Device | Returns the oldest ready job in the device's lane under a 10-minute lease, or 204 when there is none. v2: also 204 while the lane's usage_state is near_limit |
 | POST /queue/:id/renew | Device | Extends the lease 10 minutes. Returns the job with its questions and any answers. 409 if the lease was lost |
 | POST /queue/:id/ask | Device | Body text. Adds a question; state becomes questions |

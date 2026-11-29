@@ -49,6 +49,8 @@ function taskCalls(send: Send) {
     patchTask: (id: string, p: TaskPatch) => send<Task>("PATCH", `/tasks/${seg(id)}`, p),
     /** v3.6: optional filters flag (active flag kind) and state. */
     listJobs: (f?: JobFilter) => send<Job[]>("GET", withQuery("/jobs", f as Query)),
+    /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
+    getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
     // v3: jobs (both bases)
     /** flow v3 creates a draft; a device may create only v3 jobs in its own lane. */
     createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),

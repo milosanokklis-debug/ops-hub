@@ -79,4 +79,12 @@ describe("contract v3 calls", () => {
       { ...JOB, flow: "v3" }, undefined, {}, { note: "Go." }, { note: "Use the client." }, { kind: "devops", reason: "stuck" }, undefined, undefined,
     ]);
   });
+
+  it("getJob sends GET /jobs/<id>", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await c.getJob("j 1");
+    expect(seen.map(line)).toEqual(["GET /d/v1/jobs/j%201"]);
+  });
 });
