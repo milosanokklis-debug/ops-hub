@@ -148,18 +148,21 @@ export function progress(c: Ctx): Promise<Response> {
   const [id] = c.params;
   const db = c.env.DB;
   // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.
+  // v3.14: the holder may also append to its done job (say, the update after a merge); that changes nothing else.
   return leaseOp(c, "job.progress", (cur) => {
     if (cur.flow !== "v3") throw badState("the progress log is for v3 jobs");
     const urls = prUrlsParam(b, cur.flow);
+    const insert = (token: string) => [
+      db.prepare(
+        `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
+         SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
+      ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
+    ];
+    if (cur.state === "done") return { set: "state = state", binds: [], extra: insert };
     return {
       set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)" + (urls ? `, ${urls.set}` : ""),
       binds: [pr, session, branch, ...(urls?.binds ?? [])],
-      extra: (token) => [
-        db.prepare(
-          `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
-           SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
-        ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
-      ],
+      extra: insert,
     };
-  });
+  }, true);
 }

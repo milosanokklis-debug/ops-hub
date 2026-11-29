@@ -96,6 +96,15 @@ describe("device commands (v3.12)", () => {
     expect(mine[0]).toMatchObject({ device_name: d.id, result: { summary: "run 11" } });
   });
 
+  it("POST /d/v1/updates takes trigger merge with a job_id; an unknown trigger is still 422", async () => {
+    const d = await makeDevice("work");
+    const ok = await deviceCall(d, "POST", "/updates", result({ trigger: "merge", job_id: "j-1" }));
+    expect(ok.status).toBe(200);
+    expect((await deviceCall(d, "POST", "/updates", result({ trigger: "merged" }))).status).toBe(422);
+    const row = await env.DB.prepare("SELECT result FROM device_updates WHERE device_id = ? ORDER BY id DESC").bind(d.id).first<{ result: string }>();
+    expect(JSON.parse(row!.result)).toMatchObject({ trigger: "merge", job_id: "j-1" });
+  });
+
   it("devices: all creates one per device; a repeat while active returns the same ids", async () => {
     const a = await makeDevice("work");
     const b = await makeDevice("personal");

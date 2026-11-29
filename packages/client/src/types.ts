@@ -95,11 +95,11 @@ export interface Device { id: string; name: string; lane: Lane; public_key: stri
 export interface DeviceInput { name: string; lane: Lane; public_key: string }
 
 // ---- v3.12 Device commands (ops-controller docs/update.md calls it v3.11) ----
-export interface UpdateRepo { name: string; path: string; before: string | null; after: string | null; result: "updated" | "current" | "skipped_dirty" | "skipped_branch" | "rolled_back" | "failed"; detail: string }
+export interface UpdateRepo { name: string; path: string; before: string | null; after: string | null; result: "updated" | "current" | "skipped_dirty" | "skipped_branch" | "rolled_back" | "failed"; detail: string; /** v3.14: how to fix a skip */ fix?: string }
 export interface UpdateStep { name: string; result: "ok" | "failed" | "skipped"; detail: string }
 /** One update pass of a device. detail is cut to 500 characters and summary to 2000 by the hub. */
 export interface UpdateResult {
-  command_id: string | null; trigger: "manual" | "timer" | "command"; device: string; status: "ok" | "partial" | "failed" | "skipped";
+  command_id: string | null; trigger: "manual" | "timer" | "command" | "merge"; /** v3.14: the merged job (trigger merge) */ job_id?: string; device: string; status: "ok" | "partial" | "failed" | "skipped";
   started_at: string; finished_at: string; repos: UpdateRepo[]; steps: UpdateStep[]; summary: string;
 }
 export interface Command {
