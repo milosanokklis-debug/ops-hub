@@ -1,7 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobProgressInput, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
-  ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
+  Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
 } from "./types.js";
 
@@ -76,7 +76,7 @@ function taskCalls(send: Send) {
     getUsage: () => send<UsageState[]>("GET", "/usage"),
     getSchedule: (q: { from: string; to: string }) => send<Schedule>("GET", withQuery("/schedule", q)),
     createProposal: (p: ProposalInput) => send<Proposal>("POST", "/proposals", p),
-    listProposals: (q?: { state?: ProposalState }) => send<Proposal[]>("GET", withQuery("/proposals", q)),
+    listProposals: (q?: { state?: ProposalState; /** person only */ lane?: Lane }) => send<Proposal[]>("GET", withQuery("/proposals", q)),
     listNotifications: (q?: { since?: string; state?: HubNotification["state"] }) => send<HubNotification[]>("GET", withQuery("/notifications", q)),
     getNotification: (id: string) => send<HubNotification>("GET", `/notifications/${seg(id)}`),
     // v2.1: conversation history (personal lane)
@@ -161,9 +161,9 @@ export function personClient(o: PersonClientOptions) {
     /** v3.12: one command per targeted device; a device's pending or running command is returned instead of a new one. */
     createCommands: (c: CommandInput) => send<Command[]>("POST", "/commands", c),
     /** v3.12: commands with results, newest first (at most 100). */
-    listCommands: (q?: { since?: string }) => send<Command[]>("GET", withQuery("/commands", q)),
+    listCommands: (q?: { since?: string; lane?: Lane; device?: string }) => send<Command[]>("GET", withQuery("/commands", q)),
     /** v3.12: timer and manual update runs, newest first (at most 100). */
-    listUpdates: (q?: { since?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
+    listUpdates: (q?: { since?: string; lane?: Lane; device?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
   };
 }

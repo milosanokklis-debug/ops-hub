@@ -15,5 +15,8 @@ describe("Shared contract v3 document", () => {
     for (const field of ["audience", "answered_by", "session_ref", "branch", "last_activity_at", "handoff", "brief", "tier", "reasoning", "decision_note", "created_by", "device_answer_personal", "device_self_approve"])
       expect(contract, field).toContain(`| ${field} |`);
     expect(contract).toContain("### v3.11 Device permissions");
+    expect(contract).toContain("### v3.13 Lane isolation");
+    for (const field of ["device_answer_work", "device_self_approve_work"]) expect(contract, field).toContain(`| ${field} |`);
+    expect(contract).not.toContain("Proposals and settings are readable by both lanes' devices");
   });
 });
