@@ -24,6 +24,9 @@ npx wrangler d1 migrations apply ops-hub --remote   # only when migrations/ chan
 npx wrangler deploy
 ```
 
+Lane isolation (contract v3.13) needs `migrations/0008_proposal_lane.sql`: apply the migration first, then deploy;
+the new Worker fails on proposals without the `lane` column. Steps: [owner-steps.md](owner-steps.md).
+
 Device commands (contract v3.12) need `migrations/0007_commands.sql`: apply the migration first, then deploy. Until
 both are done the hub answers 404 to `POST /d/v1/commands/claim` and `POST /d/v1/updates`, and devices drop their
 update results. Steps: [owner-steps.md](owner-steps.md).

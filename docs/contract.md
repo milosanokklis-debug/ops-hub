@@ -9,8 +9,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
-| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of personal jobs when the owner allows it) | v3.5, v3.11 |
-| POST /jobs/:id/approve, /reject | Also a device route, for a personal device's own personal jobs when the owner allows it | v3.11 |
+| POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
+| POST /jobs/:id/approve, /reject | Also a device route, for a device's own jobs of its lane when the owner allows it for that lane | v3.11, v3.13 |
 | POST /commands, GET /commands, GET /updates | New person routes: ask devices to update, list commands and update runs | v3.12 |
 | POST /commands/claim, /commands/:id/result, /updates | New device routes: claim an update command, report its result or a timer/manual run | v3.12 |
 | POST /proposals, GET /proposals, GET /settings | A device creates and lists proposals only in its own lane and reads only its own lane's permission switches | v3.13 |
@@ -515,7 +515,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
 - A device (`POST /d/v1/questions/:id/answer`) may answer only `steven` questions of its own lane (403 for an owner
   question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
   Exception (v3.11): with `device_answer_personal` on, a personal-lane device also answers owner questions of
-  personal v3 jobs.
+  personal v3 jobs (v3.13: likewise a work-lane device on work jobs with `device_answer_work` on).
 - When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
   holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
   cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared
@@ -573,7 +573,8 @@ them from its own store, never from a request. Old settings rows read as false.
   whoever created it. The needs_answers → qualifying and helpmee rules of v3.5 apply as for a person.
 - `device_self_approve`: a personal-lane device may approve or reject a personal-lane job in `awaiting_approval` only
   when the job's `created_by` is that same device (`device:<id>`). `device_answer_personal` alone grants nothing here.
-- Everything else stays 403: the setting off, a work-lane device or job (403 `forbidden`; another lane's job 403
+- v3.13: `device_answer_work` and `device_self_approve_work` give a work-lane device the same rights on work jobs.
+- Everything else stays 403: the lane's setting off (403 `forbidden`; another lane's job 403
   `wrong_lane`), another device's job, a person-created job, or a job with `created_by` null. A v1 job's question
   stays 404.
 - Each such device action appends an audit entry to the job's progress log (v3.8), actor `device:<id>`, in the same
