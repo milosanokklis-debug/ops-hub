@@ -31,7 +31,7 @@ CREATE TABLE console_messages (
   lane        TEXT NOT NULL CHECK (lane IN ('personal', 'work')),
   role        TEXT NOT NULL CHECK (role IN ('owner', 'console', 'event', 'system')),
   kind        TEXT NOT NULL CHECK (kind IN ('text', 'tool', 'status', 'error', 'event')),
-  body        TEXT NOT NULL CHECK (json_valid(body)),
+  body        TEXT NOT NULL CHECK (json_valid(body) AND json_type(body) = 'object'),
   created_at  TEXT NOT NULL,
   -- The turn a device message belongs to, and the device's own id for it (dedupe of a retried batch).
   turn_id     TEXT,
@@ -59,6 +59,6 @@ BEGIN
     NEW.at
   FROM jobs j
   WHERE j.id = CASE WHEN NEW.type LIKE 'job.%' THEN NEW.subject_id ELSE json_extract(NEW.data, '$.job_id') END;
-  UPDATE consoles SET first_event_at = COALESCE(first_event_at, NEW.at), last_event_at = NEW.at, events_waiting = events_waiting + 1
+  UPDATE consoles SET first_event_at = COALESCE(first_event_at, NEW.at), last_event_at = MAX(COALESCE(last_event_at, ''), NEW.at), events_waiting = events_waiting + 1
   WHERE lane = (SELECT lane FROM jobs WHERE id = CASE WHEN NEW.type LIKE 'job.%' THEN NEW.subject_id ELSE json_extract(NEW.data, '$.job_id') END);
 END;
