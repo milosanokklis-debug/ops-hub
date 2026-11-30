@@ -197,7 +197,7 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
 }
 
 /**
- * v3.17: statements that record each GitHub PR url of a job write in job_prs (opened_at = now), only when the job
+ * v3.18: statements that record each GitHub PR url of a job write in job_prs (opened_at = now), only when the job
  * row carries `token` (the write went through). A url already recorded keeps its row; free-text pr_url is skipped.
  */
 export function recordPrs(db: D1Database, id: string, token: string, now: string, urls: unknown[]): D1PreparedStatement[] {

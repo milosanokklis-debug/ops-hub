@@ -71,7 +71,7 @@ function taskCalls(send: Send) {
     cancelJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/cancel`, { note }),
     setFlag: (id: string, f: FlagInput) => send<Job>("POST", `/jobs/${seg(id)}/flags`, f),
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
-    /** A person answers any question; a device steven questions of its lane (v3.5), and owner questions of personal jobs as a personal device with device_answer_personal on (v3.11). */
+    /** A person answers any question; a device steven questions of its lane (v3.5), owner questions of its lane's jobs with the lane's device_answer switch on (v3.11, v3.13), and owner questions of its lane's needs_answers jobs (Qualifier questions, v3.17). */
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
     // v2
     taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
@@ -95,7 +95,7 @@ function taskCalls(send: Send) {
     getConversation: (id: string) => send<ConversationMessage[]>("GET", `/conversations/${seg(id)}`),
     /** Appends a message (creating the conversation on first use) and returns it. */
     addMessage: (id: string, m: MessageInput) => send<ConversationMessage>("POST", `/conversations/${seg(id)}/messages`, m),
-    // v3.17 (a device always reads its own lane; asking for the other lane is 403)
+    // v3.18 (a device always reads its own lane; asking for the other lane is 403)
     /** Each PC's last 5-hour and 7-day usage windows. */
     getUsageWindows: (q?: { lane?: Lane }) => send<DeviceUsage[]>("GET", withQuery("/usage/windows", q)),
     /** Agent runs, newest first; running only with `running: true`. */
@@ -146,9 +146,9 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
-    /** v3.17: this PC's usage windows; an older observed_at than the stored one changes nothing. */
+    /** v3.18: this PC's usage windows; an older observed_at than the stored one changes nothing. */
     putUsageWindows: (u: UsageWindowsInput) => send<DeviceUsage>("PUT", "/usage/windows", u),
-    /** v3.17: upserts one agent run (one row per run_key); counts only. */
+    /** v3.18: upserts one agent run (one row per run_key); counts only. */
     postRun: (r: RunInput) => send<AgentRun>("POST", "/runs", r),
     /** v3.12: the oldest pending command of this device (now running), or null when there is none (204). */
     claimCommand: () => send<Command | null>("POST", "/commands/claim"),

@@ -4,7 +4,7 @@ import { LANES, oneOf } from "../validate";
 import { wrongLane } from "./tasks";
 
 /**
- * The lane a v3.17 read is for: `?lane=` for a person (null = both lanes), always the device's own lane for a
+ * The lane a v3.18 read is for: `?lane=` for a person (null = both lanes), always the device's own lane for a
  * device (403 when it asks for the other one).
  */
 export function readLane(c: Ctx): Lane | null {

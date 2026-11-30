@@ -82,7 +82,7 @@ describe("console calls (v3.16)", () => {
   });
 });
 
-describe("v3.17 usage windows, runs and PR calls", () => {
+describe("v3.18 usage windows, runs and PR calls", () => {
   it("person calls use the contract paths and queries", async () => {
     const { f, seen } = fakeFetch();
     const c = personClient({ baseUrl: "https://hub.example", fetch: f });

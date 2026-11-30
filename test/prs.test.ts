@@ -32,7 +32,7 @@ async function building(d: TestDevice, repo = "o/main"): Promise<string> {
 const n = () => Math.floor(Math.random() * 1e6);
 const row = (url: string) => env.DB.prepare("SELECT * FROM job_prs WHERE url = ?").bind(url).first<Record<string, unknown>>();
 
-describe("v3.17 PR record", () => {
+describe("v3.18 PR record", () => {
   it("records each GitHub PR url when a job first reports it (progress, report, complete), repo from the url", async () => {
     const w = await makeDevice("work");
     const id = await building(w);

@@ -19,9 +19,10 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /updates, /commands/:id/result | UpdateResult `trigger` may also be `merge` (with `job_id`) | v3.14 |
 | POST /queue/:id/progress | The holder may also append to its `done` v3 job | v3.14 |
 | /consoles/*, /console/* | New: one lane console per lane (person routes, device turn routes, token-gated job-board routes) | v3.16 |
-| /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.17 |
+| POST /questions/:id/answer | A device also answers an open owner question of its own lane's v3 job in `needs_answers` (a Qualifier question; BigBossSteven), with no setting, with an audit row | v3.17 |
+| /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 
-Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.17 calls in 0.9.0), including the v3.12 device commands and the
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
@@ -523,6 +524,8 @@ nullable columns; existing rows are unchanged and read as `[]`.
   question of a v3 job or another lane; 404 for a v1 job's question, as in v1); answered_by is `device:<id>`.
   Exception (v3.11): with `device_answer_personal` on, a personal-lane device also answers owner questions of
   personal v3 jobs (v3.13: likewise a work-lane device on work jobs with `device_answer_work` on).
+  Exception (v3.17): a device answers owner questions of its own lane's jobs in `needs_answers` (Qualifier
+  questions) with no setting; see v3.17.
 - When the last open owner question of a needs_answers job is answered, the job returns to `qualifying` with no
   holder (event `job.qualifying`). When the last open steven question of a job is answered, its question flag is
   cleared; when the last open owner question of a building or review job is answered, its helpmee flag is cleared
@@ -573,7 +576,8 @@ Job events carry data `{state, attempts}` after the change.
 
 ### v3.10 Errors (v3)
 409 `bad_state`: the job is not in a state the route accepts. 403 `forbidden`: the caller's role may not do this
-(a device answering an owner question or clearing helpmee, unless v3.11 allows it). Other errors as in v2.
+(a device answering a HELPMEE owner question or clearing helpmee, unless v3.11 allows it; a Qualifier question is
+open to a lane device, v3.17). Other errors as in v2.
 
 ### v3.11 Device permissions (opt-in, personal lane only; v3.13 adds the work-lane switches)
 Two Settings, both default false. Only a person changes them (`PUT /settings` stays person-only); the hub always reads
@@ -583,7 +587,9 @@ them from its own store, never from a request. Old settings rows read as false.
 - `device_self_approve`: a personal-lane device may approve or reject a personal-lane job in `awaiting_approval` only
   when the job's `created_by` is that same device (`device:<id>`). `device_answer_personal` alone grants nothing here.
 - v3.13: `device_answer_work` and `device_self_approve_work` give a work-lane device the same rights on work jobs.
-- Everything else stays 403: the lane's setting off (403 `forbidden`; another lane's job 403
+- Everything else stays 403: the lane's setting off (403 `forbidden`; since v3.17 a Qualifier question of a
+  `needs_answers` job is open to a lane device anyway, so the answer switch only matters for HELPMEE questions of
+  building and review jobs; another lane's job 403
   `wrong_lane`), another device's job, a person-created job, or a job with `created_by` null. A v1 job's question
   stays 404.
 - Each such device action appends an audit entry to the job's progress log (v3.8), actor `device:<id>`, in the same
@@ -785,7 +791,24 @@ Event injection:
   `consolePending`, `consoleClaim` (null on 204) and `consoleTurn(token)` with `append`, `setState`, `finish`,
   `renew` and the console job calls; types `Console`, `ConsoleMessage`, `ConsolePending`, `ConsoleClaim`.
 
-### v3.17 Usage windows, agent runs and PR record
+### v3.17 Steven answers Qualifier questions
+BigBossSteven (the opsctl listener on the device whose Qualifier asked) answers the Qualifier's questions it can settle
+before the owner has to act. `POST /d/v1/questions/:id/answer` from a device is allowed, with no setting, when all of
+these hold: the job is a v3 job of the device's own lane, its state is `needs_answers` (the Qualifier asked, v3.5),
+and the question (audience `owner`) is open.
+- answered_by is `device:<id>`. The rules of v3.5 apply as for a person: the last open owner question puts the job
+  back in `qualifying` with no holder. The Qualifier treats such an answer as an owner answer.
+- The answer appends an audit entry to the progress log in the same transaction (no answer, no entry), actor
+  `device:<id>`: `answered qualifier question <qid> as device:<id> (BigBossSteven, v3.17)`. When the lane's
+  `device_answer_<lane>` switch (v3.11, v3.13) is on, that switch allowed it and its own audit text is written
+  instead (one entry, never two).
+- Unchanged: an owner question of a `building` or `review` job (a HELPMEE) stays person-only unless the lane's switch
+  is on (403 `forbidden`), so Steven never answers its own HELPMEE. Another lane's question is 403 `wrong_lane`; a v1
+  job's question is 404. An owner question that is already answered is 422, as in v1 (the owner was first), even
+  when the job has left `needs_answers`.
+- Leaving a question for the owner means doing nothing: it stays open, and no HELPMEE is raised.
+
+### v3.18 Usage windows, agent runs and PR record
 
 New routes only (migration `0010_usage_runs_prs.sql`); no old route, field or table changes. PUT/GET /usage (the
 lane flag) and POST /heartbeat are unchanged. Every new route is lane-scoped: a device writes and reads its own lane
@@ -827,7 +850,7 @@ output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns}`; `by
 - Counting (the controller): tokens are the sum of `usage.*` over every `result` line of the run's log, and cost the
   sum of `model_usage_since_last_result[*].costUSD`. `total_cost_usd` is session-cumulative (also across a resumed
   session), so it is never summed. A run that never wrote a result line counts zero tokens.
-- Only runs from controllers with v3.17 count: there is no backfill (old logs do not say which role or job ran).
+- Only runs from controllers with v3.18 count: there is no backfill (old logs do not say which role or job ran).
 
 PR record (`job_prs`, one row per PR url):
 - A row is created when the hub first sees a GitHub PR url (`https://github.com/owner/name/pull/N`) on a job write:

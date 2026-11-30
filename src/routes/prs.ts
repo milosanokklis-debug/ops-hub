@@ -1,4 +1,4 @@
-/** Contract v3.17: the PR record of a lane's jobs (opened when a job first reported the url; the webhook moves state). */
+/** Contract v3.18: the PR record of a lane's jobs (opened when a job first reported the url; the webhook moves state). */
 import { json } from "../http";
 import type { Route } from "../router";
 import { isoTime } from "../validate";

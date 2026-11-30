@@ -4,7 +4,7 @@ import { deviceCall, makeDevice, personCall } from "./helpers";
 const win = { five_hour: { pct: 42.5, resets_at: 1_796_000_000, status: "allowed" }, seven_day: { pct: 101, resets_at: 1_796_400_000, status: null } };
 const body = (o: Record<string, unknown> = {}) => ({ windows: win, source: "stream", observed_at: "2026-11-30T10:00:00Z", ...o });
 
-describe("v3.17 PUT/GET /usage/windows", () => {
+describe("v3.18 PUT/GET /usage/windows", () => {
   it("stores the device's windows and reads them back by lane", async () => {
     const w = await makeDevice("work");
     const p = await makeDevice("personal");

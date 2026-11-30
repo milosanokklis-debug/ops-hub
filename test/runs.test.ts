@@ -21,7 +21,7 @@ const end = (o: Record<string, unknown> = {}) => ({
   cache_write_tokens: 300, cost_usd: 0.25, num_turns: 4, duration_ms: 60_000, ...o,
 });
 
-describe("v3.17 POST /runs", () => {
+describe("v3.18 POST /runs", () => {
   it("upserts one row per device and run_key: the start post and the end post are one run", async () => {
     const w = await makeDevice("work");
     const jid = await job("work", "o/app", "Fix it");
@@ -67,7 +67,7 @@ describe("v3.17 POST /runs", () => {
   });
 });
 
-describe("v3.17 GET /runs", () => {
+describe("v3.18 GET /runs", () => {
   it("is lane-scoped: a device reads its own lane only", async () => {
     const w = await makeDevice("work");
     const p = await makeDevice("personal");
@@ -114,7 +114,7 @@ describe("v3.17 GET /runs", () => {
   });
 });
 
-describe("v3.17 GET /runs/summary", () => {
+describe("v3.18 GET /runs/summary", () => {
   it("sums tokens and cost by role, job and repo over 1 or 7 days, for runs that ended in the window", async () => {
     const p = await makeDevice("personal");
     const other = await makeDevice("work");

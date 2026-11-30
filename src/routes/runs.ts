@@ -1,4 +1,4 @@
-/** Contract v3.17: agent runs of a lane (counts, roles, ids and times only; never a prompt or result text). */
+/** Contract v3.18: agent runs of a lane (counts, roles, ids and times only; never a prompt or result text). */
 import { iso } from "../time";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";

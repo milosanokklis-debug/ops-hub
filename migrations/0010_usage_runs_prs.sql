@@ -1,4 +1,4 @@
--- Contract v3.17: per-PC Claude usage windows, agent runs (counts only) and a PR record per lane.
+-- Contract v3.18: per-PC Claude usage windows, agent runs (counts only) and a PR record per lane.
 -- Additive only: no old table or column changes, so the deployed Worker keeps working.
 
 -- What each PC's Claude account reported last (5-hour and 7-day windows). Latest observed_at wins.

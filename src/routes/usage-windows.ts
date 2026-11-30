@@ -1,4 +1,4 @@
-/** Contract v3.17: each PC's Claude usage windows (5-hour and 7-day), as the PC last saw them. */
+/** Contract v3.18: each PC's Claude usage windows (5-hour and 7-day), as the PC last saw them. */
 import { iso } from "../time";
 import { json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
