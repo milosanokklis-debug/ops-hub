@@ -56,6 +56,8 @@ export async function answer(c: Ctx): Promise<Response> {
   const q = await db.prepare("SELECT q.job_id, q.audience, j.lane, j.flow FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
     .bind(qid).first<{ job_id: string; audience: string; lane: string; flow: string }>();
   if (!q) throw notFound("no such question");
+  // Any caller with a lane (device, MCP, lane console) answers only questions of its own lane.
+  if (c.caller.lane && q.lane !== c.caller.lane) throw wrongLane();
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
   // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs;

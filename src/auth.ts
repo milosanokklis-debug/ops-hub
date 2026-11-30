@@ -19,6 +19,8 @@ export interface Caller {
   deviceId?: string;
   /** v3.16: the X-Console-Token header a device sent; only the console turn and /console/jobs routes read it. */
   turnToken?: string;
+  /** v3.16: a lane console acting inside a live turn (actor console:<lane>, no device id). */
+  console?: boolean;
 }
 
 const MAX_SKEW_SEC = 60;

@@ -1,6 +1,7 @@
 import type { Route } from "../router";
 import { commandRoutes } from "./commands";
 import { consoleRoutes } from "./console";
+import { consoleJobRoutes } from "./console-jobs";
 import { consoleTurnRoutes } from "./console-turn";
 import { conversationRoutes } from "./conversations";
 import { deviceRoutes } from "./devices";
@@ -15,5 +16,5 @@ import { taskRoutes } from "./tasks";
 
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
-  ...taskRoutes, ...jobRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...consoleRoutes, ...consoleTurnRoutes,
+  ...taskRoutes, ...jobRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes,
 ];

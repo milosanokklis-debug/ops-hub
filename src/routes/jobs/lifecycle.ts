@@ -18,6 +18,8 @@ export const submit = (c: Ctx) => {
 export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
   if (c.caller.kind !== "device") return undefined;
   await jobHead(c, id);
+  // v3.16: the lane console decides any job of its lane (jobHead checked the lane); no Setting is involved.
+  if (c.caller.console) return `${verb} by ${c.caller.actor}${note ? `: ${note}` : ""}`;
   const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
   const lane = c.caller.lane;
   const perm = lane ? lanePermission(await loadSettings(c.env.DB), lane, "self_approve") : null;

@@ -1,0 +1,55 @@
+/**
+ * Contract v3.16: the lane console's job board. Each route needs the device signature plus a live turn token, then
+ * runs the matching job route as the console (actor console:<lane>, the turn's lane, no device id). Every route
+ * with a job id checks the lane first, so another lane's job is 403 wrong_lane before anything runs.
+ */
+import { notFound } from "../http";
+import type { Ctx, Route } from "../router";
+import { wrongLane } from "./tasks";
+import { create, get } from "./jobs/create";
+import { list } from "./jobs/list";
+import { approve, cancel, reject, submit } from "./jobs/lifecycle";
+import { answer } from "./jobs/questions";
+import { jobHead } from "./jobs/shared";
+import { clear as clearFlag, set as setFlag } from "./flags";
+import { liveTurn } from "./console-turn";
+
+type Handler = (c: Ctx) => Promise<Response>;
+
+async function asConsole(c: Ctx): Promise<Ctx> {
+  const t = await liveTurn(c);
+  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true } };
+}
+
+/** A console route on job params[0]: lane checked (404 unknown, 403 other lane), then the job route runs. */
+const onJob = (h: Handler): Handler => async (c) => {
+  const cc = await asConsole(c);
+  await jobHead(cc, cc.params[0]);
+  return h(cc);
+};
+
+const anyJob = (h: Handler): Handler => async (c) => h(await asConsole(c));
+
+async function answerOnJob(c: Ctx): Promise<Response> {
+  const cc = await asConsole(c);
+  const [id, qid] = cc.params;
+  const q = await cc.env.DB.prepare("SELECT q.job_id, j.lane FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?").bind(qid)
+    .first<{ job_id: string; lane: string }>();
+  if (!q) throw notFound("no such question");
+  if (q.lane !== cc.caller.lane) throw wrongLane();
+  if (q.job_id !== id) throw notFound("the question is not one of this job's");
+  return answer({ ...cc, params: [qid] });
+}
+
+export const consoleJobRoutes: Route[] = [
+  { method: "GET", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(list) },
+  { method: "POST", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(create) },
+  { method: "GET", pattern: /^\/console\/jobs\/([^/]+)$/, bases: ["device"], handler: onJob(get) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/submit$/, bases: ["device"], handler: onJob(submit) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/approve$/, bases: ["device"], handler: onJob(approve) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },
+];
