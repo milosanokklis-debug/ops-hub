@@ -429,7 +429,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | flow | string | v1 or v3 |
 | handoff | string or null | The Qualifier's refined handoff document (markdown) |
 | brief | string or null | A short brief the website reads aloud for approval |
-| agent | string or null | The agent the Qualifier picked (e.g. builder) |
+| agent | string or null | The Builder definition the Qualifier picked: `ops-builder`, `ui-builder` or `local-builder` (legacy `builder` = ops-builder). A free string to the hub; the PC refuses one it does not know |
 | tier | string or null | opus or sonnet |
 | reasoning | string or null | One line on why that agent and tier |
 | decision_note | string or null | The owner's note on approve or reject |
@@ -464,7 +464,8 @@ Question (v3 fields):
   review hold no lease and never expire. A v3 retry keeps the job's open questions, progress, session_ref and branch,
   so the next session continues; done and dead close open questions as in v1.
 - `POST /queue/:id/complete`: `done` moves a building or review job to `done` (on a qualifying job it is 409
-  bad_state: a Qualifier qualifies, it never finishes a job). `failed` is a retry like an expiry: building
+  bad_state: a Qualifier qualifies, it never finishes a job). pr_url is optional: a building job may be
+  completed `done` with no pr_url (a `local-builder` job changes no repo; its report is in the note). `failed` is a retry like an expiry: building
   back to approved, qualifying stays qualifying, attempts + 1, dead at 3.
 - `POST /queue/:id/report` on a v3 job: `state: review` moves building to review; `state: running` means `building`
   (it moves a review job back to building under a fresh lease).
