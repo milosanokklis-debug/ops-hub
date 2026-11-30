@@ -182,3 +182,23 @@ export interface HubNotification {
 export type MessageRole = "user" | "assistant" | "tool";
 export interface MessageInput { role: MessageRole; text: string; data?: Record<string, unknown> }
 export interface ConversationMessage { id: string; conversation_id: string; role: MessageRole; text: string; data: Record<string, unknown>; at: string }
+
+// ---- v3.16 lane console ----
+export type ConsoleState = "idle" | "queued" | "running" | "stopping" | "error";
+export type ConsoleRole = "owner" | "console" | "event" | "system";
+export type ConsoleKind = "text" | "tool" | "status" | "error" | "event";
+export type TurnKind = "owner" | "event";
+export interface Console {
+  lane: Lane; state: ConsoleState; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
+  pending: { owner: boolean; events: number };
+  turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
+}
+export interface ConsoleMessage { seq: number; lane: Lane; role: ConsoleRole; kind: ConsoleKind; body: Record<string, unknown>; created_at: string }
+export interface ConsoleMessagesQuery { after?: number; before?: number; limit?: number }
+export interface ConsolePending { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
+export interface ConsoleClaim { turn_id: string; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
+/** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
+export interface ConsoleMessageInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; role?: "console" | "system"; id?: string }
+export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; stop: boolean }
+export interface ConsoleStateInput { session_id?: string | null; status?: string | null }
+export interface ConsoleFinishInput { outcome: "done" | "error" | "stopped"; session_id?: string | null; detail?: string | null }

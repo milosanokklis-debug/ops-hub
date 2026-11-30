@@ -71,6 +71,16 @@ Person client only: `approveJob(id, note?)` and `rejectJob(id, note)`.
 A v3 job may touch several repos: `createJob({ ..., related_repos })` and `qualify(id, { ..., related_repos })` set `related_repos`; `progress`, `report` and `complete` take `pr_urls`; jobs carry `related_repos`, `pr_urls` and `repos`.
 v3 jobs carry `flow`, the v3 fields, `flags` and `progress`; v1 jobs keep the v1 fields only. Rules: `docs/contract.md` v3.
 
+## Lane console calls (0.8.0, contract v3.16)
+
+Person client: `getConsole(lane)`, `consoleMessages(lane, { after?, before?, limit? })`, `postConsoleMessage(lane, text)`,
+`stopConsole(lane)` and `resetConsole(lane)`.
+Device client (its own lane): `consolePending()` (poll about every 2 s), `consoleClaim()` (null on 204) and
+`consoleTurn(token)`, whose calls send the turn token in `X-Console-Token`: `append(messages)`, `setState({ session_id?, status? })`,
+`renew()`, `finish({ outcome, session_id?, detail? })`, and the job board of the lane: `listJobs`, `getJob`, `createJob`,
+`submitJob`, `approveJob`, `rejectJob`, `cancelJob`, `setFlag`, `clearFlag`, `answerQuestion(jobId, questionId, answer)`.
+Give the token only to the console process. Rules: `docs/contract.md` v3.16.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
