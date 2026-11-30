@@ -1,0 +1,189 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
+import { consoleRow, resetConsoles } from "./console-helpers";
+
+interface Pending { state: string; turn: string | null; stop: boolean; turn_id: string | null; holder: string | null }
+interface Claim { turn_id: string; token: string; expires_at: string; kind: string; session_id: string | null; messages: { seq: number; role: string; body: { text?: string; type?: string } }[] }
+
+/** A signed device call, with the console turn token when given. */
+async function dcall(d: TestDevice, method: string, path: string, body?: unknown, token?: string): Promise<Response> {
+  const req = await deviceReq(d, method, path, body);
+  if (token !== undefined) req.headers.set("X-Console-Token", token);
+  return call(req);
+}
+const pending = async (d: TestDevice) => (await (await dcall(d, "GET", "/console/pending")).json()) as Pending;
+const claim = async (d: TestDevice) => {
+  const r = await dcall(d, "POST", "/console/claim", {});
+  return r.status === 204 ? null : ((await r.json()) as Claim);
+};
+const owner = (lane: string, text: string) => personCall("POST", `/consoles/${lane}/messages`, { text });
+
+let n = 0;
+async function workJob(): Promise<string> {
+  const id = `ct-job-${++n}-${crypto.randomUUID().slice(0, 8)}`;
+  const at = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
+     VALUES (?, 'work', 'owner/ct', ?, 'Turn job', 'p', ?, 'building', 0, ?, ?, 'v3')`,
+  ).bind(id, `src/${id}`, id, at, at).run();
+  return id;
+}
+const eventAt = (jobId: string, msAgo: number) =>
+  env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.done', ?, '{}')")
+    .bind(new Date(Date.now() - msAgo).toISOString(), jobId).run();
+
+let w: TestDevice;
+let p: TestDevice;
+beforeEach(async () => {
+  await resetConsoles();
+  w = await makeDevice("work");
+  p = await makeDevice("personal");
+});
+
+describe("device console turns (v3.16)", () => {
+  it("AC-4.1 an owner message makes the work device's pending show an owner turn; the personal device sees none", async () => {
+    expect((await pending(w)).turn).toBeNull();
+    await owner("work", "hello");
+    const pw = await pending(w);
+    expect(pw).toMatchObject({ state: "queued", turn: "owner", stop: false, turn_id: null, holder: null });
+    expect((await pending(p)).turn).toBeNull();
+    expect((await personCall("GET", "/console/pending")).status).toBe(404);
+  });
+
+  it("AC-4.2 claim returns the turn, token, 30 min expiry, session and owner messages; the console runs; a second claim is 204", async () => {
+    await env.DB.prepare("UPDATE consoles SET session_id = 'sess-w' WHERE lane = 'work'").run();
+    await owner("work", "first");
+    await owner("work", "second");
+    await personCall("POST", "/consoles/work/reset", {});
+    await owner("work", "third");
+    const t0 = Date.now();
+    const c = await claim(w);
+    expect(c).not.toBeNull();
+    expect(c!.kind).toBe("owner");
+    expect(c!.session_id).toBeNull();
+    expect(c!.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const ttl = Date.parse(c!.expires_at) - t0;
+    expect(ttl).toBeGreaterThan(29 * 60_000);
+    expect(ttl).toBeLessThanOrEqual(30 * 60_000 + 5_000);
+    // Only owner and event messages are handed out (not the reset's system note).
+    expect(c!.messages.map((m) => m.body.text)).toEqual(["first", "second", "third"]);
+    expect(c!.messages.every((m) => m.role === "owner")).toBe(true);
+    const row = await consoleRow("work");
+    expect(row?.state).toBe("running");
+    expect(row?.turn_token_hash).not.toBe(c!.token);
+    expect(JSON.stringify(row)).not.toContain(c!.token);
+    expect((await pending(w))).toMatchObject({ state: "running", turn: null, turn_id: c!.turn_id, holder: w.id });
+    expect(await claim(w.id === w.id ? await makeDevice("work") : w)).toBeNull();
+    expect(await claim(p)).toBeNull();
+  });
+
+  it("AC-4.3 append stores console messages, dedupes ids, and needs this lane's live token", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    const batch = { messages: [{ kind: "text", body: { text: "hi" }, id: "m1" }, { kind: "tool", body: { name: "Bash", input: "ls" }, id: "m2" }, { kind: "status", role: "system", body: { text: "ok" } }] };
+    const r = await dcall(w, "POST", "/console/messages", batch, c.token);
+    expect(r.status).toBe(200);
+    const res = (await r.json()) as { last_seq: number; state: string; stop: boolean };
+    expect(res).toMatchObject({ state: "running", stop: false });
+    expect((await dcall(w, "POST", "/console/messages", batch, c.token)).status).toBe(200);
+    const msgs = (await (await personCall("GET", `/consoles/work/messages?after=${c.messages.at(-1)!.seq}`)).json()) as { role: string; kind: string; body: { text?: string } }[];
+    expect(msgs.map((m) => [m.role, m.kind])).toEqual([["console", "text"], ["console", "tool"], ["system", "status"], ["system", "status"]]);
+    // The personal lane gets a turn of its own; its token does not work for the work device.
+    await owner("personal", "go");
+    const pc = (await claim(p))!;
+    for (const tok of [undefined, "", "not-a-token", pc.token]) {
+      const bad = await dcall(w, "POST", "/console/messages", batch, tok);
+      expect(bad.status).toBe(401);
+      expect(((await bad.json()) as { error: string }).error).toBe("bad_turn_token");
+    }
+    // Another work device cannot use the claiming device's token.
+    const w2 = await makeDevice("work");
+    expect((await dcall(w2, "POST", "/console/messages", batch, c.token)).status).toBe(401);
+    for (const body of [{ messages: [] }, { messages: [{ kind: "event", body: {} }] }, { messages: [{ kind: "text", body: "x" }] }, { messages: [{ kind: "text", role: "owner", body: {} }] }, { messages: [{ kind: "text", body: { t: "x".repeat(17_000) } }] }])
+      expect((await dcall(w, "POST", "/console/messages", body, c.token)).status).toBe(422);
+  });
+
+  it("AC-4.4 finish ends the turn and its token, saves session_id, and ignores a session from before a reset", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    expect((await dcall(w, "POST", "/console/state", { session_id: "s-1", status: "running Bash" }, c.token)).status).toBe(200);
+    expect((await (await personCall("GET", "/consoles/work")).json() as { status: string }).status).toBe("running Bash");
+    const f = await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token);
+    expect(f.status).toBe(200);
+    expect(((await f.json()) as { state: string; session_id: string }).state).toBe("idle");
+    expect((await consoleRow("work"))?.session_id).toBe("s-1");
+    expect((await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token)).status).toBe(401);
+    expect((await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: {} }] }, c.token)).status).toBe(401);
+    // Outcome error leaves error, with the detail as a system error message.
+    await owner("work", "again");
+    const c2 = (await claim(w))!;
+    await personCall("POST", "/consoles/work/reset", {});
+    const f2 = await dcall(w, "POST", "/console/finish", { outcome: "error", session_id: "s-old", detail: "claude crashed" }, c2.token);
+    expect(((await f2.json()) as { state: string }).state).toBe("error");
+    const row = await consoleRow("work");
+    expect(row?.session_id).toBeNull();
+    const last = ((await (await personCall("GET", "/consoles/work/messages?limit=1")).json()) as { role: string; kind: string; body: { text: string } }[])[0];
+    expect(last).toMatchObject({ role: "system", kind: "error", body: { text: "claude crashed" } });
+    expect((await dcall(w, "POST", "/console/finish", { outcome: "maybe" }, "x")).status).toBe(401);
+  });
+
+  it("AC-4.5 an expired token is 401 and a new claim gets waiting work; renew moves expires_at forward", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    const r = await dcall(w, "POST", "/console/renew", {}, c.token);
+    expect(r.status).toBe(200);
+    const renewed = (await r.json()) as { expires_at: string };
+    expect(Date.parse(renewed.expires_at)).toBeGreaterThanOrEqual(Date.parse(c.expires_at));
+    await env.DB.prepare("UPDATE consoles SET turn_expires_at = ?, turn_claimed_at = ? WHERE lane = 'work'")
+      .bind(new Date(Date.now() + 60_000).toISOString(), new Date(Date.now() - 6 * 3_600_000 + 30_000).toISOString()).run();
+    const capped = (await (await dcall(w, "POST", "/console/renew", {}, c.token)).json()) as { expires_at: string };
+    expect(Date.parse(capped.expires_at)).toBeLessThan(Date.now() + 60_000);
+    await env.DB.prepare("UPDATE consoles SET turn_expires_at = ? WHERE lane = 'work'").bind(new Date(Date.now() - 1000).toISOString()).run();
+    expect((await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: {} }] }, c.token)).status).toBe(401);
+    expect((await dcall(w, "POST", "/console/renew", {}, c.token)).status).toBe(401);
+    expect((await pending(w)).state).toBe("error");
+    const other = await makeDevice("work");
+    expect(await claim(other)).toBeNull();
+    await owner("work", "next");
+    const c2 = (await claim(other))!;
+    expect(c2.messages.map((m) => m.body.text)).toEqual(["next"]);
+  });
+
+  it("AC-4.5 a restarted device claims again: its old turn ends and its token dies", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    expect(await claim(w)).toBeNull();
+    expect((await dcall(w, "POST", "/console/renew", {}, c.token)).status).toBe(401);
+    expect((await pending(w))).toMatchObject({ state: "idle", turn_id: null });
+  });
+
+  it("AC-4.6 event messages become an event turn only once settled (20 s quiet, or 120 s since the first)", async () => {
+    const job = await workJob();
+    await eventAt(job, 1_000);
+    expect((await pending(w)).turn).toBeNull();
+    expect(await claim(w)).toBeNull();
+    await resetConsoles();
+    await eventAt(job, 25_000);
+    expect((await pending(w)).turn).toBe("event");
+    expect((await pending(p)).turn).toBeNull();
+    const c = (await claim(w))!;
+    expect(c.kind).toBe("event");
+    expect(c.messages.map((m) => [m.role, m.body.type])).toEqual([["event", "job.done"]]);
+    await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token);
+    await eventAt(job, 130_000);
+    await eventAt(job, 0);
+    expect((await pending(w)).turn).toBe("event");
+  });
+
+  it("AC-4.7 a stopping console reports stop in pending and in the append response", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    await personCall("POST", "/consoles/work/stop", {});
+    expect((await pending(w))).toMatchObject({ state: "stopping", stop: true });
+    const r = (await (await dcall(w, "POST", "/console/messages", { messages: [{ kind: "status", body: { text: "killing" } }] }, c.token)).json()) as { stop: boolean };
+    expect(r.stop).toBe(true);
+    const f = (await (await dcall(w, "POST", "/console/finish", { outcome: "stopped" }, c.token)).json()) as { state: string };
+    expect(f.state).toBe("idle");
+  });
+});
