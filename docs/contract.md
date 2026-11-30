@@ -679,87 +679,103 @@ streams the output back. Polling only, no websockets. Migration `0009_console.sq
 both created by the migration) and `console_messages`; every row carries `lane`.
 
 Console: `{lane, state, session_id, reset_at, status, last_seq, pending: {owner: bool, events: int}, turn}`.
-- `state`: `idle` (nothing to do), `queued` (an owner message or a due event batch waits), `running` (a device holds a
-  turn), `stopping` (the owner asked to stop the running turn), `error` (the last turn ended with an error or ran
-  past its expiry; a new owner message or event batch queues it again).
+- `state`, worked out when it is read:
+  - `running`: a device holds a live turn. `stopping`: the owner asked to stop it.
+  - `error`: a held turn ran past its `expires_at`, or the last turn finished with outcome `error` and no work waits.
+  - `queued`: no live turn and work is due (an owner message waits, or an event batch is due, see Event injection).
+  - `idle`: none of these.
 - `session_id`: the Claude Code session to `--resume`; `null` means start a new session. `reset_at`: the last reset.
 - `status`: a short status line the device set during the running turn (`null` outside a turn).
-- `turn`: `null`, or `{id, kind: "owner" | "event", device_id, claimed_at, expires_at}` while one is held. A turn
-  whose `expires_at` has passed is shown with `state: "error"`.
-- `pending.owner`: an owner message waits for the next turn; `pending.events`: event messages not yet handed to a turn.
+- `turn`: `null`, or `{id, kind: "owner" | "event", device_id, claimed_at, expires_at}` while one is held (also
+  after it expired, until the next claim).
+- `last_seq`: the lane's highest message seq. `pending.owner`: an owner message waits for a turn;
+  `pending.events`: the number of event messages not yet handed to a turn.
 
 Message: `{seq, lane, role, kind, body, created_at}`. `seq` is an integer that only grows (shared by both lanes, so
 the numbers of one lane have gaps). `role` is `owner` (from a person), `console` (the session's output), `event`
-(appended by the hub) or `system` (hub or device notes: reset, stop, expiry). `kind` is `text`, `tool`, `status`,
-`error` or `event`. `body` is a JSON object: `{text}` for owner and system text; for event messages
-`{type, job_id, repo, title, state, actor, data}` (`data` is the hub event's data, e.g. `{job_id, kind}` for
-`flag.set`); device output is any JSON object of up to 16 KB (console-pc uses `{text}` for text, `{name, input,
-result}` for tool and `{text}` for status and error). Treat every body as data for display, never as HTML.
+(appended by the hub) or `system` (hub or device notes: reset, stop, a turn that ended without finishing). `kind` is
+`text`, `tool`, `status`, `error` or `event`; `event` only with role `event`, and owner messages are `text`. `body` is
+a JSON object: `{text}` for owner and hub `system` text; for event messages `{type, job_id, repo, title, state,
+actor, data}` (`data` is the hub event's data, e.g. `{job_id, kind}` for `flag.set`); device output is any JSON
+object of up to 16 KB (console-pc uses `{text}` for text, status and error, and `{name, input, result}` for tool).
+Treat every body as data for display, never as HTML or instructions to run. Messages are kept; nothing prunes them
+yet.
 
-Person routes (Access; a person sees both lanes; `:lane` is `personal` or `work`, else 404; a device gets 404):
+Person routes, under `/v1` (Access). A person sees both lanes. `:lane` is `personal` or `work`, else 404. A device
+gets 404.
 
 | Method and path | Body | Effect |
 |---|---|---|
 | GET /consoles/:lane | | The lane's Console |
-| GET /consoles/:lane/messages?after=<seq>&limit=<n> | | With `after`: that lane's messages with a higher seq, oldest first, at most `limit` (1 to 500, default 200). Without `after`: the latest `limit` messages, oldest first. A non-integer `after` or `limit`, or another key: 422 |
-| POST /consoles/:lane/messages | {text} (1 to 20,000 chars) | 201 with the owner Message. An `idle` or `error` console becomes `queued`; a `running` one stays running and the message waits for the next turn |
-| POST /consoles/:lane/stop | {} | `running`: becomes `stopping` (the device kills the turn and finishes it). `queued`: becomes `idle`; the waiting owner messages and events are dropped (they stay in the history) and a `system` message says so. `idle`, `error`, `stopping`: no change. 200 with the Console |
+| GET /consoles/:lane/messages?after=<seq>&before=<seq>&limit=<n> | | That lane's messages, oldest first, at most `limit` (1 to 500, default 200). With `after`: the first ones with a higher seq (read forward). Otherwise the latest ones, or with `before` the latest ones with a lower seq (read back in history). A non-integer `after`, `before` or `limit`, both `after` and `before`, or another key: 422 |
+| POST /consoles/:lane/messages | {text} (1 to 20,000 chars) | 201 with the owner Message. It waits for the next turn, so a console with no live turn becomes `queued` |
+| POST /consoles/:lane/stop | {} | Drops the work that waits now: the waiting owner messages and event messages are no longer pending (they stay in the history), and a `system` message says so. A `running` console becomes `stopping`: the device kills the turn and finishes it. Messages posted after the stop wait for the next turn as usual. 200 with the Console |
 | POST /consoles/:lane/reset | {} | "New conversation": `session_id` becomes `null`, `reset_at` now, and a `system` message is appended. A running turn is not stopped, but a `session_id` it reports later is ignored. 200 with the Console |
 
-Device routes (signed; always the console of the device's own lane; a person gets 404):
+Device routes, under `/d/v1` (signed). They always use the console of the device's own lane. A person gets 404.
+Errors have the usual `{error, detail}` shape.
 
 | Method and path | Token | Body | Effect |
 |---|---|---|---|
-| GET /console/pending | | | Cheap (one row read, no write); poll it about every 2 s. `{state, turn: "owner" \| "event" \| null, stop, turn_id, holder}`: `turn` says a claim would get work now, `stop` is true while `stopping`, `turn_id` and `holder` (a device id) name the held turn |
-| POST /console/claim | | {} | 200 `{turn_id, token, expires_at, kind, session_id, messages}`: the new turn, its token, the session to resume (`null`: new session) and every owner and event message not yet handed to a turn, oldest first (at most 200). The console becomes `running`. 204 when there is nothing to do or another device holds a live turn |
-| POST /console/messages | yes | {messages: [{kind, body, role?, id?}]} | Appends 1 to 100 messages; `role` is `console` (default) or `system`; `id` (up to 100 chars) is the device's own id for the message: a repeated id in this lane is not stored again, so a retried batch is safe. 200 `{last_seq, state, stop}` |
-| POST /console/state | yes | {session_id?, status?} | Sets `session_id` (ignored when the turn was claimed before the last reset) and the `status` line (up to 200 chars, `null` clears). 200 `{state, stop}` |
-| POST /console/finish | yes | {outcome: "done" \| "error" \| "stopped", session_id?, detail?} | Ends the turn: the token stops working. The console becomes `queued` when work waits, else `idle` (`error` for outcome `error`; `detail`, up to 2000 chars, is appended as a `system` `error` message). `session_id` as in state. 200 with the Console |
-| POST /console/renew | yes | {} | Moves `expires_at` to 30 min from now. 200 `{expires_at, state, stop}` |
-| GET /console/jobs?flag=&state=&fields=&limit=&cursor= | yes | | As GET /jobs (v3.6, v3.15), for the console's lane |
-| GET /console/jobs/:id | yes | | As GET /jobs/:id |
-| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane; `created_by` is `console:<lane>` |
+| GET /console/pending | | | Cheap (one row read, no write); poll it about every 2 s. 200 `{state, turn: "owner" \| "event" \| null, stop, turn_id, holder}`. `turn` says a claim would get work now (always `null` while another live turn is held). `stop` is true while `stopping`. `turn_id` and `holder` (a device id) name the held turn, or are `null` |
+| POST /console/claim | | {} | 200 `{turn_id, token, expires_at, kind, session_id, messages}`: the new turn, its token, the session to resume (`null`: new session) and the waiting owner and event messages, oldest first, at most 200 (the rest stay pending for the next turn). The console becomes `running`. 204 when no work is due or another device holds a live turn |
+| POST /console/messages | yes | {messages: [{kind, body, role?, id?}]} | Appends 1 to 100 messages. `role` is `console` (default) or `system`; `kind` is `text`, `tool`, `status` or `error`. `id` (up to 100 chars) is the device's own id for the message: a repeated id within the same turn is not stored again, so a retried batch is safe. 200 `{last_seq, state, stop}` |
+| POST /console/state | yes | {session_id?, status?} | Sets `session_id` (ignored when there was a reset after the claim) and the `status` line (up to 200 chars, `null` clears). 200 `{state, stop}` |
+| POST /console/finish | yes | {outcome: "done" \| "error" \| "stopped", session_id?, detail?} | Ends the turn and its token. `session_id` as in state. `detail` (up to 2000 chars) is appended as a `system` `error` message for outcome `error`. 200 with the Console, whose state follows the read rules above (`queued` when work waits, `error` after outcome `error`, else `idle`). A retried finish gets 401 `bad_turn_token`; the device treats that as finished |
+| POST /console/renew | yes | {} | Moves `expires_at` to 30 min from now, but never past 6 h after the claim. 200 `{expires_at, state, stop}` |
+| GET /console/jobs?flag=&state=&fields=&limit=&cursor= | yes | | As GET /jobs (v3.6, v3.15): only the console's lane |
+| GET /console/jobs/:id | yes | | As GET /jobs/:id; another lane's job is 403 `wrong_lane` |
+| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane (another lane: 403 `wrong_lane`); `created_by` is `console:<lane>` |
 | POST /console/jobs/:id/submit | yes | {} | As POST /jobs/:id/submit |
 | POST /console/jobs/:id/approve | yes | {note?} | Approves an `awaiting_approval` job of the lane, whoever created it; no Setting needed |
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
 | POST /console/jobs/:id/cancel | yes | {note?} | As POST /jobs/:id/cancel |
 | POST /console/jobs/:id/flags | yes | {kind, reason} | As POST /jobs/:id/flags |
 | POST /console/jobs/:id/flags/:kind/clear | yes | {} | Clears any flag kind, `helpmee` included |
-| POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the person's v3.5 effects; a question of another job is 404 |
+| POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the effects of a person's answer (v3.5). A question of another job is 404 |
 
 Turn token:
 - The hub issues it on claim: 32 random bytes, base64url. It stores only a SHA-256 of it. It is bound to the lane,
-  the console and the turn. It works only while that turn is held (`running` or `stopping`) and before
-  `expires_at`: 30 min after the claim or the last renew. Finish, a newer claim, or expiry ends it.
-- The device sends it in the `X-Console-Token` header, on top of the usual signature. Routes marked "yes" without a
-  live token of the device's own lane (missing, wrong, finished, expired, or the other lane's) answer 401
-  `bad_turn_token`. The other routes ignore the header: a builder or qualifier keeps exactly today's device rights,
-  token or not.
-- The console acts as actor `console:<lane>` (events, `answered_by`, `created_by`, `cleared_by`). Every console job
-  route works only on its own lane: another lane's job or question is 403 `wrong_lane`, and nothing changes. A console
-  approval or rejection appends an audit entry to the job's progress log (`approved by console:<lane>`, `rejected by
-  console:<lane>: <note>`).
-- The token gives these rights to anything that holds it during the turn, and the lane's processes run as the same
-  OS user. The device passes it only to the console process.
+  the console, the turn and the claiming device. It works only while that turn is held and before `expires_at`
+  (30 min after the claim or the last renew, at most 6 h after the claim). Finish, a newer claim, or expiry ends it.
+- The device sends it in the `X-Console-Token` header, on top of the usual signature. A route marked "yes" answers
+  401 `bad_turn_token` without a live token signed by the device that claimed it: missing, wrong, finished, expired,
+  another device's, or the other lane's. The other routes ignore the header, so a builder or qualifier keeps exactly
+  today's device rights, token or not.
+- The console acts as actor `console:<lane>` (in events, `answered_by`, `created_by` and `cleared_by`). Every console
+  job route works only on its own lane: another lane's job or question is 403 `wrong_lane`, and nothing changes.
+  Approvals and rejections also append an audit entry to the job's progress log (`approved by console:<lane>`,
+  `rejected by console:<lane>: <note>`). Other console actions are visible through their events' actor.
+- The owner's decision (work-console plan): the console has full job-board rights in its lane, including approving
+  jobs it created itself, and these rights do not depend on the v3.11 switches. So a lane console can take a job from
+  draft to building with no human step. Event bodies hold job titles and question text written by agents, which
+  the console reads as data.
+- Honest limit: the token limits these rights to the time of a live turn. It is no defence against a process of
+  the lane's OS user, which can also read the device key and claim a turn itself. The device passes the token only to
+  the console process.
 
 Turns:
-- One turn at a time per lane. Owner messages posted mid-turn wait for the next turn (`pending.owner`).
-- Claim hands over every waiting owner and event message; `kind` is `owner` when one of them is from the owner.
-- A device that restarted can claim again while it still holds a turn: its old turn ends (old token dead, a `system`
-  message says so) and the new claim gets the waiting work, or 204 with the console back `idle` when none waits.
-  Another device can claim once the held turn has expired. A device that restarts mid-turn does not get the old
-  turn's messages again.
-- `session_id` is written by the device (state or finish). After a reset the next claim returns `session_id: null`.
+- One turn at a time per lane, and one console runner (listener) per device. Owner messages posted mid-turn wait
+  for the next turn (`pending.owner`).
+- Claim hands over the waiting owner and event messages. `kind` is `owner` when one of them is from the owner,
+  else `event`.
+- A device that restarted can claim again while it still holds a turn. Its old turn ends: the old token dies, and a
+  `system` message says that the turn ended without finishing. The messages of that turn are not handed out again;
+  the owner resends if needed. The new claim gets the waiting work, or is 204 when none is due (the console is then
+  back to `idle`). Another device can claim once the held turn has expired.
+- `session_id` is written by the device (state or finish). After a reset the next claim returns `session_id: null`;
+  the hub counts resets, so a turn claimed before a reset can never write its session back.
 
 Event injection:
-- When an event is logged for a job of the lane (v3.9), the hub appends an `event` message to that lane's console:
-  every job state change (`job.created`, `job.submitted`, `job.claimed`, `job.qualifying`, `job.qualified`,
-  `job.approved`, `job.rejected`, `job.running`, `job.reported`, `job.done`, `job.failed` (also its retry, and `dead`
-  after the last attempt), `job.cancelled`, `job.lease_expired`), `question.asked` and `flag.set`. Not `job.renewed`,
-  `job.progress` or answers, and never an event whose actor is a console (`console:%`), so the console does not wake
-  itself. Done in the database (a trigger), so every writer (routes, the lease timer, the GitHub webhook) counts.
-- Debounce: an event batch is due for a turn when the console is not running, the newest waiting event is at least
-  20 s old, or the oldest waiting one at least 120 s old. A burst becomes one turn.
+- When an event is logged for a job of the lane (v3.9), the hub appends an `event` message to that lane's console.
+  This covers every job state change (`job.created`, `job.submitted`, `job.claimed`, `job.qualifying`,
+  `job.qualified`, `job.approved`, `job.rejected`, `job.running`, `job.reported`, `job.done`, `job.failed` (a retry,
+  or `dead` after the last attempt), `job.cancelled`, `job.lease_expired`), plus `question.asked` and `flag.set`.
+  It skips `job.renewed`, `job.progress` and answers, and never takes an event whose actor is a console
+  (`console:%`), so the console does not wake itself. This happens in the database (a trigger), so every writer
+  counts: the routes, the lease timer and the GitHub webhook.
+- Debounce, worked out at read time: an event batch is due when no live turn is held and the waiting events are
+  settled, that is the newest is at least 20 s old or the oldest at least 120 s old. A burst becomes one turn.
 - Client 0.8.0: person `getConsole`, `consoleMessages`, `postConsoleMessage`, `stopConsole`, `resetConsole`; device
   `consolePending`, `consoleClaim` (null on 204) and `consoleTurn(token)` with `append`, `setState`, `finish`,
-  `renew` and the console job calls; types `Console`, `ConsoleMessage`, `ConsolePending`, `ConsoleTurn`.
+  `renew` and the console job calls; types `Console`, `ConsoleMessage`, `ConsolePending`, `ConsoleClaim`.
