@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
-  consoleView, dueTurn, held, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, systemMessage, TURN_MAX_MS, TURN_MS,
+  consoleView, dueTurn, held, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -115,8 +115,9 @@ async function append(c: Ctx): Promise<Response> {
     const id = str(o.id, `messages[${i}].id`, { optional: true, max: 100 }) ?? null;
     // Only while the turn is still held; a repeated id of this turn is ignored (unique index).
     return db.prepare(
-      `INSERT OR IGNORE INTO console_messages (lane, role, kind, body, created_at, turn_id, client_id)
-       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)`,
+      `INSERT INTO console_messages (lane, role, kind, body, created_at, turn_id, client_id)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)
+       ON CONFLICT (turn_id, client_id) WHERE client_id IS NOT NULL DO NOTHING`,
     ).bind(t.lane, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
   });
   await db.batch(stmts);
@@ -154,9 +155,13 @@ async function finish(c: Ctx): Promise<Response> {
   const at = iso(c.now);
   // session_id is set before the turn columns are cleared (SET reads the old row, so turn_resets is still the turn's).
   await db.batch([
+    // The detail goes in first, and only while this turn is still held (a restart claim may have ended it).
+    ...(outcome === "error" && detail ? [db.prepare(
+      `INSERT INTO console_messages (lane, role, kind, body, created_at)
+       SELECT ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)`,
+    ).bind(t.lane, JSON.stringify({ text: detail }), at, t.lane, t.turn_id)] : []),
     db.prepare(`UPDATE consoles SET ${sess.set}, state = ?, ${NO_TURN}, updated_at = ? WHERE lane = ? AND turn_id = ?`)
       .bind(...sess.binds, outcome === "error" ? "error" : "idle", at, t.lane, t.turn_id),
-    ...(outcome === "error" && detail ? [systemMessage(db, t.lane, detail, c.now, "error")] : []),
   ]);
   return json(await consoleView(db, t.lane, c.now));
 }
