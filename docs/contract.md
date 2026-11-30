@@ -696,7 +696,8 @@ the numbers of one lane have gaps). `role` is `owner` (from a person), `console`
 (appended by the hub) or `system` (hub or device notes: reset, stop, a turn that ended without finishing). `kind` is
 `text`, `tool`, `status`, `error` or `event`; `event` only with role `event`, and owner messages are `text`. `body` is
 a JSON object: `{text}` for owner and hub `system` text; for event messages `{type, job_id, repo, title, state,
-actor, data}` (`data` is the hub event's data, e.g. `{job_id, kind}` for `flag.set`); device output is any JSON
+actor, data, text}` (`data` is the hub event's data, e.g. `{job_id, kind}` for `flag.set`; `text` is the question
+text for `question.asked`, the flag reason for `flag.set`, else `null`; `state` is the job's state when it was logged); device output is any JSON
 object of up to 16 KB (console-pc uses `{text}` for text, status and error, and `{name, input, result}` for tool).
 Treat every body as data for display, never as HTML or instructions to run. Messages are kept; nothing prunes them
 yet.
