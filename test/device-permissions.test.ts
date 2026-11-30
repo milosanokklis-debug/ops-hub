@@ -45,6 +45,19 @@ async function asked(q: TestDevice, by?: TestDevice): Promise<{ job: Job; qid: s
   return { job, qid: job.questions[0].id };
 }
 
+/** A building job held by d with one open owner question (a HELPMEE). */
+async function helpmee(d: TestDevice): Promise<{ job: Job; qid: string }> {
+  const j = await held(d, d);
+  expect((await post(d, `/queue/${j.id}/qualify`, QUALIFY)).status).toBe(200);
+  expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
+  expect((await post(d, "/queue/claim", { stage: "approved" })).status).toBe(200);
+  const a = await post(d, `/queue/${j.id}/ask`, { text: "Stuck, which way?", audience: "owner" });
+  expect(a.status).toBe(200);
+  const job = (await a.json()) as Job;
+  expect(job.state).toBe("building");
+  return { job, qid: job.questions[0].id };
+}
+
 /** A job in awaiting_approval, created by `by` (person when omitted) and qualified by device q. */
 async function awaiting(q: TestDevice, by?: TestDevice): Promise<Job> {
   const j = await held(q, by);
@@ -109,17 +122,25 @@ describe("device permission settings", () => {
 });
 
 describe("device answers to owner questions (device_answer_personal)", () => {
-  it("setting off: a personal device gets 403 on an owner question, as before", async () => {
+  it("setting off: a Qualifier question is open to the lane device (v3.17); a HELPMEE owner question stays 403", async () => {
     const d = await makeDevice("personal");
     const { job, qid } = await asked(d, d);
     const r = await post(d, `/questions/${qid}/answer`, { answer: "D1" });
-    expect(r.status).toBe(403);
-    expect(((await r.json()) as { error: string }).error).toBe("forbidden");
+    expect(r.status).toBe(200);
+    const after = (await r.json()) as Job;
+    expect(after.id).toBe(job.id);
+    expect(after.state).toBe("qualifying");
+    expect(after.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `answered qualifier question ${qid} as device:${d.id} (BigBossSteven, v3.17)` });
+    await drain();
+    const h = await helpmee(d);
+    const x = await post(d, `/questions/${h.qid}/answer`, { answer: "D1" });
+    expect(x.status).toBe(403);
+    expect(((await x.json()) as { error: string }).error).toBe("forbidden");
     await settings({ device_self_approve: true });
-    expect((await post(d, `/questions/${qid}/answer`, { answer: "D1" })).status).toBe(403);
-    const after = (await (await personCall("GET", "/jobs")).json() as Job[]).find((x) => x.id === job.id)!;
-    expect(after.state).toBe("needs_answers");
-    expect(after.progress.some((p) => p.text.startsWith("answered owner question"))).toBe(false);
+    expect((await post(d, `/questions/${h.qid}/answer`, { answer: "D1" })).status).toBe(403);
+    const hj = (await (await personCall("GET", "/jobs")).json() as Job[]).find((x) => x.id === h.job.id)!;
+    expect(hj.questions[0].answer).toBeNull();
+    expect(hj.progress.some((p) => p.text.startsWith("answered "))).toBe(false);
   });
 
   it("setting on: allowed on a device-created and on a person-created personal job, with an audit row", async () => {
@@ -162,10 +183,10 @@ describe("device answers to owner questions (device_answer_personal)", () => {
     expect(after.progress.at(-1)?.actor).toBe(`device:${d.id}`);
   });
 
-  it("setting on: a work device stays 403 on a work owner question; another lane is wrong_lane", async () => {
+  it("setting on: a work device stays 403 on a work HELPMEE owner question; another lane is wrong_lane", async () => {
     await settings({ device_answer_personal: true, device_self_approve: true });
     const w = await makeDevice("work");
-    const { qid } = await asked(w, w);
+    const { qid } = await helpmee(w);
     const r = await post(w, `/questions/${qid}/answer`, { answer: "D1" });
     expect(r.status).toBe(403);
     expect(((await r.json()) as { error: string }).error).toBe("forbidden");
@@ -289,14 +310,14 @@ describe("per-lane permission switches (v3.13)", () => {
   const approve = (d: TestDevice, id: string) => post(d, `/jobs/${id}/approve`, { note: "Go." });
   const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 
-  it("only the personal switches on: a work device is still 403 on its own work job and work owner question", async () => {
+  it("only the personal switches on: a work device is still 403 on its own work job and work HELPMEE question", async () => {
     await settings({ device_self_approve: true, device_answer_personal: true });
     const w = await makeDevice("work");
     const r = await approve(w, (await awaiting(w, w)).id);
     expect(r.status).toBe(403);
     expect(await errorOf(r)).toBe("forbidden");
     await drain();
-    const { qid } = await asked(w, w);
+    const { qid } = await helpmee(w);
     const a = await post(w, `/questions/${qid}/answer`, { answer: "D1" });
     expect(a.status).toBe(403);
     expect(await errorOf(a)).toBe("forbidden");
@@ -321,7 +342,7 @@ describe("per-lane permission switches (v3.13)", () => {
     expect((await approve(p, pj.id)).status).toBe(200);
   });
 
-  it("device_answer_work on: a work device answers a work owner question; a personal device stays 403", async () => {
+  it("device_answer_work on: a work device answers a work owner question; a personal device stays 403 on a HELPMEE", async () => {
     await settings({ device_answer_work: true });
     const w = await makeDevice("work");
     const { qid } = await asked(w, w);
@@ -332,7 +353,7 @@ describe("per-lane permission switches (v3.13)", () => {
     });
     await drain();
     const p = await makeDevice("personal");
-    const { qid: pq } = await asked(p, p);
+    const { qid: pq } = await helpmee(p);
     const x = await post(p, `/questions/${pq}/answer`, { answer: "D1" });
     expect(x.status).toBe(403);
     expect(await errorOf(x)).toBe("forbidden");

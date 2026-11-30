@@ -70,7 +70,7 @@ function taskCalls(send: Send) {
     cancelJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/cancel`, { note }),
     setFlag: (id: string, f: FlagInput) => send<Job>("POST", `/jobs/${seg(id)}/flags`, f),
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
-    /** A person answers any question; a device steven questions of its lane (v3.5), and owner questions of personal jobs as a personal device with device_answer_personal on (v3.11). */
+    /** A person answers any question; a device steven questions of its lane (v3.5), owner questions of its lane's jobs with the lane's device_answer switch on (v3.11, v3.13), and owner questions of its lane's needs_answers jobs (Qualifier questions, v3.17). */
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
     // v2
     taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
