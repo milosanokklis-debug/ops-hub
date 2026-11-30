@@ -4,7 +4,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
-import { badState, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, RUNNING, STAGES } from "./shared";
+import { badState, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -50,6 +50,7 @@ export function report(c: Ctx): Promise<Response> {
   const prSet = "pr_url = CASE WHEN ? THEN ? ELSE pr_url END";
   const prBinds = [pr !== undefined ? 1 : 0, pr ?? null];
   const fresh = iso(c.now + LEASE_MS);
+  const prs = (token: string) => recordPrs(c.env.DB, c.params[0], token, iso(c.now), [pr, ...(Array.isArray(b.pr_urls) ? b.pr_urls : [])]);
   return leaseOp(c, "job.reported", (cur) => {
     if (cur.flow === "v3") {
       // v3.3: running means building; only a building or review job changes state by report.
@@ -59,6 +60,7 @@ export function report(c: Ctx): Promise<Response> {
       return {
         set: ["note = ?", prSet, "state = COALESCE(?, state)", "lease_expires_at = CASE WHEN state = 'review' AND ? = 'building' THEN ? ELSE lease_expires_at END", ...(urls ? [urls.set] : [])].join(", "),
         binds: [note, ...prBinds, to, to, fresh, ...(urls?.binds ?? [])],
+        extra: prs,
       };
     }
     prUrlsParam(b, cur.flow);
@@ -70,7 +72,7 @@ export function report(c: Ctx): Promise<Response> {
       "state = CASE WHEN ? IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = jobs.id AND answer IS NULL) THEN ? ELSE state END",
       "lease_expires_at = CASE WHEN state = 'review' AND ? = 'running' THEN ? ELSE lease_expires_at END",
     ];
-    return { set: sets.join(", "), binds: [note, ...prBinds, state, state, state, fresh] };
+    return { set: sets.join(", "), binds: [note, ...prBinds, state, state, state, fresh], extra: prs };
   });
 }
 
@@ -95,7 +97,8 @@ export function complete(c: Ctx): Promise<Response> {
       sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE ? END", "claimed_by = NULL");
       binds.push(MAX_ATTEMPTS, retry);
     }
-    return { set: sets.join(", "), binds, extra: (token) => closeQuestions(c.env.DB, token, meta(c, "question.closed")) };
+    const prs = [pr, ...(urls ? (JSON.parse(urls.binds[0] as string) as string[]) : [])];
+    return { set: sets.join(", "), binds, extra: (token) => [...closeQuestions(c.env.DB, token, meta(c, "question.closed")), ...recordPrs(c.env.DB, c.params[0], token, iso(c.now), prs)] };
   });
 }
 
@@ -159,10 +162,11 @@ export function progress(c: Ctx): Promise<Response> {
       ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
     ];
     if (cur.state === "done") return { set: "state = state", binds: [], extra: insert };
+    const prs = [pr, ...(urls ? (JSON.parse(urls.binds[0] as string) as string[]) : [])];
     return {
       set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)" + (urls ? `, ${urls.set}` : ""),
       binds: [pr, session, branch, ...(urls?.binds ?? [])],
-      extra: insert,
+      extra: (token) => [...insert(token), ...recordPrs(db, id, token, iso(c.now), prs)],
     };
   }, true);
 }

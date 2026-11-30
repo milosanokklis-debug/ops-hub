@@ -39,7 +39,7 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
 
 const KEEP_MS = 30 * 24 * 3_600_000;
 
-/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github). */
+/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. */
 export async function processDeliveries(env: Env, nowMs: number): Promise<void> {
   const db = env.DB;
   const now = iso(nowMs);
@@ -77,6 +77,18 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
         ...closeQuestions(db, token, { ...m, type: "question.closed" }),
       );
       result = "merged";
+    }
+    // v3.18: the PR record (job_prs). Only urls a job already reported have a row; others change nothing.
+    if (d.event === "pull_request" && typeof url === "string") {
+      if (p.action === "closed" && p.pull_request?.merged === true) {
+        stmts.push(db.prepare("UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?), closed_at = COALESCE(closed_at, ?) WHERE url = ?").bind(now, now, url));
+      } else if (p.action === "closed") {
+        stmts.push(db.prepare("UPDATE job_prs SET state = 'closed', closed_at = ? WHERE url = ? AND state = 'open'").bind(now, url));
+        result = "closed";
+      } else if (p.action === "reopened" || p.action === "opened") {
+        stmts.push(db.prepare("UPDATE job_prs SET state = 'open', closed_at = NULL WHERE url = ? AND state = 'closed'").bind(url));
+        result = p.action;
+      }
     }
   } catch {
     result = "bad_payload";

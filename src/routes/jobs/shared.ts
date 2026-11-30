@@ -3,7 +3,7 @@ import type { Caller } from "../../auth";
 import { eventFor, newToken, type EventMeta } from "../../events";
 import { HttpError, json, notFound } from "../../http";
 import type { Ctx } from "../../router";
-import { prUrls } from "../../validate";
+import { PR_URL, prUrls } from "../../validate";
 import { wrongLane } from "../tasks";
 
 export const LEASE_MS = 10 * 60 * 1000;
@@ -194,4 +194,18 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
   ]);
   if (upd.results.length === 0) throw leaseLost();
   return json(await oneJob(db, id));
+}
+
+/**
+ * v3.18: statements that record each GitHub PR url of a job write in job_prs (opened_at = now), only when the job
+ * row carries `token` (the write went through). A url already recorded keeps its row; free-text pr_url is skipped.
+ */
+export function recordPrs(db: D1Database, id: string, token: string, now: string, urls: unknown[]): D1PreparedStatement[] {
+  const good = [...new Set(urls.filter((u): u is string => typeof u === "string" && PR_URL.test(u)))];
+  return good.map((u) =>
+    db.prepare(
+      `INSERT OR IGNORE INTO job_prs (url, job_id, repo, lane, opened_at, state)
+       SELECT ?, id, ?, lane, ?, 'open' FROM jobs WHERE id = ? AND wtoken = ?`,
+    ).bind(u, u.slice(19, u.indexOf("/pull/")), now, id, token),
+  );
 }

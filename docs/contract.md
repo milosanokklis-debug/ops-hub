@@ -20,8 +20,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/progress | The holder may also append to its `done` v3 job | v3.14 |
 | /consoles/*, /console/* | New: one lane console per lane (person routes, device turn routes, token-gated job-board routes) | v3.16 |
 | POST /questions/:id/answer | A device also answers an open owner question of its own lane's v3 job in `needs_answers` (a Qualifier question; BigBossSteven), with no setting, with an audit row | v3.17 |
+| /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 
-Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0), including the v3.12 device commands and the
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
@@ -806,3 +807,67 @@ and the question (audience `owner`) is open.
   job's question is 404. An owner question that is already answered is 422, as in v1 (the owner was first), even
   when the job has left `needs_answers`.
 - Leaving a question for the owner means doing nothing: it stays open, and no HELPMEE is raised.
+
+### v3.18 Usage windows, agent runs and PR record
+
+New routes only (migration `0010_usage_runs_prs.sql`); no old route, field or table changes. PUT/GET /usage (the
+lane flag) and POST /heartbeat are unchanged. Every new route is lane-scoped: a device writes and reads its own lane
+only (asking for the other lane with `?lane=` is 403 `wrong_lane`); a person reads either lane, or both when
+`lane` is not given. Bodies are checked with `onlyKeys` at every level, so any other key is 422 `bad_body`: only
+counts, roles, ids, times and the model name reach the hub, never a prompt, result text, transcript or path.
+
+`PUT /usage/windows` (device). What this PC's Claude account reports now.
+- Body `{windows: {five_hour?: Window, seven_day?: Window}, source: "stream"|"statusline", observed_at: ISO}`,
+  Window = `{pct: number 0..1000 | null, resets_at: Unix seconds | null, status: string(<=32) | null}`.
+- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing.
+  Returns the stored row (DeviceUsage).
+
+`GET /usage/windows?lane=` (device, person). `[{device_id, device_name, lane, windows, source, observed_at, updated_at}]`.
+
+`POST /runs` (device). An idempotent upsert of one agent run.
+- Body `{run_key, role, job_id?, started_at, ended_at?, outcome?, model?, input_tokens?, output_tokens?,
+  cache_read_tokens?, cache_write_tokens?, cost_usd?, num_turns?, duration_ms?}`.
+  - `run_key`: 1..100 of `A-Za-z0-9._:-`, unique per device (the controller uses the log file's base name).
+  - `role`: `qualifier`, `builder`, `steven`, `devops` or `console`. `outcome`: `done`, `error`, `killed`, `unknown`.
+  - `model`: printable ASCII, at most 64. Counts are integers >= 0 (any safe integer); `cost_usd` is a number >= 0,
+    the cost-equivalent (not billed).
+  - `job_id` (or null): a job of the device's lane (404 unknown, 403 other lane). The hub sets `repo` from the job,
+    and `device_id` and `lane` from the caller.
+- `UNIQUE(device_id, run_key)`: the start post and the end post are one row. A later post fills in the fields it
+  carries and never clears one, so a retried start post cannot reopen an ended run. Returns the run (AgentRun).
+- Rows are kept 30 days (the timer prunes by `started_at`).
+
+`GET /runs?lane=&since=&running=1&limit=` (device, person). Runs, newest `started_at` first, with `device_name`,
+`job_title` and `running`. `since` filters on `started_at`; `limit` 1..500 (default 50).
+- An open run (`ended_at` null) is `running` while its row or its device's last heartbeat is under 10 minutes old.
+  A stale open run is not running and reads `outcome: "unknown"` (a run killed while the listener was down).
+- `running=1` returns only running runs.
+
+`GET /runs/summary?lane=&days=1|7` (device, person; days default 1). Sums for runs that **ended** in the last 1 or 7
+days, done on the hub: `{lane, days, since, totals, by_role, by_job, by_repo}`. Each total is `{runs, input_tokens,
+output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns}`; `by_job` adds `job_id, title, repo`
+(top 20), `by_repo` adds `repo`. Lists are ordered by cost, then tokens.
+- Counting (the controller): tokens are the sum of `usage.*` over every `result` line of the run's log, and cost the
+  sum of `model_usage_since_last_result[*].costUSD`. `total_cost_usd` is session-cumulative (also across a resumed
+  session), so it is never summed. A run that never wrote a result line counts zero tokens.
+- Only runs from controllers with v3.18 count: there is no backfill (old logs do not say which role or job ran).
+
+PR record (`job_prs`, one row per PR url):
+- A row is created when the hub first sees a GitHub PR url (`https://github.com/owner/name/pull/N`) on a job write:
+  `pr_url` or `pr_urls` of `report`, `complete` or `progress`. `opened_at` is that time; `repo` comes from the url
+  (so each PR of a multi-repo job counts under its own repo); state `open`. A free-text `pr_url` is not recorded.
+- The GitHub webhook moves the state of rows that exist: `closed` with `merged: true` sets `merged` and
+  `merged_at`; `closed` without merge sets `closed` and `closed_at`; `reopened` (or `opened`) sets a closed row
+  back to `open`. A merged row never goes back. URLs no job reported are ignored. A merged PR still marks its job
+  done (v2.10).
+- The hub sees only repos whose webhook is set up. Rows of other repos stay `open`; readers may fall back to the
+  job's state (`job_state`).
+- Migration backfill from existing jobs: `opened_at` is the first progress entry naming the url, else the job's
+  `created_at`; a `done` job's PR counts as merged at the job's `updated_at` (best effort).
+
+`GET /prs?lane=&since=` (device, person). `[{url, job_id, job_title, job_state, repo, lane, opened_at, merged_at,
+closed_at, state}]`, PRs that opened, merged or closed since `since` (all when not given), newest first, at most 1000.
+
+Client 0.9.0: shared `getUsageWindows`, `listRuns`, `runSummary`, `listPrs`; device `putUsageWindows`, `postRun`;
+types `UsageWindow`, `UsageWindows`, `UsageWindowsInput`, `DeviceUsage`, `RunInput`, `AgentRun`, `RunFilter`,
+`RunTotals`, `RunSummary`, `JobPr`.

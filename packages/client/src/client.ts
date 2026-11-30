@@ -4,6 +4,7 @@ import type {
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
+  AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -94,6 +95,15 @@ function taskCalls(send: Send) {
     getConversation: (id: string) => send<ConversationMessage[]>("GET", `/conversations/${seg(id)}`),
     /** Appends a message (creating the conversation on first use) and returns it. */
     addMessage: (id: string, m: MessageInput) => send<ConversationMessage>("POST", `/conversations/${seg(id)}/messages`, m),
+    // v3.18 (a device always reads its own lane; asking for the other lane is 403)
+    /** Each PC's last 5-hour and 7-day usage windows. */
+    getUsageWindows: (q?: { lane?: Lane }) => send<DeviceUsage[]>("GET", withQuery("/usage/windows", q)),
+    /** Agent runs, newest first; running only with `running: true`. */
+    listRuns: (q?: RunFilter) => send<AgentRun[]>("GET", withQuery("/runs", q && { ...q, running: q.running === undefined ? undefined : q.running ? 1 : 0 })),
+    /** Token and cost totals by role, job and repo for runs that ended in the last 1 or 7 days. */
+    runSummary: (q: { lane?: Lane; days: 1 | 7 }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
+    /** The PR record: PRs that opened, merged or closed since `since` (all when not given). */
+    listPrs: (q?: { lane?: Lane; since?: string }) => send<JobPr[]>("GET", withQuery("/prs", q)),
   };
 }
 
@@ -136,6 +146,10 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
+    /** v3.18: this PC's usage windows; an older observed_at than the stored one changes nothing. */
+    putUsageWindows: (u: UsageWindowsInput) => send<DeviceUsage>("PUT", "/usage/windows", u),
+    /** v3.18: upserts one agent run (one row per run_key); counts only. */
+    postRun: (r: RunInput) => send<AgentRun>("POST", "/runs", r),
     /** v3.12: the oldest pending command of this device (now running), or null when there is none (204). */
     claimCommand: () => send<Command | null>("POST", "/commands/claim"),
     /** v3.12: the result of a claimed command; 409 when it is already done (count it delivered). */

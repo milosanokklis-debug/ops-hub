@@ -77,7 +77,7 @@ export function relatedRepos(v: unknown, primary: string): string[] {
   return out;
 }
 
-const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,9}$/;
+export const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,9}$/;
 
 /** A list of GitHub PR urls (at most 10), deduped. */
 export function prUrls(v: unknown): string[] {

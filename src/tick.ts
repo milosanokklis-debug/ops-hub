@@ -2,6 +2,7 @@
 import { processDeliveries } from "./github";
 import { sweepCommands } from "./routes/commands";
 import { expireLeases } from "./lease";
+import { pruneRuns } from "./routes/runs";
 import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
@@ -31,6 +32,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["github", () => processDeliveries(env, nowMs)],
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
+    ["runs", () => pruneRuns(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
   ]);

@@ -153,6 +153,86 @@ export type UsageStateValue = "ok" | "near_limit";
 export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane }
 export interface UsageState { lane: Lane; state: UsageStateValue; set_at: string; expires_at: string | null }
 
+// ---- v3.18: usage windows, agent runs (counts only) and the PR record ----
+
+export type UsageWindowName = "five_hour" | "seven_day";
+/** pct is 0..1000 (it can pass 100); resets_at is Unix seconds. */
+export interface UsageWindow { pct: number | null; resets_at: number | null; status: string | null }
+export type UsageWindows = Partial<Record<UsageWindowName, UsageWindow>>;
+export interface UsageWindowsInput { windows: UsageWindows; source: "stream" | "statusline"; observed_at: string }
+export interface DeviceUsage { device_id: string; device_name: string; lane: Lane; windows: UsageWindows; source: "stream" | "statusline"; observed_at: string; updated_at: string }
+
+export type RunRole = "qualifier" | "builder" | "steven" | "devops" | "console";
+export type RunOutcome = "done" | "error" | "killed" | "unknown";
+/** One agent run. Only these keys are accepted: never a prompt, result text, transcript or path. */
+export interface RunInput {
+  run_key: string;
+  role: RunRole;
+  job_id?: string | null;
+  started_at: string;
+  ended_at?: string | null;
+  outcome?: RunOutcome | null;
+  model?: string | null;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  /** Cost-equivalent in USD (not billed). */
+  cost_usd?: number;
+  num_turns?: number;
+  duration_ms?: number;
+}
+export interface AgentRun {
+  id: number;
+  device_id: string;
+  device_name: string;
+  lane: Lane;
+  run_key: string;
+  role: RunRole;
+  job_id: string | null;
+  job_title: string | null;
+  repo: string | null;
+  started_at: string;
+  ended_at: string | null;
+  /** An open run whose device went quiet (10 min) reads as unknown. */
+  outcome: RunOutcome | null;
+  running: boolean;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  cost_usd: number | null;
+  num_turns: number | null;
+  duration_ms: number | null;
+  updated_at: string;
+}
+export interface RunFilter { lane?: Lane; since?: string; running?: boolean; limit?: number }
+export interface RunTotals { runs: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; num_turns: number }
+export interface RunSummary {
+  lane: Lane | null;
+  days: 1 | 7;
+  since: string;
+  totals: RunTotals;
+  by_role: (RunTotals & { role: RunRole })[];
+  by_job: (RunTotals & { job_id: string; title: string | null; repo: string | null })[];
+  by_repo: (RunTotals & { repo: string })[];
+}
+export type PrState = "open" | "merged" | "closed";
+export interface JobPr {
+  url: string;
+  job_id: string;
+  job_title: string | null;
+  /** The job's state, for repos without the webhook (their rows stay open). */
+  job_state: string | null;
+  repo: string;
+  lane: Lane;
+  opened_at: string;
+  merged_at: string | null;
+  closed_at: string | null;
+  state: PrState;
+}
+
 export interface BlockInput { id: string; start_at: string; end_at: string; title: string; task_ids: string[]; job_id: string | null }
 export interface Block extends BlockInput { lane: Lane; checked_at: string | null }
 export interface CalendarEvent { start_at: string; end_at: string; title: string }
