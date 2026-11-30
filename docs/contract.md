@@ -770,13 +770,13 @@ Turns:
   the hub counts resets, so a turn claimed before a reset can never write its session back.
 
 Event injection:
-- When an event is logged for a job of the lane (v3.9), the hub appends an `event` message to that lane's console.
-  This covers every job state change (`job.created`, `job.submitted`, `job.claimed`, `job.qualifying`,
-  `job.qualified`, `job.approved`, `job.rejected`, `job.running`, `job.reported`, `job.done`, `job.failed` (a retry,
-  or `dead` after the last attempt), `job.cancelled`, `job.lease_expired`), plus `question.asked` and `flag.set`.
-  It skips `job.renewed`, `job.progress` and answers, and never takes an event whose actor is a console
-  (`console:%`), so the console does not wake itself. This happens in the database (a trigger), so every writer
-  counts: the routes, the lease timer and the GitHub webhook.
+- When an event is logged for a job of the lane (v3.9), the hub may append an `event` message to that lane's console.
+  Since migration 0010 (owner request, cost) only the qualification steps of jobs the console created itself
+  (`created_by` `console:<lane>`) count: `job.qualified` (a handoff waits for approval) and `question.asked` with
+  audience `owner`. Every other job event (state changes, Steven questions, flags) no longer wakes the console; the
+  owner asks it instead. It never takes an event whose actor is a console (`console:%`), so the console does not wake
+  itself. This happens in the database (a trigger), so every writer counts: the routes, the lease timer and the
+  GitHub webhook.
 - Debounce, worked out at read time: an event batch is due when no live turn is held and the waiting events are
   settled, that is the newest is at least 20 s old or the oldest at least 120 s old. A burst becomes one turn.
 - Client 0.8.0: person `getConsole`, `consoleMessages`, `postConsoleMessage`, `stopConsole`, `resetConsole`; device

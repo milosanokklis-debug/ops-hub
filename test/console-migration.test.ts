@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 const db = () => env.DB;
 let n = 0;
 
-async function job(lane: "personal" | "work"): Promise<string> {
+async function job(lane: "personal" | "work", createdBy: string | null = `console:${lane}`): Promise<string> {
   const id = `cm-job-${lane}-${++n}-${crypto.randomUUID().slice(0, 8)}`;
   const at = new Date().toISOString();
   await db().prepare(
-    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
-     VALUES (?, ?, 'owner/cm', ?, 'Console job', 'p', ?, 'building', 0, ?, ?, 'v3')`,
-  ).bind(id, lane, `src/${id}`, id, at, at).run();
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, created_by)
+     VALUES (?, ?, 'owner/cm', ?, 'Console job', 'p', ?, 'building', 0, ?, ?, 'v3', ?)`,
+  ).bind(id, lane, `src/${id}`, id, at, at, createdBy).run();
   return id;
 }
 
@@ -49,60 +49,67 @@ describe("migration 0009 (lane console)", () => {
     await expect(db().prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES ('work', 'owner', 'text', '[1]', ?)").bind(at).run()).rejects.toThrow();
   });
 
-  it("AC-2.2 real question and flag rows give the question text and flag reason; one multi-row event insert gives one message per job", async () => {
+  it("AC-2.2 (0010) an owner question on a console job gives the question text; a steven question or a flag gives nothing; one multi-row insert gives one message per job", async () => {
     const id = await job("work");
     const at = new Date().toISOString();
-    const qid = `q-real-${id}`;
+    const ask = async (qid: string, audience: string, text: string) => {
+      await db().prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, ?, ?, ?)").bind(qid, id, text, at, audience).run();
+      await event("question.asked", qid, { job_id: id });
+    };
+    await ask(`q-own-${id}`, "owner", "Which DB?");
+    await ask(`q-stv-${id}`, "steven", "Which port?");
     const fid = `f-real-${id}`;
-    await db().prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, ?, ?, 'steven')").bind(qid, id, "Which DB?", at).run();
     await db().prepare("INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) VALUES (?, ?, 'devops', 'CI is red', 'device:x', ?)").bind(fid, id, at).run();
-    await event("question.asked", qid, { job_id: id });
     await event("flag.set", fid, { job_id: id, kind: "devops" });
-    expect((await eventsFor(id)).map((m) => JSON.parse(m.body).text)).toEqual(["Which DB?", "CI is red"]);
+    expect((await eventsFor(id)).map((m) => JSON.parse(m.body).text)).toEqual(["Which DB?"]);
     const a = await job("work");
     const b = await job("work");
-    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, 'hub', 'job.lease_expired', id, '{}' FROM jobs WHERE id IN (?, ?)").bind(at, a, b).run();
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, 'hub', 'job.qualified', id, '{}' FROM jobs WHERE id IN (?, ?)").bind(at, a, b).run();
     expect((await eventsFor(a)).length).toBe(1);
     expect((await eventsFor(b)).length).toBe(1);
   });
 
-  it("AC-2.2 every job state-change type is injected, only into the job's lane, and last_event_at never moves back", async () => {
+  it("AC-2.2 (0010) of a console job only job.qualified is injected, only into the job's lane, and last_event_at never moves back", async () => {
     const id = await job("work");
     const types = ["job.created", "job.submitted", "job.claimed", "job.qualifying", "job.qualified", "job.approved", "job.rejected",
       "job.running", "job.reported", "job.done", "job.failed", "job.cancelled", "job.lease_expired"];
     for (const t of types) await event(t, id, {});
     const msgs = await eventsFor(id);
-    expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(types);
+    expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(["job.qualified"]);
     expect(msgs.every((m) => m.lane === "work")).toBe(true);
     const late = "2999-01-01T00:00:00.000Z";
-    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'hub', 'job.done', ?, '{}')").bind(late, id).run();
-    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES ('2000-01-01T00:00:00.000Z', 'hub', 'job.done', ?, '{}')").bind(id).run();
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'hub', 'job.qualified', ?, '{}')").bind(late, id).run();
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES ('2000-01-01T00:00:00.000Z', 'hub', 'job.qualified', ?, '{}')").bind(id).run();
     expect((await consoleRow("work"))?.last_event_at).toBe(late);
     await db().prepare("UPDATE consoles SET last_event_at = NULL WHERE lane = 'work'").run();
   });
 
-  it("AC-2.2 a job.done, question.asked or flag.set of a work job appends a work event message and marks the work console", async () => {
+  it("AC-2.2 (0010) job.qualified and an owner question of a console work job mark only the work console; jobs not made by a console append nothing", async () => {
     const id = await job("work");
-    await event("job.done", id, { state: "done", attempts: 0 });
+    await event("job.qualified", id, { state: "awaiting_approval", attempts: 0 });
     await event("question.asked", `q-${id}`, { job_id: id });
-    await event("flag.set", `f-${id}`, { job_id: id, kind: "stalled" });
     const msgs = await eventsFor(id);
-    expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(["job.done", "question.asked", "flag.set"]);
+    expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(["job.qualified", "question.asked"]);
     for (const m of msgs) expect([m.lane, m.role, m.kind]).toEqual(["work", "event", "event"]);
-    const body = JSON.parse(msgs[0].body);
-    expect(body).toMatchObject({ job_id: id, repo: "owner/cm", title: "Console job", actor: "device:x" });
+    expect(JSON.parse(msgs[0].body)).toMatchObject({ job_id: id, repo: "owner/cm", title: "Console job", actor: "device:x" });
     const w = await consoleRow("work");
     expect(w?.first_event_at).toBeTruthy();
     expect(w?.last_event_at).toBeTruthy();
-    const p = await consoleRow("personal");
-    expect(p?.last_event_at).toBeNull();
+    expect((await consoleRow("personal"))?.last_event_at).toBeNull();
+    for (const by of [null, "person:owner", "device:x"]) {
+      const other = await job("personal", by);
+      await event("job.qualified", other, {});
+      await event("question.asked", `q-${other}`, { job_id: other });
+      expect(await eventsFor(other)).toEqual([]);
+    }
+    expect((await consoleRow("personal"))?.last_event_at).toBeNull();
   });
 
   it("AC-2.3 job.renewed, job.progress and console-actor events append nothing", async () => {
     const id = await job("personal");
     await event("job.renewed", id, { state: "building", attempts: 0 });
     await event("job.progress", id, { state: "building", attempts: 0 });
-    await event("job.done", id, { state: "done", attempts: 0 }, "console:personal");
+    await event("job.qualified", id, { state: "awaiting_approval", attempts: 0 }, "console:personal");
     await event("flag.set", `f-${id}`, { job_id: id, kind: "devops" }, "console:personal");
     expect(await eventsFor(id)).toEqual([]);
     expect((await consoleRow("personal"))?.last_event_at).toBeNull();

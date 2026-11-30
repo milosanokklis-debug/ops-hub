@@ -24,13 +24,13 @@ async function workJob(): Promise<string> {
   const id = `ct-job-${++n}-${crypto.randomUUID().slice(0, 8)}`;
   const at = new Date().toISOString();
   await env.DB.prepare(
-    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
-     VALUES (?, 'work', 'owner/ct', ?, 'Turn job', 'p', ?, 'building', 0, ?, ?, 'v3')`,
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, created_by)
+     VALUES (?, 'work', 'owner/ct', ?, 'Turn job', 'p', ?, 'building', 0, ?, ?, 'v3', 'console:work')`,
   ).bind(id, `src/${id}`, id, at, at).run();
   return id;
 }
 const eventAt = (jobId: string, msAgo: number) =>
-  env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.done', ?, '{}')")
+  env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.qualified', ?, '{}')")
     .bind(new Date(Date.now() - msAgo).toISOString(), jobId).run();
 
 let w: TestDevice;
@@ -171,7 +171,7 @@ describe("device console turns (v3.16)", () => {
     expect((await pending(p)).turn).toBeNull();
     const c = (await claim(w))!;
     expect(c.kind).toBe("event");
-    expect(c.messages.map((m) => [m.role, m.body.type])).toEqual([["event", "job.done"]]);
+    expect(c.messages.map((m) => [m.role, m.body.type])).toEqual([["event", "job.qualified"]]);
     await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token);
     await eventAt(job, 130_000);
     await eventAt(job, 0);
