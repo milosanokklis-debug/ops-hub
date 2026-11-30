@@ -1,0 +1,186 @@
+/** Contract v3.16 device routes: the lane's device polls, claims a turn, streams its output and finishes it. */
+import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
+import { iso } from "../time";
+import { HttpError, json } from "../http";
+import { jsonBody, type Ctx, type Route } from "../router";
+import { oneOf, onlyKeys, str } from "../validate";
+import { deviceId } from "./jobs/shared";
+import {
+  consoleView, dueTurn, held, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
+  type ConsoleRow, type MessageRow,
+} from "./console-shared";
+
+const bad = (detail: string) => new HttpError(422, "bad_body", detail);
+const MAX_CLAIM = 200;
+const MAX_BATCH = 100;
+const MAX_BODY = 16 * 1024;
+
+/**
+ * The console row of the turn the request's X-Console-Token names: the device's lane, signed by the device that
+ * claimed it, held and not expired. 401 bad_turn_token otherwise.
+ */
+export async function liveTurn(c: Ctx): Promise<ConsoleRow> {
+  const token = c.caller.turnToken;
+  if (!token || !c.caller.deviceId || !c.caller.lane) throw badTurnToken();
+  const row = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND turn_token_hash = ? AND turn_device_id = ? AND turn_expires_at > ?")
+    .bind(c.caller.lane, await hashTurnToken(token), c.caller.deviceId, iso(c.now)).first<ConsoleRow>();
+  if (!row) throw badTurnToken();
+  return row;
+}
+
+const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stopping";
+
+async function pending(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const r = await loadConsole(c.env.DB, c.caller.lane!);
+  return json({ state: stateOf(r, c.now), turn: dueTurn(r, c.now), stop: stopOf(r, c.now), turn_id: held(r, c.now) ? r.turn_id : null, holder: held(r, c.now) ? r.turn_device_id : null });
+}
+
+/** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
+const remainder = (seq: string) => `
+  owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'owner'),
+  first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
+  last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
+  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event')`;
+const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_token_hash = NULL, turn_claimed_at = NULL, turn_expires_at = NULL, turn_resets = NULL, status = NULL";
+
+async function claim(c: Ctx): Promise<Response> {
+  onlyKeys(jsonBody(c), []);
+  const db = c.env.DB;
+  const lane = c.caller.lane!;
+  const me = deviceId(c.caller);
+  const cur = await loadConsole(db, lane);
+  const mine = !!cur.turn_id && cur.turn_device_id === me;
+  // Another device's live turn blocks; the claiming device's own turn (a restart) or an expired one is ended.
+  if (held(cur, c.now) && !mine) return new Response(null, { status: 204 });
+  // The note on an ended turn is written only when the console no longer holds it (this claim's update won).
+  const ended = (newTurn: string | null) => cur.turn_id ? [db.prepare(
+    `INSERT INTO console_messages (lane, role, kind, body, created_at)
+     SELECT ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id IS ?)`,
+  ).bind(lane, JSON.stringify({ text: "The previous turn ended without finishing; its messages were not answered." }), iso(c.now), lane, newTurn)] : [];
+  const same = "lane = ?2 AND consumed_seq = ?3 AND COALESCE(turn_id, '') = ?4";
+  const sameBinds = [lane, cur.consumed_seq, cur.turn_id ?? ""];
+  const idleCur = { ...cur, turn_id: null, turn_expires_at: null };
+  const kindDue = dueTurn(idleCur, c.now);
+  const { results: msgs } = kindDue
+    ? await db.prepare(`SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND seq > ? AND role IN ('owner', 'event') ORDER BY seq LIMIT ?`)
+      .bind(lane, cur.consumed_seq, MAX_CLAIM).all<MessageRow>()
+    : { results: [] as MessageRow[] };
+  if (msgs.length === 0) {
+    // Nothing to hand out: the waiting flags are recomputed (so pending stops offering a turn), and a restarted
+    // device's own turn ends with the console idle again.
+    await db.batch([
+      db.prepare(`UPDATE consoles SET ${remainder("?5")}${mine ? `, ${NO_TURN}, state = 'idle'` : ""}, updated_at = ?1 WHERE ${same}`)
+        .bind(iso(c.now), ...sameBinds, cur.consumed_seq),
+      ...(mine ? ended(null) : []),
+    ]);
+    return new Response(null, { status: 204 });
+  }
+  const upto = msgs[msgs.length - 1].seq;
+  const kind = msgs.some((m) => m.role === "owner") ? "owner" : "event";
+  const token = newTurnToken();
+  const turnId = crypto.randomUUID();
+  const at = iso(c.now);
+  const expires = iso(c.now + TURN_MS);
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE consoles SET state = 'running', turn_id = ?5, turn_kind = ?6, turn_device_id = ?7, turn_token_hash = ?8, turn_claimed_at = ?9,
+         turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
+       WHERE ${same} RETURNING session_id`,
+    ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, kind, me, await hashTurnToken(token), at, expires),
+    ...ended(turnId),
+  ]);
+  const got = (upd.results as { session_id: string | null }[])[0];
+  // Lost a race with another claim or a stop: nothing was handed out.
+  if (!got) return new Response(null, { status: 204 });
+  return json({ turn_id: turnId, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
+}
+
+async function append(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["messages"]);
+  if (!Array.isArray(b.messages) || b.messages.length < 1 || b.messages.length > MAX_BATCH) throw bad(`messages must be an array of 1 to ${MAX_BATCH}`);
+  const db = c.env.DB;
+  const at = iso(c.now);
+  const stmts = b.messages.map((m: unknown, i: number) => {
+    if (!m || typeof m !== "object" || Array.isArray(m)) throw bad(`messages[${i}] must be an object`);
+    const o = m as Record<string, unknown>;
+    onlyKeys(o, ["kind", "body", "role", "id"]);
+    const kind = oneOf(o.kind, `messages[${i}].kind`, ["text", "tool", "status", "error"] as const);
+    const role = o.role === undefined ? "console" : oneOf(o.role, `messages[${i}].role`, ["console", "system"] as const);
+    if (!o.body || typeof o.body !== "object" || Array.isArray(o.body)) throw bad(`messages[${i}].body must be a JSON object`);
+    const body = JSON.stringify(o.body);
+    if (new TextEncoder().encode(body).length > MAX_BODY) throw bad(`messages[${i}].body is over 16 KB`);
+    const id = str(o.id, `messages[${i}].id`, { optional: true, max: 100 }) ?? null;
+    // Only while the turn is still held; a repeated id of this turn is ignored (unique index).
+    return db.prepare(
+      `INSERT INTO console_messages (lane, role, kind, body, created_at, turn_id, client_id)
+       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)
+       ON CONFLICT (turn_id, client_id) WHERE client_id IS NOT NULL DO NOTHING`,
+    ).bind(t.lane, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
+  });
+  await db.batch(stmts);
+  const r = await loadConsole(db, t.lane);
+  return json({ last_seq: await lastSeq(db, t.lane), state: stateOf(r, c.now), stop: stopOf(r, c.now) });
+}
+
+/** SET part for an optional session_id: written only when no reset happened since the claim. */
+function sessionSet(b: Record<string, unknown>): { set: string; binds: unknown[] } {
+  const s = str(b.session_id, "session_id", { optional: true, nullable: true, max: 500 });
+  return { set: "session_id = CASE WHEN ? AND resets = turn_resets THEN ? ELSE session_id END", binds: [s !== undefined ? 1 : 0, s ?? null] };
+}
+
+async function setState(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["session_id", "status"]);
+  const sess = sessionSet(b);
+  const status = str(b.status, "status", { optional: true, nullable: true, max: 200 });
+  const db = c.env.DB;
+  await db.prepare(`UPDATE consoles SET ${sess.set}, status = CASE WHEN ? THEN ? ELSE status END, updated_at = ? WHERE lane = ? AND turn_id = ?`)
+    .bind(...sess.binds, status !== undefined ? 1 : 0, status ?? null, iso(c.now), t.lane, t.turn_id).run();
+  const r = await loadConsole(db, t.lane);
+  return json({ state: stateOf(r, c.now), stop: stopOf(r, c.now) });
+}
+
+async function finish(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["outcome", "session_id", "detail"]);
+  const outcome = oneOf(b.outcome, "outcome", ["done", "error", "stopped"] as const);
+  const sess = sessionSet(b);
+  const detail = str(b.detail, "detail", { optional: true, nullable: true, max: 2000 }) ?? null;
+  const db = c.env.DB;
+  const at = iso(c.now);
+  // session_id is set before the turn columns are cleared (SET reads the old row, so turn_resets is still the turn's).
+  await db.batch([
+    // The detail goes in first, and only while this turn is still held (a restart claim may have ended it).
+    ...(outcome === "error" && detail ? [db.prepare(
+      `INSERT INTO console_messages (lane, role, kind, body, created_at)
+       SELECT ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)`,
+    ).bind(t.lane, JSON.stringify({ text: detail }), at, t.lane, t.turn_id)] : []),
+    db.prepare(`UPDATE consoles SET ${sess.set}, state = ?, ${NO_TURN}, updated_at = ? WHERE lane = ? AND turn_id = ?`)
+      .bind(...sess.binds, outcome === "error" ? "error" : "idle", at, t.lane, t.turn_id),
+  ]);
+  return json(await consoleView(db, t.lane, c.now));
+}
+
+async function renew(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  onlyKeys(jsonBody(c), []);
+  const expires = iso(Math.min(c.now + TURN_MS, Date.parse(t.turn_claimed_at!) + TURN_MAX_MS));
+  const db = c.env.DB;
+  await db.prepare("UPDATE consoles SET turn_expires_at = ?, updated_at = ? WHERE lane = ? AND turn_id = ?").bind(expires, iso(c.now), t.lane, t.turn_id).run();
+  const r = await loadConsole(db, t.lane);
+  return json({ expires_at: r.turn_expires_at, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
+}
+
+export const consoleTurnRoutes: Route[] = [
+  { method: "GET", pattern: /^\/console\/pending$/, bases: ["device"], handler: pending },
+  { method: "POST", pattern: /^\/console\/claim$/, bases: ["device"], handler: claim },
+  { method: "POST", pattern: /^\/console\/messages$/, bases: ["device"], handler: append },
+  { method: "POST", pattern: /^\/console\/state$/, bases: ["device"], handler: setState },
+  { method: "POST", pattern: /^\/console\/finish$/, bases: ["device"], handler: finish },
+  { method: "POST", pattern: /^\/console\/renew$/, bases: ["device"], handler: renew },
+];

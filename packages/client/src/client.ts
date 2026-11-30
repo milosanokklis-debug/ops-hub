@@ -1,5 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
+  Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
@@ -109,14 +110,15 @@ export function deviceClient(o: DeviceClientOptions) {
   const base = o.baseUrl.replace(/\/+$/, "");
   const f = o.fetch ?? fetch;
   let key: Promise<CryptoKey> | undefined;
-  const send: Send = async (method, path, body) => {
+  const sender = (extra?: Record<string, string>): Send => async (method, path, body) => {
     key ??= typeof o.privateKey === "string" ? importPrivateKey(o.privateKey) : Promise.resolve(o.privateKey);
     const full = `/d/v1${path}`;
     const text = body === undefined ? "" : JSON.stringify(body);
-    const headers = await signRequest({ deviceId: o.deviceId, privateKey: await key, method, path: full, body: text });
+    const headers: Record<string, string> = { ...(await signRequest({ deviceId: o.deviceId, privateKey: await key, method, path: full, body: text })), ...extra };
     if (body !== undefined) headers["content-type"] = "application/json";
     return parse(await f(base + full, { method, headers, body: body === undefined ? undefined : text }));
   };
+  const send = sender();
   return {
     ...taskCalls(send),
     /**
@@ -140,6 +142,35 @@ export function deviceClient(o: DeviceClientOptions) {
     commandResult: (id: string, r: UpdateResult) => send<Command>("POST", `/commands/${seg(id)}/result`, r),
     /** v3.12: the result of a timer or manual run (command_id null). */
     postUpdate: (r: UpdateResult) => send<{ ok: true; received_at: string }>("POST", "/updates", r),
+    // v3.16 lane console (the device's own lane)
+    /** Cheap poll (about every 2 s): whether a claim would get work now, and whether to stop the running turn. */
+    consolePending: () => send<ConsolePending>("GET", "/console/pending"),
+    /** Claims the next turn: its token, the session to resume and the waiting messages; null on 204. */
+    consoleClaim: () => send<ConsoleClaim | null>("POST", "/console/claim", {}),
+    /** Calls of one claimed turn; each sends the turn token in X-Console-Token on top of the signature. */
+    consoleTurn: (token: string) => {
+      const t = sender({ "X-Console-Token": token });
+      const job = (id: string) => `/console/jobs/${seg(id)}`;
+      return {
+        append: (messages: ConsoleMessageInput[]) => t<ConsoleAppendResult>("POST", "/console/messages", { messages }),
+        setState: (s: ConsoleStateInput) => t<{ state: Console["state"]; stop: boolean }>("POST", "/console/state", s),
+        finish: (f: ConsoleFinishInput) => t<Console>("POST", "/console/finish", f),
+        renew: () => t<{ expires_at: string; state: Console["state"]; stop: boolean }>("POST", "/console/renew", {}),
+        listJobs: (q?: JobFilter & { fields?: "summary"; limit?: number; cursor?: string }) => t<Job[]>("GET", withQuery("/console/jobs", q as Query)),
+        getJob: (id: string) => t<Job>("GET", job(id)),
+        /** A v3 draft in the console's lane, created_by console:<lane>. */
+        createJob: (j: JobInput) => t<Job>("POST", "/console/jobs", j),
+        submitJob: (id: string) => t<Job>("POST", `${job(id)}/submit`, {}),
+        /** Any awaiting_approval job of the lane; no Setting needed. */
+        approveJob: (id: string, note?: string) => t<Job>("POST", `${job(id)}/approve`, note === undefined ? {} : { note }),
+        rejectJob: (id: string, note: string) => t<Job>("POST", `${job(id)}/reject`, { note }),
+        cancelJob: (id: string, note?: string) => t<Job>("POST", `${job(id)}/cancel`, note === undefined ? {} : { note }),
+        setFlag: (id: string, fl: FlagInput) => t<Job>("POST", `${job(id)}/flags`, fl),
+        clearFlag: (id: string, kind: FlagKind) => t<Job>("POST", `${job(id)}/flags/${seg(kind)}/clear`, {}),
+        /** Any open question (owner or steven) of the job. */
+        answerQuestion: (jobId: string, questionId: string, answer: string) => t<Job>("POST", `${job(jobId)}/questions/${seg(questionId)}/answer`, { answer }),
+      };
+    },
   };
 }
 
@@ -174,6 +205,13 @@ export function personClient(o: PersonClientOptions) {
     /** v3.12: timer and manual update runs, newest first (at most 100). */
     listUpdates: (q?: { since?: string; lane?: Lane; device?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
+    // v3.16 lane console (a person drives both lanes)
+    getConsole: (lane: Lane) => send<Console>("GET", `/consoles/${lane}`),
+    /** after: read forward from a seq; before: read back in history; default the latest 200, oldest first. */
+    consoleMessages: (lane: Lane, q?: ConsoleMessagesQuery) => send<ConsoleMessage[]>("GET", withQuery(`/consoles/${lane}/messages`, q as Query)),
+    postConsoleMessage: (lane: Lane, text: string) => send<ConsoleMessage>("POST", `/consoles/${lane}/messages`, { text }),
+    stopConsole: (lane: Lane) => send<Console>("POST", `/consoles/${lane}/stop`, {}),
+    resetConsole: (lane: Lane) => send<Console>("POST", `/consoles/${lane}/reset`, {}),
   };
 }
 

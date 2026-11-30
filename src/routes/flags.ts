@@ -10,7 +10,7 @@ async function v3Job(c: Ctx, id: string) {
   if (cur.flow !== "v3") throw badState("flags are for v3 jobs");
 }
 
-async function set(c: Ctx): Promise<Response> {
+export async function set(c: Ctx): Promise<Response> {
   const [id] = c.params;
   const b = jsonBody(c);
   onlyKeys(b, ["kind", "reason"]);
@@ -21,7 +21,7 @@ async function set(c: Ctx): Promise<Response> {
   return json(await oneJob(c.env.DB, id));
 }
 
-async function clear(c: Ctx): Promise<Response> {
+export async function clear(c: Ctx): Promise<Response> {
   const [id, k] = c.params;
   onlyKeys(jsonBody(c), []);
   const kind = oneOf(k, "kind", FLAG_KINDS);

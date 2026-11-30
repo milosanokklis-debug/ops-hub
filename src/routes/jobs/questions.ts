@@ -70,6 +70,8 @@ export async function answer(c: Ctx): Promise<Response> {
       audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
     }
   }
+  // v3.16: any other caller with a lane (MCP, the lane console) answers only questions of its own lane.
+  if (c.caller.lane && q.lane !== c.caller.lane) throw wrongLane();
   const qtoken = newToken();
   const jtoken = newToken();
   const v3token = newToken();

@@ -17,6 +17,10 @@ export interface Caller {
   /** The device's lane; null for a person (sees both lanes). */
   lane: Lane | null;
   deviceId?: string;
+  /** v3.16: the X-Console-Token header a device sent; only the console turn and /console/jobs routes read it. */
+  turnToken?: string;
+  /** v3.16: a lane console acting inside a live turn (actor console:<lane>, no device id). */
+  console?: boolean;
 }
 
 const MAX_SKEW_SEC = 60;
@@ -37,7 +41,8 @@ export async function authenticateDevice(request: Request, env: Env, body: Uint8
   const url = new URL(request.url);
   const msg = await canonicalString(request.method, url.pathname + url.search, ts, body);
   if (!(await verifySignature(device.public_key, sig, msg))) throw badProof("bad device signature");
-  return { kind: "device", actor: `device:${device.id}`, lane: device.lane, deviceId: device.id };
+  const turnToken = request.headers.get("X-Console-Token") ?? undefined;
+  return { kind: "device", actor: `device:${device.id}`, lane: device.lane, deviceId: device.id, turnToken };
 }
 
 let keyGetter: JWTVerifyGetKey | null = null;
@@ -78,3 +83,18 @@ export async function authenticatePerson(request: Request, env: Env): Promise<Ca
   if (typeof payload.common_name === "string" && payload.common_name) return { kind: "person", actor: `service:${payload.common_name}`, lane: null };
   throw badProof("Access token has neither email nor common_name");
 }
+
+// ---- Contract v3.16: console turn tokens ----
+
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** A new turn token: 32 random bytes, base64url (43 characters). */
+export const newTurnToken = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
+/** SHA-256 hex of a turn token; the hub stores only this. */
+export async function hashTurnToken(token: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export const badTurnToken = () => new HttpError(401, "bad_turn_token", "a live console turn token of this device is required (X-Console-Token)");
