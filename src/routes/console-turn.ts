@@ -33,15 +33,15 @@ const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stop
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const r = await loadConsole(c.env.DB, c.caller.lane!);
-  return json({ state: stateOf(r, c.now), turn: dueTurn(r, c.now), stop: stopOf(r, c.now), turn_id: r.turn_id, holder: r.turn_id ? r.turn_device_id : null });
+  return json({ state: stateOf(r, c.now), turn: dueTurn(r, c.now), stop: stopOf(r, c.now), turn_id: held(r, c.now) ? r.turn_id : null, holder: held(r, c.now) ? r.turn_device_id : null });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
-const REMAINDER = `
-  owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ?1 AND role = 'owner'),
-  first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ?1 AND role = 'event'),
-  last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ?1 AND role = 'event'),
-  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ?1 AND role = 'event')`;
+const remainder = (seq: string) => `
+  owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'owner'),
+  first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
+  last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
+  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event')`;
 const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_token_hash = NULL, turn_claimed_at = NULL, turn_expires_at = NULL, turn_resets = NULL, status = NULL";
 
 async function claim(c: Ctx): Promise<Response> {
@@ -70,7 +70,7 @@ async function claim(c: Ctx): Promise<Response> {
     // Nothing to hand out: the waiting flags are recomputed (so pending stops offering a turn), and a restarted
     // device's own turn ends with the console idle again.
     await db.batch([
-      db.prepare(`UPDATE consoles SET ${REMAINDER.replace(/\?1/g, "?5")}${mine ? `, ${NO_TURN}, state = 'idle'` : ""}, updated_at = ?1 WHERE ${same}`)
+      db.prepare(`UPDATE consoles SET ${remainder("?5")}${mine ? `, ${NO_TURN}, state = 'idle'` : ""}, updated_at = ?1 WHERE ${same}`)
         .bind(iso(c.now), ...sameBinds, cur.consumed_seq),
       ...(mine ? ended(null) : []),
     ]);
@@ -85,7 +85,7 @@ async function claim(c: Ctx): Promise<Response> {
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE consoles SET state = 'running', turn_id = ?5, turn_kind = ?6, turn_device_id = ?7, turn_token_hash = ?8, turn_claimed_at = ?9,
-         turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${REMAINDER}
+         turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
        WHERE ${same} RETURNING session_id`,
     ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, kind, me, await hashTurnToken(token), at, expires),
     ...ended(turnId),

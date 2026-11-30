@@ -3,7 +3,7 @@ import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { onlyKeys, reqStr } from "../validate";
-import { CONSUME_ALL, consoleView, dueTurn, held, loadConsole, MSG_COLS, shapeMessage, systemMessage, type MessageRow } from "./console-shared";
+import { CONSUME_ALL, consoleView, held, loadConsole, MSG_COLS, shapeMessage, systemMessage, type MessageRow } from "./console-shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
 
@@ -57,7 +57,7 @@ async function stop(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const cur = await loadConsole(db, lane);
   const running = held(cur, c.now) && cur.state === "running";
-  const waiting = !!cur.owner_waiting_at || cur.events_waiting > 0 || !!dueTurn(cur, c.now);
+  const waiting = !!cur.owner_waiting_at || cur.events_waiting > 0;
   if (running || waiting) {
     const at = iso(c.now);
     await db.batch([

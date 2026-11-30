@@ -718,7 +718,7 @@ Errors have the usual `{error, detail}` shape.
 
 | Method and path | Token | Body | Effect |
 |---|---|---|---|
-| GET /console/pending | | | Cheap (one row read, no write); poll it about every 2 s. 200 `{state, turn: "owner" \| "event" \| null, stop, turn_id, holder}`. `turn` says a claim would get work now (always `null` while another live turn is held). `stop` is true while `stopping`. `turn_id` and `holder` (a device id) name the held turn, or are `null` |
+| GET /console/pending | | | Cheap (one row read, no write); poll it about every 2 s. 200 `{state, turn: "owner" \| "event" \| null, stop, turn_id, holder}`. `turn` says a claim would get work now (always `null` while another live turn is held). `stop` is true while `stopping`. `turn_id` and `holder` (a device id) name the held turn (not an expired one), or are `null` |
 | POST /console/claim | | {} | 200 `{turn_id, token, expires_at, kind, session_id, messages}`: the new turn, its token, the session to resume (`null`: new session) and the waiting owner and event messages, oldest first, at most 200 (the rest stay pending for the next turn). The console becomes `running`. 204 when no work is due or another device holds a live turn |
 | POST /console/messages | yes | {messages: [{kind, body, role?, id?}]} | Appends 1 to 100 messages. `role` is `console` (default) or `system`; `kind` is `text`, `tool`, `status` or `error`. `id` (up to 100 chars) is the device's own id for the message: a repeated id within the same turn is not stored again, so a retried batch is safe. 200 `{last_seq, state, stop}` |
 | POST /console/state | yes | {session_id?, status?} | Sets `session_id` (ignored when there was a reset after the claim) and the `status` line (up to 200 chars, `null` clears). 200 `{state, stop}` |
@@ -743,6 +743,8 @@ Turn token:
   401 `bad_turn_token` without a live token signed by the device that claimed it: missing, wrong, finished, expired,
   another device's, or the other lane's. The other routes ignore the header, so a builder or qualifier keeps exactly
   today's device rights, token or not.
+- While the turn is `stopping`, its token still appends, sets state, renews and finishes, but the /console/jobs
+  routes answer 409 `bad_state`.
 - The console acts as actor `console:<lane>` (in events, `answered_by`, `created_by` and `cleared_by`). Every console
   job route works only on its own lane: another lane's job or question is 403 `wrong_lane`, and nothing changes.
   Approvals and rejections also append an audit entry to the job's progress log (`approved by console:<lane>`,

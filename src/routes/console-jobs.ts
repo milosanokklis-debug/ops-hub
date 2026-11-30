@@ -3,7 +3,7 @@
  * runs the matching job route as the console (actor console:<lane>, the turn's lane, no device id). Every route
  * with a job id checks the lane first, so another lane's job is 403 wrong_lane before anything runs.
  */
-import { notFound } from "../http";
+import { HttpError, notFound } from "../http";
 import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
@@ -18,6 +18,8 @@ type Handler = (c: Ctx) => Promise<Response>;
 
 async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
+  // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
+  if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
   return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true } };
 }
 

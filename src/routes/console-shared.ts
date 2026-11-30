@@ -68,9 +68,9 @@ export const MSG_COLS = "seq, lane, role, kind, body, created_at";
 export const shapeMessage = (m: MessageRow) => ({ ...m, body: JSON.parse(m.body) as Record<string, unknown> });
 
 /** A hub note in the lane's console. */
-export const systemMessage = (db: D1Database, lane: string, text: string, now: number, kind: "text" | "error" = "text") =>
-  db.prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES (?, 'system', ?, ?, ?)")
-    .bind(lane, kind, JSON.stringify({ text }), iso(now));
+export const systemMessage = (db: D1Database, lane: string, text: string, now: number) =>
+  db.prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES (?, 'system', 'text', ?, ?)")
+    .bind(lane, JSON.stringify({ text }), iso(now));
 
 /** SQL SET list that marks every message of the lane so far as handed out (claim) or dropped (stop). */
 export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane),
