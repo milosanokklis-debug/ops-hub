@@ -65,7 +65,7 @@ describe("v3 question audiences and flags", () => {
     expect(await eventCount("flag.cleared", f[0].id)).toBe(1);
   });
 
-  it("AC-4.2 a person answer records the person; a device cannot answer an owner question", async () => {
+  it("AC-4.2 a person answer records the person; another lane's device cannot answer an owner question", async () => {
     const d = await makeDevice("work");
     const j = (await (await personCall("POST", "/jobs", body())).json()) as Job;
     await personCall("POST", `/jobs/${j.id}/submit`);
@@ -73,7 +73,7 @@ describe("v3 question audiences and flags", () => {
     const asked = (await (await post(d, j.id, "ask", { text: "Which repo?" })).json()) as Job;
     const q = asked.questions[0];
     expect(q.audience).toBe("owner");
-    const byDevice = await deviceCall(d, "POST", `/questions/${q.id}/answer`, { answer: "this one" });
+    const byDevice = await deviceCall(await makeDevice("personal"), "POST", `/questions/${q.id}/answer`, { answer: "this one" });
     expect(byDevice.status).toBe(403);
     const r = await personCall("POST", `/questions/${q.id}/answer`, { answer: "this one" });
     expect(r.status).toBe(200);

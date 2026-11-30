@@ -53,21 +53,25 @@ export async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT q.job_id, q.audience, j.lane, j.flow FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
-    .bind(qid).first<{ job_id: string; audience: string; lane: string; flow: string }>();
+  const q = await db.prepare("SELECT q.job_id, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<{ job_id: string; audience: string; answered: number; lane: string; flow: string; state: string }>();
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
   // v3.11: with device_answer_personal on, a personal-lane device also answers owner questions of personal jobs;
   // v3.13: likewise device_answer_work for a work-lane device and work jobs.
+  // v3.17: with no setting, a lane device (BigBossSteven) answers a Qualifier question (owner audience, job needs_answers).
+  // A HELPMEE (owner question of a building/review job) still needs the lane's switch. An owner question that is
+  // already answered (the owner was first, and the job left needs_answers) is the usual 422, not a 403.
   let audit: string | null = null;
   if (c.caller.deviceId) {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
     if (q.audience !== "steven") {
       const perm = c.caller.lane ? lanePermission(await loadSettings(db), c.caller.lane, "answer_owner") : null;
-      if (!perm?.on) throw forbidden("only a person answers an owner question");
-      audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
+      if (perm?.on) audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
+      else if (q.state === "needs_answers" || q.answered) audit = `answered qualifier question ${qid} as ${c.caller.actor} (BigBossSteven, v3.17)`;
+      else throw forbidden("only a person answers this owner question (a HELPMEE)");
     }
   }
   // v3.16: any other caller with a lane (MCP, the lane console) answers only questions of its own lane.

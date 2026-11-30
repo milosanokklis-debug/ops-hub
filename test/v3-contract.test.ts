@@ -18,6 +18,9 @@ describe("Shared contract v3 document", () => {
     expect(contract).toContain("### v3.13 Lane isolation");
     expect(contract).toContain("### v3.14 Updates after a merge");
     for (const field of ["device_answer_work", "device_self_approve_work"]) expect(contract, field).toContain(`| ${field} |`);
+    expect(contract).toContain("### v3.17 Steven answers Qualifier questions");
+    expect(contract).toMatch(/\| POST \/questions\/:id\/answer \| .*`needs_answers`.* \| v3\.17 \|/);
+    expect(contract).toContain("answered qualifier question <qid> as device:<id> (BigBossSteven, v3.17)");
     expect(contract).not.toContain("Proposals and settings are readable by both lanes' devices");
   });
 });

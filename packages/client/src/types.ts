@@ -139,11 +139,11 @@ export interface Settings {
   heartbeat_stale_min: number;
   replan_url: string | null;
   email_to: string | null;
-  /** v3.11: a personal-lane device may answer owner questions on personal jobs (default false). Not shown to a work device (v3.13). */
+  /** v3.11: a personal-lane device may answer owner questions on personal jobs (default false; since v3.17 it only matters for HELPMEE questions). Not shown to a work device (v3.13). */
   device_answer_personal: boolean;
   /** v3.11: a personal-lane device may approve or reject the personal jobs it created (default false). Not shown to a work device (v3.13). */
   device_self_approve: boolean;
-  /** v3.13: a work-lane device may answer owner questions on work jobs (default false). Not shown to a personal device. */
+  /** v3.13: a work-lane device may answer owner questions on work jobs (default false; since v3.17 it only matters for HELPMEE questions). Not shown to a personal device. */
   device_answer_work?: boolean;
   /** v3.13: a work-lane device may approve or reject the work jobs it created (default false). Not shown to a personal device. */
   device_self_approve_work?: boolean;
