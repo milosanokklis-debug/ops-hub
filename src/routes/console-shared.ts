@@ -1,0 +1,77 @@
+/** Contract v3.16: the lane console's row, how it reads, and its message helpers. */
+import { iso } from "../time";
+import type { Lane } from "../auth";
+
+export const TURN_MS = 30 * 60_000;
+export const TURN_MAX_MS = 6 * 3_600_000;
+/** Event debounce: a batch is due once its newest event is this old, or its oldest MAX_WAIT_MS old. */
+export const QUIET_MS = 20_000;
+export const MAX_WAIT_MS = 120_000;
+
+export interface ConsoleRow {
+  lane: Lane; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
+  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number;
+  turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
+  turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
+}
+
+export const loadConsole = (db: D1Database, lane: string) =>
+  db.prepare("SELECT * FROM consoles WHERE lane = ?").bind(lane).first<ConsoleRow>() as Promise<ConsoleRow>;
+
+/** A turn is held while it has an id and has not expired. */
+export const held = (r: ConsoleRow, now: number) => !!r.turn_id && !!r.turn_expires_at && Date.parse(r.turn_expires_at) > now;
+
+export function eventsDue(r: ConsoleRow, now: number): boolean {
+  if (r.events_waiting <= 0 || !r.last_event_at || !r.first_event_at) return false;
+  return now - Date.parse(r.last_event_at) >= QUIET_MS || now - Date.parse(r.first_event_at) >= MAX_WAIT_MS;
+}
+
+/** The kind of turn a claim would get now, or null. */
+export function dueTurn(r: ConsoleRow, now: number): "owner" | "event" | null {
+  if (held(r, now)) return null;
+  if (r.owner_waiting_at) return "owner";
+  return eventsDue(r, now) ? "event" : null;
+}
+
+/** The state as the contract shows it: queued and an expired turn's error are worked out here. */
+export function stateOf(r: ConsoleRow, now: number): string {
+  if (held(r, now)) return r.state === "stopping" ? "stopping" : "running";
+  if (r.turn_id) return "error";
+  if (dueTurn(r, now)) return "queued";
+  return r.state === "error" ? "error" : "idle";
+}
+
+export function view(r: ConsoleRow, now: number, lastSeq: number) {
+  return {
+    lane: r.lane,
+    state: stateOf(r, now),
+    session_id: r.session_id,
+    reset_at: r.reset_at,
+    status: held(r, now) ? r.status : null,
+    last_seq: lastSeq,
+    pending: { owner: !!r.owner_waiting_at, events: r.events_waiting },
+    turn: r.turn_id ? { id: r.turn_id, kind: r.turn_kind, device_id: r.turn_device_id, claimed_at: r.turn_claimed_at, expires_at: r.turn_expires_at } : null,
+  };
+}
+
+export async function lastSeq(db: D1Database, lane: string): Promise<number> {
+  const r = await db.prepare("SELECT COALESCE(MAX(seq), 0) AS s FROM console_messages WHERE lane = ?").bind(lane).first<{ s: number }>();
+  return r?.s ?? 0;
+}
+
+export async function consoleView(db: D1Database, lane: string, now: number) {
+  return view(await loadConsole(db, lane), now, await lastSeq(db, lane));
+}
+
+export interface MessageRow { seq: number; lane: string; role: string; kind: string; body: string; created_at: string }
+export const MSG_COLS = "seq, lane, role, kind, body, created_at";
+export const shapeMessage = (m: MessageRow) => ({ ...m, body: JSON.parse(m.body) as Record<string, unknown> });
+
+/** A hub note in the lane's console. */
+export const systemMessage = (db: D1Database, lane: string, text: string, now: number, kind: "text" | "error" = "text") =>
+  db.prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES (?, 'system', ?, ?, ?)")
+    .bind(lane, kind, JSON.stringify({ text }), iso(now));
+
+/** SQL SET list that marks every message of the lane so far as handed out (claim) or dropped (stop). */
+export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane),
+  owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0`;
