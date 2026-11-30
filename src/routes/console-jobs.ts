@@ -33,6 +33,7 @@ const anyJob = (h: Handler): Handler => async (c) => h(await asConsole(c));
 async function answerOnJob(c: Ctx): Promise<Response> {
   const cc = await asConsole(c);
   const [id, qid] = cc.params;
+  await jobHead(cc, id);
   const q = await cc.env.DB.prepare("SELECT q.job_id, j.lane FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?").bind(qid)
     .first<{ job_id: string; lane: string }>();
   if (!q) throw notFound("no such question");
