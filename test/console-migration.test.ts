@@ -35,7 +35,7 @@ describe("migration 0009 (lane console)", () => {
     expect(tables).toContain("consoles");
     expect(tables).toContain("console_messages");
     const rows = (await db().prepare("SELECT lane, state FROM consoles ORDER BY lane").all<{ lane: string; state: string }>()).results;
-    expect(rows.map((r) => r.lane)).toEqual(["personal", "work"]);
+    expect(rows).toEqual([{ lane: "personal", state: "idle" }, { lane: "work", state: "idle" }]);
     await expect(db().prepare("INSERT INTO consoles (lane, state) VALUES ('other', 'idle')").run()).rejects.toThrow();
     await expect(db().prepare("UPDATE consoles SET state = 'sleeping' WHERE lane = 'work'").run()).rejects.toThrow();
     const at = new Date().toISOString();
@@ -45,6 +45,40 @@ describe("migration 0009 (lane console)", () => {
     await expect(ins("other", "owner", "text")).rejects.toThrow();
     await expect(ins("work", "robot", "text")).rejects.toThrow();
     await expect(ins("work", "owner", "poem")).rejects.toThrow();
+    // body must be a JSON object, not just valid JSON.
+    await expect(db().prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES ('work', 'owner', 'text', '[1]', ?)").bind(at).run()).rejects.toThrow();
+  });
+
+  it("AC-2.2 real question and flag rows give the question text and flag reason; one multi-row event insert gives one message per job", async () => {
+    const id = await job("work");
+    const at = new Date().toISOString();
+    const qid = `q-real-${id}`;
+    const fid = `f-real-${id}`;
+    await db().prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, ?, ?, 'steven')").bind(qid, id, "Which DB?", at).run();
+    await db().prepare("INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) VALUES (?, ?, 'devops', 'CI is red', 'device:x', ?)").bind(fid, id, at).run();
+    await event("question.asked", qid, { job_id: id });
+    await event("flag.set", fid, { job_id: id, kind: "devops" });
+    expect((await eventsFor(id)).map((m) => JSON.parse(m.body).text)).toEqual(["Which DB?", "CI is red"]);
+    const a = await job("work");
+    const b = await job("work");
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, 'hub', 'job.lease_expired', id, '{}' FROM jobs WHERE id IN (?, ?)").bind(at, a, b).run();
+    expect((await eventsFor(a)).length).toBe(1);
+    expect((await eventsFor(b)).length).toBe(1);
+  });
+
+  it("AC-2.2 every job state-change type is injected, only into the job's lane, and last_event_at never moves back", async () => {
+    const id = await job("work");
+    const types = ["job.created", "job.submitted", "job.claimed", "job.qualifying", "job.qualified", "job.approved", "job.rejected",
+      "job.running", "job.reported", "job.done", "job.failed", "job.cancelled", "job.lease_expired"];
+    for (const t of types) await event(t, id, {});
+    const msgs = await eventsFor(id);
+    expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(types);
+    expect(msgs.every((m) => m.lane === "work")).toBe(true);
+    const late = "2999-01-01T00:00:00.000Z";
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'hub', 'job.done', ?, '{}')").bind(late, id).run();
+    await db().prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES ('2000-01-01T00:00:00.000Z', 'hub', 'job.done', ?, '{}')").bind(id).run();
+    expect((await consoleRow("work"))?.last_event_at).toBe(late);
+    await db().prepare("UPDATE consoles SET last_event_at = NULL WHERE lane = 'work'").run();
   });
 
   it("AC-2.2 a job.done, question.asked or flag.set of a work job appends a work event message and marks the work console", async () => {
