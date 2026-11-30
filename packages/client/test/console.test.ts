@@ -76,8 +76,41 @@ describe("console calls (v3.16)", () => {
     expect(t.seen[13].body).toEqual({ answer: "yes" });
   });
 
-  it("AC-6.3 the client package is version 0.8.0", () => {
+  it("AC-6.3 the client package is version 0.9.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.8.0");
+    expect(pkg.version).toBe("0.9.0");
+  });
+});
+
+describe("v3.17 usage windows, runs and PR calls", () => {
+  it("person calls use the contract paths and queries", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: "https://hub.example", fetch: f });
+    await c.getUsageWindows({ lane: "work" });
+    await c.getUsageWindows();
+    await c.listRuns({ lane: "personal", running: true, limit: 10 });
+    await c.listRuns({ since: "2026-11-30T00:00:00.000Z" });
+    await c.runSummary({ lane: "work", days: 7 });
+    await c.listPrs({ lane: "work", since: "2026-11-01T00:00:00.000Z" });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      "GET /v1/usage/windows?lane=work", "GET /v1/usage/windows", "GET /v1/runs?lane=personal&running=1&limit=10",
+      "GET /v1/runs?since=2026-11-30T00%3A00%3A00.000Z", "GET /v1/runs/summary?lane=work&days=7",
+      "GET /v1/prs?lane=work&since=2026-11-01T00%3A00%3A00.000Z",
+    ]);
+  });
+
+  it("device calls are signed and send the body as given", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const d = deviceClient({ baseUrl: "https://hub.example", deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    const w = { windows: { five_hour: { pct: 50, resets_at: 1, status: "allowed" } }, source: "stream" as const, observed_at: "2026-11-30T00:00:00Z" };
+    await d.putUsageWindows(w);
+    const run = { run_key: "1-1", role: "builder" as const, job_id: "j", started_at: "2026-11-30T00:00:00Z", input_tokens: 3 };
+    await d.postRun(run);
+    await d.runSummary({ days: 1 });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["PUT /d/v1/usage/windows", "POST /d/v1/runs", "GET /d/v1/runs/summary?days=1"]);
+    expect(seen.every((s) => s.signed)).toBe(true);
+    expect(seen[0].body).toEqual(w);
+    expect(seen[1].body).toEqual(run);
   });
 });

@@ -120,8 +120,8 @@ describe("contract v2 calls", () => {
     for (const s of seen) expect(s.headers.get("CF-Access-Client-Id")).toBe("id");
   });
 
-  it("AC-6.3 AC-2.2 the package version is 0.8.0 (contract v3.16)", () => {
+  it("AC-6.3 AC-2.2 the package version is 0.9.0 (contract v3.17)", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(pkg.version).toBe("0.8.0");
+    expect(pkg.version).toBe("0.9.0");
   });
 });

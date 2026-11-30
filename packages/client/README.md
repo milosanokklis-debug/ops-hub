@@ -81,6 +81,13 @@ Device client (its own lane): `consolePending()` (poll about every 2 s), `consol
 `submitJob`, `approveJob`, `rejectJob`, `cancelJob`, `setFlag`, `clearFlag`, `answerQuestion(jobId, questionId, answer)`.
 Give the token only to the console process. Rules: `docs/contract.md` v3.16.
 
+## Usage windows, runs and PRs (0.9.0, contract v3.17)
+
+Both clients: `getUsageWindows({ lane? })`, `listRuns({ lane?, since?, running?, limit? })`,
+`runSummary({ lane?, days: 1 | 7 })` and `listPrs({ lane?, since? })`. A device always gets its own lane.
+Device client: `putUsageWindows({ windows, source, observed_at })` and `postRun(run)` (counts only; one row per
+`run_key`). Rules: `docs/contract.md` v3.17.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
