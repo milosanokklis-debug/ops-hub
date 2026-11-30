@@ -143,6 +143,8 @@ describe("device console turns (v3.16)", () => {
     expect((await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: {} }] }, c.token)).status).toBe(401);
     expect((await dcall(w, "POST", "/console/renew", {}, c.token)).status).toBe(401);
     expect((await pending(w)).state).toBe("error");
+    // pending names only a held turn.
+    expect((await pending(w))).toMatchObject({ turn_id: null, holder: null });
     const other = await makeDevice("work");
     expect(await claim(other)).toBeNull();
     await owner("work", "next");

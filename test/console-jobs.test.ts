@@ -173,4 +173,15 @@ describe("console job-board routes (v3.16)", () => {
     const after = await env.DB.prepare("SELECT 1 FROM console_messages WHERE role = 'event' AND json_extract(body, '$.job_id') = ?").bind(j).all();
     expect(after.results.length).toBe(1);
   });
+
+  it("AC-5.3 a stopping turn's token no longer acts on the job board (409 bad_state); finish still works", async () => {
+    const t = await turn(w);
+    const j = await job("work", "awaiting_approval");
+    await personCall("POST", "/consoles/work/stop", {});
+    const r = await dcall(w, "POST", `/console/jobs/${j}/approve`, {}, t);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: string }).error).toBe("bad_state");
+    expect((await row(j))?.state).toBe("awaiting_approval");
+    expect((await dcall(w, "POST", "/console/finish", { outcome: "stopped" }, t)).status).toBe(200);
+  });
 });
