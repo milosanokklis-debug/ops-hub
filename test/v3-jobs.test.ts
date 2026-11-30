@@ -194,6 +194,21 @@ describe("v3 job lifecycle", () => {
     expect((await personCall("POST", `/jobs/${j.id}/reject`, { note: "late" })).status).toBe(409);
   });
 
+  it("a local-builder job is stored as picked and goes building -> done with no pr_url (its report in the note)", async () => {
+    const d = await makeDevice("work");
+    const j = await heldQualifying(d);
+    expect((await post(d, j.id, "qualify", { ...QUALIFY, agent: "local-builder" })).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
+    const c = await claimStage(d, "approved");
+    expect(c.status).toBe(200);
+    const b = (await c.json()) as Job;
+    expect([b.id, b.state, b.agent]).toEqual([j.id, "building", "local-builder"]);
+    const done = await post(d, b.id, "complete", { result: "done", note: "# Report\nSet up the printer." });
+    expect(done.status).toBe(200);
+    const r = (await done.json()) as Job;
+    expect([r.state, r.pr_url, r.agent]).toEqual(["done", null, "local-builder"]);
+  });
+
   it("AC-3.7 a Builder claims an approved job into building, reports review, completes done", async () => {
     const d = await makeDevice("work");
     const b = await building(d);
