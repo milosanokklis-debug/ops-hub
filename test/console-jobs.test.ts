@@ -168,8 +168,10 @@ describe("console job-board routes (v3.16)", () => {
     expect((await dcall(w, "POST", `/console/jobs/${j}/flags`, { kind: "devops", reason: "x" }, t)).status).toBe(200);
     const msgs = await env.DB.prepare("SELECT 1 FROM console_messages WHERE role = 'event' AND json_extract(body, '$.job_id') = ?").bind(j).all();
     expect(msgs.results).toEqual([]);
-    // A person's action on the same job does append one.
+    // A person's action no longer wakes it (0010); a device's job.qualified on a console-made job does.
     await personCall("POST", `/jobs/${j}/cancel`, {});
+    await env.DB.prepare("UPDATE jobs SET created_by = 'console:work' WHERE id = ?").bind(j).run();
+    await env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.qualified', ?, '{}')").bind(new Date().toISOString(), j).run();
     const after = await env.DB.prepare("SELECT 1 FROM console_messages WHERE role = 'event' AND json_extract(body, '$.job_id') = ?").bind(j).all();
     expect(after.results.length).toBe(1);
   });
