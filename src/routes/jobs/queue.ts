@@ -31,7 +31,7 @@ export async function claim(c: Ctx): Promise<Response> {
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
       `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3,
-         chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 ELSE chat_device_id END
+         chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 END
        WHERE id = (SELECT id FROM jobs j WHERE ${pick} AND j.lane = ?5 ORDER BY j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
