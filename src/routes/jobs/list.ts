@@ -18,14 +18,14 @@ function decodeCursor(s: string): [string, string] {
   throw bad("cursor is not a valid cursor");
 }
 
-/** GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.22) hides closed jobs. */
+/** GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs. */
 export async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open"]);
   // v3.6: filter by an active flag and by state.
   const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
   const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
-  // v3.22: open=1 leaves out done, failed and dead jobs (and the question, flag and progress rows they carry), so a poller
+  // v3.19: open=1 leaves out done, failed and dead jobs (and the question, flag and progress rows they carry), so a poller
   // that only acts on live jobs does not read the whole history each time (D1 Free counts every row read).
   const openOnly = q.open !== undefined && oneOf(q.open, "open", ["1"] as const) === "1";
   const summary = q.fields !== undefined && oneOf(q.fields, "fields", ["summary"] as const) === "summary";
