@@ -61,7 +61,7 @@ describe("v3.25 owner chat messages and the job state", () => {
     expect((await say(j.id, "first thought")).status).toBe(201);
     const got = await getJob(j.id);
     expect(got.state).toBe("draft");
-    expect(got.chat).toEqual({ last_seq: expect.any(Number), unread_owner: 1 });
+    expect(got.chat).toEqual({ last_seq: expect.any(Number), unread_owner: 1, read_seq: 0 });
   });
 
   it("AC-3.1 approved and later is 409 bad_state; an AUTO job is 409; text is 1 to 20000 chars", async () => {
@@ -101,7 +101,7 @@ describe("v3.25 the Qualifier and the chat", () => {
     const j = await qualifying(d, "auto");
     const r = await post(d, `/queue/${j.id}/qualify`, QUALIFY);
     expect(r.status).toBe(200);
-    expect(((await r.json()) as Job).chat).toEqual({ last_seq: 0, unread_owner: 0 });
+    expect(((await r.json()) as Job).chat).toEqual({ last_seq: 0, unread_owner: 0, read_seq: 0 });
   });
 
   it("AC-3.3 after ask released the lease the chat device still appends; another device is 403", async () => {
@@ -136,7 +136,7 @@ describe("v3.25 the Qualifier and the chat", () => {
     const msgs = (await (await personCall("GET", `/jobs/${j.id}/chat`)).json()) as Msg[];
     expect((await post(d, `/queue/${j.id}/chat/read`, { seq: msgs[1].seq })).status).toBe(200);
     const back = await post(d, `/queue/${j.id}/chat/read`, { seq: msgs[0].seq });
-    expect(((await back.json()) as { unread_owner: number }).unread_owner).toBe(0);
+    expect(await back.json()).toEqual({ last_seq: msgs[1].seq, unread_owner: 0, read_seq: msgs[1].seq });
     const other = await makeDevice("work");
     expect((await post(other, `/queue/${j.id}/chat/read`, { seq: msgs[1].seq })).status).toBe(403);
   });
