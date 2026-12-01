@@ -437,7 +437,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | flow | string | v1 or v3 |
 | handoff | string or null | The Qualifier's refined handoff document (markdown) |
 | brief | string or null | A short brief the website reads aloud for approval |
-| agent | string or null | The Builder definition the Qualifier picked: `ops-builder`, `ui-builder` or `local-builder`. The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
+| agent | string or null | The Builder definition the Qualifier picked: `ops-builder`, `ui-builder`, `local-builder` or `ui-forge`. The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
 | tier | string or null | `opus` or `sonnet`. Null only before qualification; from awaiting_approval on it is always set (migration 0012 defaulted old jobs to sonnet) |
 | mode | string or null | `light` or `critical`: how the job is built. Qualify sets it: a missing mode is stored as `light`, an unknown one is refused; from awaiting_approval on it is always set (migration 0013 gave old jobs `light`; null only before qualification). The holder may raise it with `POST /queue/:id/mode`; it is never lowered |
 | reasoning | string or null | One line on why that agent and tier |
@@ -494,7 +494,7 @@ Question (v3 fields):
 | POST /jobs/:id/approve | Person (device: v3.11) | {note?} | awaiting_approval → approved, attempts reset to 0 |
 | POST /jobs/:id/reject | Person (device: v3.11) | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
-handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of `ops-builder`, `ui-builder`, `local-builder`, tier one
+handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of `ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, tier one
 of `opus`, `sonnet`, mode one of `light`, `critical` (a missing or unknown agent or tier, or an unknown mode, is 422 bad_body, the hub's bad-body status, and the job stays
 qualifying), reasoning 1 to 500 on one line, note 1 to
 10,000. Approve of an awaiting_approval job that has no valid agent, tier and mode is 409 bad_state, and a claim with
