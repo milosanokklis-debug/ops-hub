@@ -113,7 +113,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
   const tier = oneOf(b.tier, "tier", ["opus", "sonnet"] as const);
-  const mode = oneOf(b.mode, "mode", MODES);
+  // Until the Qualifier sends a mode, a missing one is light (what builders run as today); an unknown one is refused.
+  const mode = b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.4: never while an owner question is open (lane and existence are checked first).

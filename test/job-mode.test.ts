@@ -21,16 +21,19 @@ async function held(d: TestDevice): Promise<string> {
 }
 
 describe("job mode", () => {
-  it("AC-2.1 qualify refuses a missing or unknown mode, naming light and critical", async () => {
+  it("AC-2.1 qualify refuses an unknown mode, naming light and critical; a missing mode stores light", async () => {
     const d = await makeDevice("work");
     const id = await held(d);
-    const { mode: _m, ...noMode } = QUALIFY;
-    for (const b of [noMode, { ...QUALIFY, mode: "heavy" }, { ...QUALIFY, mode: "" }]) {
+    for (const b of [{ ...QUALIFY, mode: "heavy" }, { ...QUALIFY, mode: "" }, { ...QUALIFY, mode: null }]) {
       const r = await post(d, id, "qualify", b);
       expect(r.status).toBe(422);
       expect(JSON.stringify(await r.json())).toContain("light, critical");
     }
     expect(await stateOf(id)).toBe("qualifying");
+    const { mode: _m, ...noMode } = QUALIFY;
+    const ok = await post(d, id, "qualify", noMode);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { mode: string }).mode).toBe("light");
   });
 
   it("AC-2.2 qualify stores light or critical and the job JSON returns it", async () => {
