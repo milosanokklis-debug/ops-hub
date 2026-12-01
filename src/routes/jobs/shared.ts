@@ -211,7 +211,7 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 }
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
-export const AGENTS = ["ops-builder", "ui-builder", "local-builder"] as const;
+export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
 
 /** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
