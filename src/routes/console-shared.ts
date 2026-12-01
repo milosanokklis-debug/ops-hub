@@ -1,16 +1,21 @@
 /** Contract v3.16: the lane console's row, how it reads, and its message helpers. */
 import { iso } from "../time";
 import type { Lane } from "../auth";
+import { HttpError, notFound } from "../http";
+import type { Ctx } from "../router";
+import { onlyKeys } from "../validate";
 
 export const TURN_MS = 30 * 60_000;
 export const TURN_MAX_MS = 6 * 3_600_000;
-/** Event debounce: a batch is due once its newest event is this old, or its oldest MAX_WAIT_MS old. */
+/** Urgent event debounce (v3.22): due once the newest event is QUIET_MS old, or the oldest urgent one MAX_WAIT_MS old. */
 export const QUIET_MS = 20_000;
 export const MAX_WAIT_MS = 120_000;
+/** Without an urgent event, waiting events are due once the oldest is this old. */
+export const BATCH_MS = 15 * 60_000;
 
 export interface ConsoleRow {
   lane: Lane; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
-  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number;
+  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
 }
@@ -23,7 +28,8 @@ export const held = (r: ConsoleRow, now: number) => !!r.turn_id && !!r.turn_expi
 
 export function eventsDue(r: ConsoleRow, now: number): boolean {
   if (r.events_waiting <= 0 || !r.last_event_at || !r.first_event_at) return false;
-  return now - Date.parse(r.last_event_at) >= QUIET_MS || now - Date.parse(r.first_event_at) >= MAX_WAIT_MS;
+  if (r.urgent_waiting_at && (now - Date.parse(r.last_event_at) >= QUIET_MS || now - Date.parse(r.urgent_waiting_at) >= MAX_WAIT_MS)) return true;
+  return now - Date.parse(r.first_event_at) >= BATCH_MS;
 }
 
 /** The kind of turn a claim would get now, or null. */
@@ -74,4 +80,33 @@ export const systemMessage = (db: D1Database, lane: string, text: string, now: n
 
 /** SQL SET list that marks every message of the lane so far as handed out (claim) or dropped (stop). */
 export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane),
-  owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0`;
+  owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0, urgent_waiting_at = NULL`;
+
+/** An integer query param from min to max, or null when absent. */
+export function seqParam(v: string | undefined, name: string, min: number, max: number): number | null {
+  if (v === undefined) return null;
+  const n = /^\d{1,12}$/.test(v) ? Number(v) : -1;
+  if (n < min || n > max) throw new HttpError(422, "bad_body", `${name} must be an integer from ${min} to ${max}`);
+  return n;
+}
+
+/** v3.22 archives. SQL for a new archive's from_seq, inside a SELECT ... FROM consoles: the previous to_seq + 1, or 1. */
+export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane), 0) + 1";
+export const ARCHIVE_COLS = "id, lane, session_id, reason, note, from_seq, to_seq, created_at";
+
+export const listArchives = async (db: D1Database, lane: string) =>
+  (await db.prepare(`SELECT ${ARCHIVE_COLS} FROM console_archives WHERE lane = ? ORDER BY created_at DESC, to_seq DESC LIMIT 50`).bind(lane).all()).results;
+
+/** The owner and console text messages of an archive's range, oldest first; another lane's archive is 404. */
+export async function archiveMessages(c: Ctx, lane: string, id: string) {
+  const q = Object.fromEntries(c.url.searchParams);
+  onlyKeys(q, ["limit"]);
+  const limit = seqParam(q.limit, "limit", 1, 500) ?? 200;
+  const db = c.env.DB;
+  const a = await db.prepare("SELECT from_seq, to_seq FROM console_archives WHERE id = ? AND lane = ?").bind(id, lane).first<{ from_seq: number; to_seq: number }>();
+  if (!a) throw notFound("no such archive");
+  const { results } = await db.prepare(
+    `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND seq BETWEEN ? AND ? AND role IN ('owner', 'console') AND kind = 'text' ORDER BY seq LIMIT ?`,
+  ).bind(lane, a.from_seq, a.to_seq, limit).all<MessageRow>();
+  return results.map(shapeMessage);
+}

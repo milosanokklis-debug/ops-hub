@@ -1,6 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
+  ConsoleArchive, ConsoleArchiveInput,
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
@@ -185,6 +186,11 @@ export function deviceClient(o: DeviceClientOptions) {
         clearFlag: (id: string, kind: FlagKind) => t<Job>("POST", `${job(id)}/flags/${seg(kind)}/clear`, {}),
         /** Any open question (owner or steven) of the job. */
         answerQuestion: (jobId: string, questionId: string, answer: string) => t<Job>("POST", `${job(jobId)}/questions/${seg(questionId)}/answer`, { answer }),
+        // v3.22 archives of the lane's console sessions
+        archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
+        archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
+        /** The archive's owner and console text messages, oldest first (limit default 200, max 500). */
+        archiveMessages: (id: string, q?: { limit?: number }) => t<ConsoleMessage[]>("GET", withQuery(`/console/archives/${seg(id)}/messages`, q as Query)),
       };
     },
   };
@@ -228,6 +234,9 @@ export function personClient(o: PersonClientOptions) {
     postConsoleMessage: (lane: Lane, text: string) => send<ConsoleMessage>("POST", `/consoles/${lane}/messages`, { text }),
     stopConsole: (lane: Lane) => send<Console>("POST", `/consoles/${lane}/stop`, {}),
     resetConsole: (lane: Lane) => send<Console>("POST", `/consoles/${lane}/reset`, {}),
+    consoleArchives: (lane: Lane) => send<ConsoleArchive[]>("GET", `/consoles/${lane}/archives`),
+    consoleArchiveMessages: (lane: Lane, id: string, q?: { limit?: number }) =>
+      send<ConsoleMessage[]>("GET", withQuery(`/consoles/${lane}/archives/${seg(id)}/messages`, q as Query)),
   };
 }
 

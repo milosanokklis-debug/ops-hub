@@ -3,16 +3,12 @@ import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { onlyKeys, reqStr } from "../validate";
-import { CONSUME_ALL, consoleView, held, loadConsole, MSG_COLS, shapeMessage, systemMessage, type MessageRow } from "./console-shared";
+import {
+  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleView, held, listArchives, loadConsole, MSG_COLS, seqParam, shapeMessage, systemMessage,
+  type MessageRow,
+} from "./console-shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
-
-function seqParam(v: string | undefined, name: string, min: number, max: number): number | null {
-  if (v === undefined) return null;
-  const n = /^\d{1,12}$/.test(v) ? Number(v) : -1;
-  if (n < min || n > max) throw bad(`${name} must be an integer from ${min} to ${max}`);
-  return n;
-}
 
 async function getConsole(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
@@ -79,11 +75,24 @@ async function reset(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const at = iso(c.now);
   await db.batch([
+    // v3.22: the session being dropped is archived first (reason owner).
+    db.prepare(
+      `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
+       SELECT ?, lane, session_id, 'owner', NULL, ${ARCHIVE_FROM}, (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane), ?
+       FROM consoles WHERE lane = ? AND session_id IS NOT NULL`,
+    ).bind(crypto.randomUUID(), at, lane),
     db.prepare("UPDATE consoles SET session_id = NULL, reset_at = ?, resets = resets + 1, updated_at = ? WHERE lane = ?").bind(at, at, lane),
     systemMessage(db, lane, "New conversation: the next turn starts a new session.", c.now),
   ]);
   return json(await consoleView(db, lane, c.now));
 }
+
+async function archives(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  return json(await listArchives(c.env.DB, c.params[0]));
+}
+
+const archiveMsgs = async (c: Ctx) => json(await archiveMessages(c, c.params[0], c.params[1]));
 
 const LANE = "(personal|work)";
 export const consoleRoutes: Route[] = [
@@ -92,4 +101,6 @@ export const consoleRoutes: Route[] = [
   { method: "POST", pattern: new RegExp(`^/consoles/${LANE}/messages$`), bases: ["person"], handler: postMessage },
   { method: "POST", pattern: new RegExp(`^/consoles/${LANE}/stop$`), bases: ["person"], handler: stop },
   { method: "POST", pattern: new RegExp(`^/consoles/${LANE}/reset$`), bases: ["person"], handler: reset },
+  { method: "GET", pattern: new RegExp(`^/consoles/${LANE}/archives$`), bases: ["person"], handler: archives },
+  { method: "GET", pattern: new RegExp(`^/consoles/${LANE}/archives/([^/]+)/messages$`), bases: ["person"], handler: archiveMsgs },
 ];

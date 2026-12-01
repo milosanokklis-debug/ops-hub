@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 
 const db = () => env.DB;
@@ -55,9 +55,9 @@ describe("migration 0009 (lane console)", () => {
     const qid = `q-real-${id}`;
     const fid = `f-real-${id}`;
     await db().prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, ?, ?, 'steven')").bind(qid, id, "Which DB?", at).run();
-    await db().prepare("INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) VALUES (?, ?, 'devops', 'CI is red', 'device:x', ?)").bind(fid, id, at).run();
+    await db().prepare("INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) VALUES (?, ?, 'helpmee', 'CI is red', 'device:x', ?)").bind(fid, id, at).run();
     await event("question.asked", qid, { job_id: id });
-    await event("flag.set", fid, { job_id: id, kind: "devops" });
+    await event("flag.set", fid, { job_id: id, kind: "helpmee" });
     expect((await eventsFor(id)).map((m) => JSON.parse(m.body).text)).toEqual(["Which DB?", "CI is red"]);
     const a = await job("work");
     const b = await job("work");
@@ -85,7 +85,7 @@ describe("migration 0009 (lane console)", () => {
     const id = await job("work");
     await event("job.done", id, { state: "done", attempts: 0 });
     await event("question.asked", `q-${id}`, { job_id: id });
-    await event("flag.set", `f-${id}`, { job_id: id, kind: "stalled" });
+    await event("flag.set", `f-${id}`, { job_id: id, kind: "helpmee" });
     const msgs = await eventsFor(id);
     expect(msgs.map((m) => JSON.parse(m.body).type)).toEqual(["job.done", "question.asked", "flag.set"]);
     for (const m of msgs) expect([m.lane, m.role, m.kind]).toEqual(["work", "event", "event"]);
@@ -106,5 +106,29 @@ describe("migration 0009 (lane console)", () => {
     await event("flag.set", `f-${id}`, { job_id: id, kind: "devops" }, "console:personal");
     expect(await eventsFor(id)).toEqual([]);
     expect((await consoleRow("personal"))?.last_event_at).toBeNull();
+  });
+});
+
+describe("migration 0014 (console cost)", () => {
+  it("a database at 0013 keeps its event messages; after 0014 each event is injected once, marked urgent or not", async () => {
+    const mig = env.MIG_DB;
+    const all = env.TEST_MIGRATIONS;
+    expect(all.map((m) => m.name)).toContain("0014_console_cost.sql");
+    await applyD1Migrations(mig, all.filter((m) => m.name < "0014"));
+    const at = new Date().toISOString();
+    await mig.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
+       VALUES ('m14', 'work', 'o/r', '.', 't', 'p', 'k-m14', 'failed', 0, ?, ?, 'v3')`,
+    ).bind(at, at).run();
+    const ev = (type: string, data = "{}") => mig.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'hub', ?, ?, ?)")
+      .bind(at, type, type === "flag.set" ? "f-m14" : "m14", data).run();
+    await ev("job.done");
+    await applyD1Migrations(mig, all);
+    await ev("job.failed");
+    await ev("flag.set", JSON.stringify({ job_id: "m14", kind: "devops" }));
+    const bodies = (await mig.prepare("SELECT body FROM console_messages ORDER BY seq").all<{ body: string }>()).results.map((r) => JSON.parse(r.body));
+    expect(bodies.map((b) => [b.type, b.urgent])).toEqual([["job.done", undefined], ["job.failed", true]]);
+    const row = await mig.prepare("SELECT events_waiting, urgent_waiting_at FROM consoles WHERE lane = 'work'").first<{ events_waiting: number; urgent_waiting_at: string }>();
+    expect(row).toEqual({ events_waiting: 2, urgent_waiting_at: at });
   });
 });

@@ -29,8 +29,9 @@ async function workJob(): Promise<string> {
   ).bind(id, `src/${id}`, id, at, at).run();
   return id;
 }
+/** An urgent (v3.22) event: it follows the 20 s / 120 s debounce. */
 const eventAt = (jobId: string, msAgo: number) =>
-  env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.done', ?, '{}')")
+  env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.failed', ?, '{}')")
     .bind(new Date(Date.now() - msAgo).toISOString(), jobId).run();
 
 let w: TestDevice;
@@ -171,7 +172,7 @@ describe("device console turns (v3.16)", () => {
     expect((await pending(p)).turn).toBeNull();
     const c = (await claim(w))!;
     expect(c.kind).toBe("event");
-    expect(c.messages.map((m) => [m.role, m.body.type])).toEqual([["event", "job.done"]]);
+    expect(c.messages.map((m) => [m.role, m.body.type])).toEqual([["event", "job.failed"]]);
     await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token);
     await eventAt(job, 130_000);
     await eventAt(job, 0);

@@ -76,9 +76,28 @@ describe("console calls (v3.16)", () => {
     expect(t.seen[13].body).toEqual({ answer: "yes" });
   });
 
-  it("AC-6.3 the client package is version 0.9.0", () => {
+  it("v3.22 archive calls: turn calls send the token; person calls use the lane path", async () => {
+    const keys = await generateDeviceKeys();
+    const t = fakeFetch();
+    const turn = deviceClient({ baseUrl: "https://hub.example", deviceId: "dev-1", privateKey: keys.privateKey, fetch: t.f }).consoleTurn("tok-2");
+    await turn.archive({ session_id: "S1", reason: "idle", note: "n" });
+    await turn.archives();
+    await turn.archiveMessages("a 1", { limit: 20 });
+    expect(t.seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      "POST /d/v1/console/archive", "GET /d/v1/console/archives", "GET /d/v1/console/archives/a%201/messages?limit=20",
+    ]);
+    expect(t.seen.every((s) => s.signed && s.token === "tok-2")).toBe(true);
+    expect(t.seen[0].body).toEqual({ session_id: "S1", reason: "idle", note: "n" });
+    const p = fakeFetch(() => Response.json([]));
+    const c = personClient({ baseUrl: "https://hub.example", fetch: p.f });
+    await c.consoleArchives("work");
+    await c.consoleArchiveMessages("personal", "a1");
+    expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
+  });
+
+  it("AC-6.3 the client package is version 0.10.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.9.0");
+    expect(pkg.version).toBe("0.10.0");
   });
 });
 
