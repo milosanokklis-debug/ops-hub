@@ -4,7 +4,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
-import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -30,7 +30,8 @@ export async function claim(c: Ctx): Promise<Response> {
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
-      `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3
+      `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3,
+         chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 ELSE chat_device_id END
        WHERE id = (SELECT id FROM jobs j WHERE ${pick} AND j.lane = ?5 ORDER BY j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
@@ -127,9 +128,11 @@ export async function qualify(c: Ctx): Promise<Response> {
   }
   const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
   if (open) throw badState("an owner question is still open");
+  await noUnreadChat(c.env.DB, c.params[0]);
   return leaseOp(c, "job.qualified", (cur) => {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
+      guard: `NOT ${PLAN_UNREAD}`,
       set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
       binds: [handoff, brief, agent, tier, mode, reasoning, related],
     };
