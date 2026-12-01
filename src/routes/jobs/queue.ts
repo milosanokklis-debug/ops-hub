@@ -186,13 +186,17 @@ export async function raiseMode(c: Ctx): Promise<Response> {
   await jobHead(c, id);
   const row = await c.env.DB.prepare("SELECT mode FROM jobs WHERE id = ?").bind(id).first<{ mode: string | null }>();
   if (mode !== "critical" || row?.mode === "critical") throw badState("a job's mode can only be raised to critical, never lowered");
-  return leaseOp(c, "job.mode", () => ({
-    set: "mode = 'critical'",
-    binds: [],
-    extra: (token) => [
-      c.env.DB.prepare(
-        "INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, id, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?",
-      ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, `mode raised to critical: ${reason}`, id, token),
-    ],
-  }));
+  return leaseOp(c, "job.mode", (cur) => {
+    if (cur.flow !== "v3" || cur.state !== "building") throw badState(`the mode of a ${cur.state} job cannot be raised`);
+    return {
+      set: "mode = 'critical'",
+      guard: "mode IS NOT 'critical'",
+      binds: [],
+      extra: (token) => [
+        c.env.DB.prepare(
+          "INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, id, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?",
+        ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, `mode raised to critical: ${reason}`, id, token),
+      ],
+    };
+  });
 }

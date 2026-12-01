@@ -590,7 +590,7 @@ again). A running builder may raise its own job to `critical`; nobody lowers it 
 |---|---|---|---|
 | POST /queue/:id/mode | Device | (holder) {mode: "critical", reason} | Sets mode to critical, appends a progress entry `mode raised to critical: <reason>`; returns the Job |
 
-- The job must be held by the device as for progress (409 lease_lost otherwise; another lane is 403).
+- The job must be a v3 job in `building`, held by the device (409 otherwise; another lane is 403). Two raises at once: one wins, the other is 409.
 - `mode: "light"` (lowering) or a job already `critical` is 409 bad_state and nothing changes.
   A missing or unknown mode, a missing or empty reason (1 to 2,000 characters) or an extra field is 422.
 - Migration 0013 adds the column and gives every v3 job past qualification `light`.

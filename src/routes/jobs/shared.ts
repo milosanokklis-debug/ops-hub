@@ -166,7 +166,7 @@ export function deviceId(caller: Caller): string {
 }
 
 export interface Head { lane: string; flow: string; state: string }
-export interface LeaseChange { set: string; binds: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
+export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
  * Runs a lease operation on job `id` for the calling device. `plan` sees the job's flow and state and returns the
@@ -186,7 +186,7 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
     db.prepare(
       `UPDATE jobs SET ${p.set}, updated_at = ?, wtoken = ?, last_activity_at = ?
        WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review'${orDone ? ", 'done'" : ""})
-         AND (state IN ('review', 'done') OR lease_expires_at > ?)
+         AND (state IN ('review', 'done') OR lease_expires_at > ?)${p.guard ? ` AND ${p.guard}` : ""}
        RETURNING id`,
     ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
