@@ -454,7 +454,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
 | merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto` |
 | merge_allowed_by | string or null | The actor that allowed it (`person:<email>`, `service:<name>` or `console:<lane>`) |
-| chat | object | `{last_seq, unread_owner}` (v3.25): the job chat's last seq (0 for none) and the owner messages its Qualifier has not read |
+| chat | object | `{last_seq, unread_owner, read_seq}` (v3.25): the job chat's last seq (0 for none), the owner messages its Qualifier has not read, and the seq up to which it read them (unread = owner messages after `read_seq`) |
 
 Question (v3 fields):
 
@@ -1000,8 +1000,8 @@ The chat (PLAN jobs only; `job_messages`, migration 0016). Roles `owner`, `quali
 |---|---|---|
 | GET /jobs/:id/chat?after=&before=&limit= | person; device of the job's lane | Oldest first. `after` reads forward from a seq; `before` reads back in history; neither: the latest. `limit` 1 to 500, default 200. Another lane's device 403 `wrong_lane` |
 | POST /jobs/:id/chat | person | `{text}`, 1 to 20,000 chars; 201 with the message (role `owner`, actor the caller). By state: `draft`, `qualifying`: stored, unread. `needs_answers`: also answers every open owner question with the text (answered_by the caller) and the job goes back to `qualifying`. `awaiting_approval`: also rejects with the text as the note (event `job.rejected`) and the job goes back to `qualifying`. `approved` and later: 409 `bad_state` (read-only). An `auto` job: 409 `bad_state` |
-| POST /queue/:id/chat | the chat device | `{messages:[{kind, body, id?}]}`, 1 to 100 messages, each body at most 16 KB. Role `qualifier`. A repeated `id` from the same device is stored once. Returns `{last_seq, unread_owner}` |
-| POST /queue/:id/chat/read | the chat device | `{seq}`: the owner's messages up to `seq` are read. Never moves back, never past the last message. Returns `{last_seq, unread_owner}` |
+| POST /queue/:id/chat | the chat device | `{messages:[{kind, body, id?}]}`, 1 to 100 messages, each body at most 16 KB. Role `qualifier`. A repeated `id` from the same device is stored once. Returns `{last_seq, unread_owner, read_seq}` |
+| POST /queue/:id/chat/read | the chat device | `{seq}`: the owner's messages up to `seq` are read. Never moves back, never past the last message. Returns `{last_seq, unread_owner, read_seq}` |
 
 - The chat device is the device that last claimed the job's `qualifying` stage (`jobs.chat_device_id`, set on claim).
   It may append until the next claim, also after its `ask` or `qualify` released the lease, so its final reply

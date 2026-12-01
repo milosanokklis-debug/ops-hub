@@ -21,9 +21,10 @@ const shape = (m: ChatRow) => ({ ...m, body: JSON.parse(m.body) as Record<string
 async function summary(db: D1Database, id: string) {
   return db.prepare(
     `SELECT COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id = jobs.id), 0) AS last_seq,
-       (SELECT COUNT(*) FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq) AS unread_owner
+       (SELECT COUNT(*) FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq) AS unread_owner,
+       chat_read_seq AS read_seq
      FROM jobs WHERE id = ?`,
-  ).bind(id).first<{ last_seq: number; unread_owner: number }>();
+  ).bind(id).first<{ last_seq: number; unread_owner: number; read_seq: number }>();
 }
 
 /** GET (person, or a device of the job's lane): forward from `after`, or the newest before `before`, oldest first. */
