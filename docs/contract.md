@@ -27,7 +27,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
 
-Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0), including the v3.12 device commands and the
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
@@ -509,8 +509,8 @@ Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
   stored as `owner/name`. A bare name or any other form is 422 `bad_body` and the detail says to send `owner/name`.
   Existing rows are not changed.
 - `POST /jobs/:id/cancel` (Both; a device only for a job of its own lane; body `{note?}`): a job that is not `done`,
-  `failed` or `dead` becomes `failed` with note `cancelled` or `cancelled: <note>`, no holder and no lease, and one
-  `job.cancelled` event. A job already terminal is returned unchanged (200, no event), so it is safe to repeat.
+  `failed` or `dead` is stored as `failed` with note `cancelled` or `cancelled: <note>`, no holder and no lease, and
+  one `job.cancelled` event; reads show it as `cancelled` (v3.24). A job already terminal is returned unchanged (200, no event), so it is safe to repeat.
   Nothing is deleted. The client calls it `cancelJob(id, note?)`.
 
 ### Multi-repo jobs (hub-multi-repo)
@@ -952,3 +952,15 @@ Archives (the device archives the owner session it leaves; the raw transcript st
 
 The hub never sends a Qualifier's question (owner audience, `needs_answers`) to BigBossSteven; the v3.17 rule only
 permits a device to answer one. No client change.
+
+### v3.24 Cancelled state
+
+A cancelled job reads as `cancelled`. The stored state stays `failed` (no migration): every read shows a job whose
+stored state is `failed` and whose note starts with `cancelled` as `cancelled`, including jobs cancelled before v3.24.
+- `GET /jobs` (full and `fields=summary`), `GET /jobs/:id`, the job returned by every job route and the `state` in a
+  job event's data use the read state. A job `failed` with any other note stays `failed`; `dead` is unchanged.
+- `GET /jobs?state=cancelled` lists cancelled jobs only; `?state=failed` lists real failures only. Any other unknown
+  value is 422 as before.
+- Writes and guards use the stored state: cancel, complete, leases, retries and `open=1` behave as before, and a
+  cancelled job is terminal like a failed one (cancelling it again returns it unchanged).
+- Client 0.11.0: `JobState` includes `"cancelled"`. Clients treat it as closed, like `failed`, but not as a failure.

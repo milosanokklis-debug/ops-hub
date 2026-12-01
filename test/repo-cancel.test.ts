@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, call, BASE } from "./helpers";
+import type { JobState } from "../packages/client/src/types";
 
 interface Job { id: string; repo: string; state: string; note: string | null; lease_expires_at: string | null }
 
@@ -64,12 +65,12 @@ describe("job repo format", () => {
 });
 
 describe("job cancel", () => {
-  it("AC-2.1 cancel moves a non-terminal job to failed with a cancelled note and one event", async () => {
+  it("AC-2.1 cancel moves a non-terminal job to cancelled with a cancelled note and one event", async () => {
     const j = (await (await create({ flow: "v3" })).json()) as Job;
     const r = await personCall("POST", `/jobs/${j.id}/cancel`, { note: "retired v1 job" });
     expect(r.status).toBe(200);
     const out = (await r.json()) as Job;
-    expect(out.state).toBe("failed");
+    expect(out.state).toBe("cancelled");
     expect(out.note).toMatch(/^cancelled/);
     expect(out.note).toContain("retired v1 job");
     expect(out.lease_expires_at).toBeNull();
@@ -81,7 +82,7 @@ describe("job cancel", () => {
     expect(j.state).toBe("ready");
     const r = await personCall("POST", `/jobs/${j.id}/cancel`);
     expect(r.status).toBe(200);
-    expect(((await r.json()) as Job).state).toBe("failed");
+    expect(((await r.json()) as Job).state).toBe("cancelled");
   });
 
   it("AC-2.2 cancelling twice leaves state, note and events unchanged", async () => {
@@ -120,7 +121,7 @@ describe("job cancel", () => {
     const d = await makeDevice("work");
     const r = await deviceCall(d, "POST", `/jobs/${j.id}/cancel`);
     expect(r.status).toBe(200);
-    expect(((await r.json()) as Job).state).toBe("failed");
+    expect(((await r.json()) as Job).state).toBe("cancelled");
   });
 
   it("AC-2.1 cancel clears the holder and lease of a claimed job", async () => {
@@ -155,5 +156,59 @@ describe("job cancel", () => {
     expect(out.state).toBe(state);
     expect(out.note).toBe("orig");
     expect(await types(j.id)).toEqual(evs);
+  });
+});
+
+describe("cancelled state on read (v3.24)", () => {
+  const stored = async (note: string) => {
+    const j = (await (await create({ flow: "v3" })).json()) as Job;
+    await env.DB.prepare("UPDATE jobs SET state = 'failed', note = ? WHERE id = ?").bind(note, j.id).run();
+    return j.id;
+  };
+  const list = async (query: string) => {
+    const r = await personCall("GET", `/jobs${query}`);
+    expect(r.status).toBe(200);
+    return (await r.json()) as Job[];
+  };
+  const stateIn = (jobs: Job[], id: string) => jobs.find((x) => x.id === id)?.state;
+
+  it("a cancelled job reads as cancelled everywhere, and its event says so", async () => {
+    const j = (await (await create({ flow: "v3" })).json()) as Job;
+    const r = await personCall("POST", `/jobs/${j.id}/cancel`, { note: "obsolete" });
+    expect(((await r.json()) as Job).state).toBe("cancelled");
+    expect(((await (await personCall("GET", `/jobs/${j.id}`)).json()) as Job).state).toBe("cancelled");
+    expect(stateIn(await list(""), j.id)).toBe("cancelled");
+    expect(stateIn(await list("?fields=summary"), j.id)).toBe("cancelled");
+    const ev = await env.DB.prepare("SELECT data FROM events WHERE subject_id = ? AND type = 'job.cancelled'").bind(j.id).first<{ data: string }>();
+    expect(JSON.parse(ev!.data).state).toBe("cancelled");
+    const raw = await env.DB.prepare("SELECT state FROM jobs WHERE id = ?").bind(j.id).first<{ state: string }>();
+    expect(raw!.state).toBe("failed");
+  });
+
+  it("an old cancel reads as cancelled, a real failure stays failed, and the filter tells them apart", async () => {
+    const old = await stored("cancelled: old");
+    const boom = await stored("boom");
+    const all = await list("");
+    expect(stateIn(all, old)).toBe("cancelled");
+    expect(stateIn(all, boom)).toBe("failed");
+    const want: JobState = "cancelled";
+    const cancelled = await list(`?state=${want}`);
+    expect(cancelled.map((x) => x.id)).toContain(old);
+    expect(cancelled.every((x) => x.state === "cancelled")).toBe(true);
+    const failed = await list("?state=failed");
+    expect(failed.map((x) => x.id)).toContain(boom);
+    expect(failed.map((x) => x.id)).not.toContain(old);
+    expect(failed.every((x) => x.state === "failed")).toBe(true);
+    expect((await personCall("GET", "/jobs?state=nope")).status).toBe(422);
+  });
+
+  it("open=1 still leaves cancelled jobs out, and a second cancel is a no-op", async () => {
+    const old = await stored("cancelled");
+    expect((await list("?open=1")).map((x) => x.id)).not.toContain(old);
+    const evs = await types(old);
+    const r = await personCall("POST", `/jobs/${old}/cancel`, { note: "again" });
+    const out = (await r.json()) as Job;
+    expect([out.state, out.note]).toEqual(["cancelled", "cancelled"]);
+    expect(await types(old)).toEqual(evs);
   });
 });

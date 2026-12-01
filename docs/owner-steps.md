@@ -215,5 +215,5 @@ interval 5 minutes, alert contact: the owner's email or phone. (The hub cannot w
 
 When you create a job, send the repo as `owner/name` (or paste the GitHub URL; the hub keeps `owner/name`). A bare name such
 as `personal-planner` is refused with a 422, because the PC listener cannot clone it. To retire a stuck or old job, call
-`POST /v1/jobs/<id>/cancel` as the person (client: `cancelJob(id, note)`); the job becomes `failed` with a note starting
-"cancelled". Repeating the call does nothing.
+`POST /v1/jobs/<id>/cancel` as the person (client: `cancelJob(id, note)`); the job reads as `cancelled` (stored
+as `failed` with a note starting "cancelled"). Real failures still read `failed`. Repeating the call does nothing.

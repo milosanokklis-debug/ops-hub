@@ -15,10 +15,15 @@ export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempo
 export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls"] as const;
-export const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].join(", ");
+/**
+ * Contract v3.24: the job state as reads show it. Cancel stores `failed` with a note starting "cancelled"; reads show
+ * that as `cancelled`. Writes and guards use the stored `state`.
+ */
+export const READ_STATE = "CASE WHEN state = 'failed' AND note LIKE 'cancelled%' THEN 'cancelled' ELSE state END";
+export const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)).join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
-export const JOB_DATA = "json_object('state', state, 'attempts', attempts)";
+export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
 export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
@@ -26,7 +31,7 @@ export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] 
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
-export const STATES = ["ready", "claimed", "questions", "running", "draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead"] as const;
+export const STATES = ["ready", "claimed", "questions", "running", "draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead", "cancelled"] as const;
 
 /**
  * Statements that set flag `kind` on job `jobId` unless one is active (v3.6), with a flag.set event.

@@ -65,7 +65,7 @@ function taskCalls(send: Send) {
     /** flow v3 creates a draft; a device may create only v3 jobs in its own lane. */
     createJob: (j: JobInput) => send<Job>("POST", "/jobs", j),
     submitJob: (id: string) => send<Job>("POST", `/jobs/${seg(id)}/submit`),
-    /** Retires a job that is not terminal (it becomes failed, note "cancelled: ..."); a terminal job is returned unchanged. */
+    /** Retires a job that is not terminal (it reads as cancelled, note "cancelled: ..."); a terminal job is returned unchanged. */
     /** A person approves or rejects any job; a device only its own personal jobs with device_self_approve on (v3.11). */
     approveJob: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/approve`, note === undefined ? {} : { note }),
     rejectJob: (id: string, note: string) => send<Job>("POST", `/jobs/${seg(id)}/reject`, { note }),

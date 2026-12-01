@@ -65,7 +65,7 @@ describe("console job-board routes (v3.16)", () => {
     expect(rejected.state).toBe("qualifying");
     expect(rejected.progress.some((e) => e.text === "rejected by console:work: too big")).toBe(true);
     const c = await job("work", "building");
-    expect((await ok("POST", `/console/jobs/${c}/cancel`, { note: "obsolete" })).state).toBe("failed");
+    expect((await ok("POST", `/console/jobs/${c}/cancel`, { note: "obsolete" })).state).toBe("cancelled");
     const b = await job("work", "building");
     const qo = await question(b, "owner");
     const qs = await question(b, "steven");

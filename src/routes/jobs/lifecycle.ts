@@ -49,8 +49,9 @@ export async function reject(c: Ctx): Promise<Response> {
 }
 
 /**
- * Retires a job that is not terminal: it goes to failed (the existing terminal state, so no migration) with a
- * "cancelled" note, no holder and its open questions closed. A job already done, failed or dead is returned unchanged.
+ * Retires a job that is not terminal: it is stored as failed (the existing terminal state, so no migration) with a
+ * "cancelled" note, which reads show as `cancelled` (v3.24), no holder and its open questions closed. A job already
+ * done, failed or dead (or cancelled) is returned unchanged.
  */
 export async function cancel(c: Ctx): Promise<Response> {
   const raw = jsonBody(c);
