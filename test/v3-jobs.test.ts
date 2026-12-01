@@ -33,7 +33,7 @@ const types = async (id: string) =>
   (await env.DB.prepare("SELECT type FROM events WHERE subject_id = ? ORDER BY id").bind(id).all<{ type: string }>()).results.map((r) => r.type);
 const jobRow = (id: string) => env.DB.prepare("SELECT state, lease_expires_at, claimed_by, attempts FROM jobs WHERE id = ?").bind(id).first<{ state: string; lease_expires_at: string | null; claimed_by: string | null; attempts: number }>();
 const pastLease = (id: string) => env.DB.prepare("UPDATE jobs SET lease_expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), id).run();
-const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "builder", tier: "sonnet", reasoning: "Small change in one module." };
+const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", reasoning: "Small change in one module." };
 
 /** A v3 job moved to qualifying and held by device d. */
 async function heldQualifying(d: TestDevice, over: Record<string, unknown> = {}): Promise<Job> {

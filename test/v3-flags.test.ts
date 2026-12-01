@@ -12,7 +12,7 @@ function body(over: Record<string, unknown> = {}) {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
   return { lane: "work", repo: "owner/flags", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `fl-${n}`, flow: "v3", ...over };
 }
-const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "builder", tier: "opus", reasoning: "Touches auth." };
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "opus", reasoning: "Touches auth." };
 const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 
 async function drain() {
