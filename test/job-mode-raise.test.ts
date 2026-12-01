@@ -74,4 +74,24 @@ describe("raise job mode", () => {
     const n = await env.DB.prepare("SELECT count(*) AS n FROM events WHERE type = 'job.mode' AND subject_id = ?").bind(b.id).first<{ n: number }>();
     expect(n?.n).toBe(1);
   });
+
+  it("AC-3.5 only a building v3 job can be raised; other held states are refused", async () => {
+    const d = await makeDevice("work");
+    for (const state of ["running", "review"]) {
+      const b = await building(d);
+      await env.DB.prepare("UPDATE jobs SET state = ? WHERE id = ?").bind(state, b.id).run();
+      expect((await post(d, b.id, "mode", { mode: "critical", reason: "r" })).status).toBe(409);
+      expect(await modeOf(b.id)).toBe("light");
+    }
+  });
+
+  it("AC-3.6 two raises at once change the job once: one 200, one 409, one event", async () => {
+    const d = await makeDevice("work");
+    const b = await building(d);
+    const rs = await Promise.all([post(d, b.id, "mode", { mode: "critical", reason: "a" }), post(d, b.id, "mode", { mode: "critical", reason: "b" })]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    const ev = await env.DB.prepare("SELECT count(*) AS n FROM events WHERE type = 'job.mode' AND subject_id = ?").bind(b.id).first<{ n: number }>();
+    const pr = await env.DB.prepare("SELECT count(*) AS n FROM job_progress WHERE job_id = ?").bind(b.id).first<{ n: number }>();
+    expect([ev?.n, pr?.n]).toEqual([1, 1]);
+  });
 });
