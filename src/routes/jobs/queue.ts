@@ -17,12 +17,16 @@ export async function claim(c: Ctx): Promise<Response> {
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
   const token = newToken();
   // v3.3: no stage is the v1 claim (ready jobs only); qualifying keeps its state; approved moves to building.
-  // A held qualifying job has a holder; one-job-per-repo-and-path applies to the claims that start work.
+  // A held qualifying job has a holder. A v1 ready claim keeps one-job-per-repo-and-path. An approved claim
+  // (hub-parallel-builds) skips only a job whose branch another running job on the same repo uses; the per-repo cap
+  // is the device's.
   const from = stage ?? "ready";
   const to = stage === "qualifying" ? "qualifying" : stage === "approved" ? "building" : "claimed";
   const pick = stage === "qualifying"
     ? "j.state = 'qualifying' AND j.claimed_by IS NULL"
-    : `j.state = '${from}' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
+    : stage === "approved"
+      ? `j.state = 'approved' AND (COALESCE(j.branch, '') = '' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.id <> j.id AND r.state IN ${RUNNING}))`
+      : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
