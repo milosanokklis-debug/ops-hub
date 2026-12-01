@@ -1,9 +1,9 @@
 import { eventFor, newToken } from "../../events";
 import { json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { onlyKeys, reqStr, str } from "../../validate";
+import { oneOf, onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, AGENT_SQL, badState, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
+import { activity, AGENT_SQL, auditRow, badState, CLOSED_ANSWER, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerTurnOnly, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -76,5 +76,27 @@ export async function cancel(c: Ctx): Promise<Response> {
     eventFor(db, "questions", qtoken, { ...m, type: "question.closed" }, "json_object('job_id', job_id)"),
   ]);
   // upd is empty when the job was already terminal (or lost a race): nothing changed, answer with it as it is.
+  return json(await oneJob(db, id));
+}
+
+/** v3.25: the owner (a person, or the console in an owner turn) sets a v3 job's drive before approval. */
+export async function setDrive(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["drive"]);
+  const drive = oneOf(b.drive, "drive", DRIVES);
+  ownerTurnOnly(c, "changes a job's drive");
+  const id = c.params[0];
+  const cur = await jobHead(c, id);
+  if (cur.flow !== "v3" || !DRIVE_STATES.includes(cur.state)) throw badState(`the drive of a ${cur.state} job cannot change`);
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, "job.drive");
+  const [upd] = await db.batch([
+    db.prepare(`UPDATE jobs SET drive = ?, updated_at = ?, wtoken = ? WHERE id = ? AND flow = 'v3' AND state IN (SELECT value FROM json_each(?)) RETURNING id`)
+      .bind(drive, m.at, token, id, JSON.stringify(DRIVE_STATES)),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    auditRow(db, c, `drive set to ${drive} by ${c.caller.actor}`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) throw badState("the job is past approval");
   return json(await oneJob(db, id));
 }

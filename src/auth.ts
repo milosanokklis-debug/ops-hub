@@ -21,6 +21,8 @@ export interface Caller {
   turnToken?: string;
   /** v3.16: a lane console acting inside a live turn (actor console:<lane>, no device id). */
   console?: boolean;
+  /** v3.25: the kind of the console's live turn (owner or event); set with `console`. */
+  turnKind?: string | null;
 }
 
 const MAX_SKEW_SEC = 60;

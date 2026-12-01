@@ -12,7 +12,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by"] as const;
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls"] as const;
 /**
@@ -218,6 +218,16 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+
+/** Contract v3.25: who drives a job: the owner with its Qualifier (plan) or the agents (auto). */
+export const DRIVES = ["plan", "auto"] as const;
+/** v3.25: the states in which the owner may change a job's drive. */
+export const DRIVE_STATES = ["draft", "qualifying", "needs_answers", "awaiting_approval"];
+
+/** v3.25: a console event turn acts for no one; the routes the owner keeps for himself refuse it. */
+export function ownerTurnOnly(c: Ctx, what: string): void {
+  if (c.caller.console && c.caller.turnKind !== "owner") throw forbidden(`only the owner ${what}; a console event turn may not`);
+}
 
 /** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
 export const MODES = ["light", "critical"] as const;
