@@ -29,10 +29,10 @@ describe("job agent and tier", () => {
       const r = await post(d, id, "qualify", b);
       expect(r.status).toBe(422);
       const msg = JSON.stringify(await r.json());
-      expect(msg).toContain("ops-builder, ui-builder, local-builder");
+      expect(msg).toContain("ops-builder, ui-builder, local-builder, ui-forge");
     }
     expect(await stateOf(id)).toBe("qualifying");
-    for (const agent of ["ops-builder", "ui-builder", "local-builder"]) {
+    for (const agent of ["ops-builder", "ui-builder", "local-builder", "ui-forge"]) {
       const id2 = await held(d);
       expect((await post(d, id2, "qualify", { ...QUALIFY, agent })).status).toBe(200);
     }
