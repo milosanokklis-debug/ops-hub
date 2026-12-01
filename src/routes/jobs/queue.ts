@@ -175,3 +175,24 @@ export function progress(c: Ctx): Promise<Response> {
     };
   }, true);
 }
+
+/** The holder raises its job's mode to critical (never lowers it); the reason goes in the progress log. */
+export async function raiseMode(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["mode", "reason"]);
+  const mode = oneOf(b.mode, "mode", MODES);
+  const reason = reqStr(b.reason, "reason", 2000);
+  const [id] = c.params;
+  await jobHead(c, id);
+  const row = await c.env.DB.prepare("SELECT mode FROM jobs WHERE id = ?").bind(id).first<{ mode: string | null }>();
+  if (mode !== "critical" || row?.mode === "critical") throw badState("a job's mode can only be raised to critical, never lowered");
+  return leaseOp(c, "job.mode", () => ({
+    set: "mode = 'critical'",
+    binds: [],
+    extra: (token) => [
+      c.env.DB.prepare(
+        "INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, id, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?",
+      ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, `mode raised to critical: ${reason}`, id, token),
+    ],
+  }));
+}
