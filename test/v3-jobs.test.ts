@@ -321,7 +321,7 @@ describe("v3 job lifecycle", () => {
     expect((await types(b.id)).at(-1)).toBe("job.failed");
   });
 
-  it("AC-3.10 a building job blocks claims of other jobs in the same repo and path", async () => {
+  it("AC-3.10 a building job blocks v1 claims in the same repo and path, not approved claims (hub-parallel-builds)", async () => {
     const d = await makeDevice("work");
     const path = `src/shared-${crypto.randomUUID().slice(0, 8)}`;
     await building(d, { path });
@@ -329,8 +329,10 @@ describe("v3 job lifecycle", () => {
     const other = await heldQualifying(held, { path });
     await post(held, other.id, "qualify", QUALIFY);
     await personCall("POST", `/jobs/${other.id}/approve`, {});
-    expect((await claimStage(d, "approved")).status).toBe(204);
     await personCall("POST", "/jobs", body({ path }));
     expect((await claimStage(d)).status).toBe(204);
+    const r = await claimStage(d, "approved");
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Job).id).toBe(other.id);
   });
 });
