@@ -229,5 +229,10 @@ export function ownerTurnOnly(c: Ctx, what: string): void {
   if (c.caller.console && c.caller.turnKind !== "owner") throw forbidden(`only the owner ${what}; a console event turn may not`);
 }
 
+/** v3.25: on a PLAN job a lane device or a console event turn never decides for the owner (403 forbidden). */
+export function ownerOnPlan(c: Ctx, drive: string | null | undefined, what: string): void {
+  if (drive === "plan" && (c.caller.deviceId || (c.caller.console && c.caller.turnKind !== "owner"))) throw forbidden(`only the owner ${what} a PLAN job`);
+}
+
 /** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
 export const MODES = ["light", "critical"] as const;

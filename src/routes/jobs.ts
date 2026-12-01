@@ -1,7 +1,7 @@
 import type { Route } from "../router";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
 import { ask, answer } from "./jobs/questions";
 
@@ -16,6 +16,7 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["device", "person"], handler: reject },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/drive$/, bases: ["person"], handler: setDrive },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/allow-merge$/, bases: ["person"], handler: allowMerge },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/ask$/, bases: ["device"], handler: ask },

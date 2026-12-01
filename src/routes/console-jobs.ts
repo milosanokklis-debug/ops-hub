@@ -8,7 +8,7 @@ import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { jobHead } from "./jobs/shared";
 import { clear as clearFlag, set as setFlag } from "./flags";
@@ -52,6 +52,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/approve$/, bases: ["device"], handler: onJob(approve) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
