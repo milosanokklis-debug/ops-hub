@@ -99,6 +99,13 @@ Rules: `docs/contract.md` v3.22.
 `JobState` includes `"cancelled"`: a cancelled job reads as `cancelled`, and `listJobs({ state: "cancelled" })` lists
 them. Treat it as closed, like `failed`, but not as a failure. Rules: `docs/contract.md` v3.24.
 
+## Drive, Qualifier chat and merge permission (0.12.0, contract v3.25)
+
+`Job.drive` is `plan` or `auto` (absent from an older hub: treat it as `auto`); `createJob` takes `drive`. A person:
+`setDrive(id, drive)`, `jobChat(id, { after?, before?, limit? })`, `postJobChat(id, text)`, `allowMerge(id, note?)`.
+A device: `jobChat(id, { after })`, `appendJobChat(id, messages)` and `readJobChat(id, seq)` (the chat device only);
+in a console turn, `setDrive` and `allowMerge` (owner turns only). Rules: `docs/contract.md` v3.25.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
