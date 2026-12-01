@@ -75,7 +75,7 @@ async function reset(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const at = iso(c.now);
   await db.batch([
-    // v3.19: the session being dropped is archived first (reason owner).
+    // v3.22: the session being dropped is archived first (reason owner).
     db.prepare(
       `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
        SELECT ?, lane, session_id, 'owner', NULL, ${ARCHIVE_FROM}, (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane), ?

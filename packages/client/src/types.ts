@@ -279,6 +279,9 @@ export interface Console {
   turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
 }
 export interface ConsoleMessage { seq: number; lane: Lane; role: ConsoleRole; kind: ConsoleKind; body: Record<string, unknown>; created_at: string }
+/** v3.22: an archived console session, its message range and carry-over note. */
+export interface ConsoleArchive { id: string; lane: Lane; session_id: string; reason: "idle" | "context" | "owner"; note: string | null; from_seq: number; to_seq: number; created_at: string }
+export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "context"; note?: string }
 export interface ConsoleMessagesQuery { after?: number; before?: number; limit?: number }
 export interface ConsolePending { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
 export interface ConsoleClaim { turn_id: string; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }

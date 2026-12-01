@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleRow, resetConsoles } from "./console-helpers";
 
-// v3.19: only judgment events wake the console within the 20 s / 120 s debounce; the rest wait BATCH_MS (15 min);
+// v3.22: only judgment events wake the console within the 20 s / 120 s debounce; the rest wait BATCH_MS (15 min);
 // device flags (devops, stalled, question) never reach it.
 const MIN = 60_000;
 
@@ -44,7 +44,7 @@ beforeEach(async () => {
   w = await makeDevice("work");
 });
 
-describe("console wake rules (v3.19)", () => {
+describe("console wake rules (v3.22)", () => {
   it("device devops, stalled and question flags, set or cleared, add no console message", async () => {
     const id = await job();
     for (const kind of ["devops", "stalled", "question"]) {

@@ -177,7 +177,7 @@ async function renew(c: Ctx): Promise<Response> {
   return json({ expires_at: r.turn_expires_at, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
-/** v3.19: archive the session the device is leaving, up to the last message handed to this turn. */
+/** v3.22: archive the session the device is leaving, up to the last message handed to this turn. */
 async function archive(c: Ctx): Promise<Response> {
   const t = await liveTurn(c);
   const b = jsonBody(c);

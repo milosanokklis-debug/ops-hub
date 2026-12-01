@@ -88,6 +88,12 @@ Both clients: `getUsageWindows({ lane? })`, `listRuns({ lane?, since?, running?,
 Device client: `putUsageWindows({ windows, source, observed_at })` and `postRun(run)` (counts only; one row per
 `run_key`). Rules: `docs/contract.md` v3.18.
 
+## Console archives (0.10.0, contract v3.22)
+
+Device turn (`consoleTurn(token)`): `archive({ session_id, reason: "idle" | "context", note? })`, `archives()` and
+`archiveMessages(id, { limit? })`. Person client: `consoleArchives(lane)` and `consoleArchiveMessages(lane, id, { limit? })`.
+Rules: `docs/contract.md` v3.22.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim

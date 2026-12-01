@@ -29,7 +29,7 @@ async function workJob(): Promise<string> {
   ).bind(id, `src/${id}`, id, at, at).run();
   return id;
 }
-/** An urgent (v3.19) event: it follows the 20 s / 120 s debounce. */
+/** An urgent (v3.22) event: it follows the 20 s / 120 s debounce. */
 const eventAt = (jobId: string, msAgo: number) =>
   env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'job.failed', ?, '{}')")
     .bind(new Date(Date.now() - msAgo).toISOString(), jobId).run();

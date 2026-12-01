@@ -7,7 +7,7 @@ import { onlyKeys } from "../validate";
 
 export const TURN_MS = 30 * 60_000;
 export const TURN_MAX_MS = 6 * 3_600_000;
-/** Urgent event debounce (v3.19): due once the newest event is QUIET_MS old, or the oldest urgent one MAX_WAIT_MS old. */
+/** Urgent event debounce (v3.22): due once the newest event is QUIET_MS old, or the oldest urgent one MAX_WAIT_MS old. */
 export const QUIET_MS = 20_000;
 export const MAX_WAIT_MS = 120_000;
 /** Without an urgent event, waiting events are due once the oldest is this old. */
@@ -90,7 +90,7 @@ export function seqParam(v: string | undefined, name: string, min: number, max: 
   return n;
 }
 
-/** v3.19 archives. SQL for a new archive's from_seq, inside a SELECT ... FROM consoles: the previous to_seq + 1, or 1. */
+/** v3.22 archives. SQL for a new archive's from_seq, inside a SELECT ... FROM consoles: the previous to_seq + 1, or 1. */
 export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane), 0) + 1";
 export const ARCHIVE_COLS = "id, lane, session_id, reason, note, from_seq, to_seq, created_at";
 

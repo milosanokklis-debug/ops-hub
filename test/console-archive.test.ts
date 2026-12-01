@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
 import { resetConsoles } from "./console-helpers";
 
-// v3.19: archive records of console sessions, listed and read back on request.
+// v3.22: archive records of console sessions, listed and read back on request.
 interface Archive { id: string; lane: string; session_id: string; reason: string; note: string | null; from_seq: number; to_seq: number; created_at: string }
 interface Msg { seq: number; role: string; kind: string; body: { text?: string } }
 
@@ -28,7 +28,7 @@ beforeEach(async () => {
   w = await makeDevice("work");
 });
 
-describe("console archives (v3.19)", () => {
+describe("console archives (v3.22)", () => {
   it("the device archives a session; list and messages show its text range; a second archive starts after the first", async () => {
     const start = (await env.DB.prepare("SELECT COALESCE(MAX(seq), 0) AS s FROM console_messages").first<{ s: number }>())!.s;
     await owner("one");

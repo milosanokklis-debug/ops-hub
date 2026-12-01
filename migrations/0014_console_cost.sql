@@ -1,4 +1,4 @@
--- Contract v3.19: the console wakes fast only for judgment events; device flags never reach it.
+-- Contract v3.22: the console wakes fast only for judgment events; device flags never reach it.
 -- Oldest waiting urgent event (recomputed from the messages after consumed_seq, like the other waiting columns).
 ALTER TABLE consoles ADD COLUMN urgent_waiting_at TEXT;
 

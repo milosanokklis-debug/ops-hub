@@ -24,8 +24,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /consoles/*, /console/* | New: one lane console per lane (person routes, device turn routes, token-gated job-board routes) | v3.16 |
 | POST /questions/:id/answer | A device also answers an open owner question of its own lane's v3 job in `needs_answers` (a Qualifier question; BigBossSteven), with no setting, with an audit row | v3.17 |
 | /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
+| /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
 
-Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0), including the v3.12 device commands and the
+Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
 
@@ -899,3 +900,37 @@ closed_at, state}]`, PRs that opened, merged or closed since `since` (all when n
 Client 0.9.0: shared `getUsageWindows`, `listRuns`, `runSummary`, `listPrs`; device `putUsageWindows`, `postRun`;
 types `UsageWindow`, `UsageWindows`, `UsageWindowsInput`, `DeviceUsage`, `RunInput`, `AgentRun`, `RunFilter`,
 `RunTotals`, `RunSummary`, `JobPr`.
+
+### v3.22 Console cost: wake rules and archives
+
+Additive (migration `0014_console_cost.sql`): the `consoles` row gains `urgent_waiting_at`, and a new table
+`console_archives` holds archive records. No route, field or column was removed; the `/console/*` responses keep
+their fields. An old device keeps working: it only gets fewer event turns.
+
+Event injection (changes v3.16):
+- `flag.set` is injected only for kind `helpmee`. `devops`, `stalled` and `question` flags never reach the console
+  (they go to Devops and BigBossSteven); `flag.cleared` stays out as before.
+- Each event message body carries `urgent` (boolean). It is `true` for `job.qualified` (the job is
+  `awaiting_approval`), `question.asked` of a job in `needs_answers`, a `helpmee` `flag.set`, `job.failed`, and any
+  event whose job (or `data.state`) is `dead`.
+- Debounce: when an urgent event waits, the batch is due once the newest event is 20 s old or the oldest urgent one
+  120 s old. Otherwise waiting events are due once the oldest is 15 min old. An owner turn still takes every waiting
+  event. A claim and a stop recompute `urgent_waiting_at` like the other waiting columns.
+
+Archives (the device archives the owner session it leaves; the raw transcript stays on the PC):
+
+| Route | Token | Body | Result |
+|---|---|---|---|
+| POST /console/archive | yes | {session_id, reason: "idle" \| "context" \| "owner", note?} | Stores an archive of the lane: `from_seq` is the previous archive's `to_seq + 1` (or 1), `to_seq` the last message handed to this turn's claim. `note` up to 4000 chars. 201 with the ConsoleArchive |
+| GET /console/archives | yes | | The lane's newest 50 archives, newest first, without messages |
+| GET /console/archives/:id/messages?limit= | yes | | The archive range's `owner` and `console` `text` messages, oldest first (limit 1..500, default 200). Another lane's archive is 404 |
+| GET /consoles/:lane/archives | person | | As GET /console/archives for that lane |
+| GET /consoles/:lane/archives/:id/messages?limit= | person | | As the device route |
+
+- ConsoleArchive = `{id, lane, session_id, reason, note, from_seq, to_seq, created_at}`.
+- `POST /consoles/:lane/reset` also writes an archive with reason `owner` (range up to the lane's last message) when
+  a session was set.
+- Only the owner's text and the console's final replies are read back; the note holds what the device chose to
+  carry (recent owner text and replies, job ids, titles and states), never tool output, paths or tokens.
+- Client 0.10.0: turn `archive`, `archives`, `archiveMessages`; person `consoleArchives`, `consoleArchiveMessages`;
+  types `ConsoleArchive`, `ConsoleArchiveInput`.
