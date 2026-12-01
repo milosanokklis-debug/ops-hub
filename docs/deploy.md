@@ -21,8 +21,12 @@ curl -s https://hub.example.com/health # {"ok":true}
 ```bash
 npm test
 npx wrangler d1 migrations apply ops-hub --remote   # only when migrations/ changed
-npx wrangler deploy
+npm run deploy
 ```
+
+Deploy only through `npm run deploy` (`scripts/deploy.sh`): it refuses to deploy while the remote D1 database has pending
+migrations, so a deploy can't ship code that needs a column the database lacks (2026-12-01: 0012/0013 were unapplied
+and `GET /jobs` returned 500). Apply the migrations (back up first), then rerun it.
 
 Lane isolation (contract v3.13) needs `migrations/0008_proposal_lane.sql`: apply the migration first, then deploy;
 the new Worker fails on proposals without the `lane` column. Steps: [owner-steps.md](owner-steps.md).
