@@ -1,10 +1,10 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { onlyKeys, oneOf } from "../../validate";
-import { FLAG_KINDS, JOB_COLS, STATES, withQuestions, type JobRow } from "./shared";
+import { FLAG_KINDS, JOB_COLS, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
-const SUMMARY_COLS = `id, lane, repo, title, state, pr_url, lease_expires_at,
+const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at,
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 
@@ -39,7 +39,7 @@ export async function list(c: Ctx): Promise<Response> {
   const take = paging ? limit + 1 : 1000;
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) AND (?7 = 0 OR state NOT IN ('done', 'failed', 'dead'))
+      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR ${READ_STATE} = ?2) AND (?7 = 0 OR state NOT IN ('done', 'failed', 'dead'))
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
          AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))
        ORDER BY created_at, id LIMIT ?6`,
