@@ -11,7 +11,22 @@ beforeEach(async () => {
   // No quiet hours unless a test sets them.
   await personCall("PUT", "/settings", { quiet_hours: { start: "00:00", end: "00:00" } });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/**
+ * Pins Date to a fixed instant (2026-06-15 12:00 New York). The first test leaves a block at the real clock's next
+ * 17:00 UTC minus an hour in the shared database; with a real "now" in the 40 minutes before it, the held prompts
+ * waited for that block and the two AC-7.2 tests failed. A date months away keeps them apart.
+ */
+function freeze(): number {
+  const at = Date.parse("2026-06-15T16:00:00Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at);
+  return at;
+}
 
 async function phone() {
   const d = await makeDevice("personal");
@@ -96,7 +111,7 @@ describe("progress check at block end", () => {
     const token = await phone();
     const fcm = fakeFcm();
     const t = await newTask("Held task");
-    const now = Date.now();
+    const now = freeze();
     await sync([
       { id: crypto.randomUUID(), start: now - 40 * M, end: now - M, task_ids: [t.id] },
       { id: crypto.randomUUID(), start: now - 30 * 1000, end: now + 20 * M, task_ids: [] },
@@ -118,7 +133,7 @@ describe("progress check at block end", () => {
     const token = await phone();
     const fcm = fakeFcm();
     const t = await newTask("Quiet task");
-    const now = Date.now();
+    const now = freeze();
     await personCall("PUT", "/settings", { quiet_hours: { start: hhmm(now - 30 * M), end: hhmm(now + 30 * M) } });
     await sync([{ id: crypto.randomUUID(), start: now - 40 * M, end: now - M, task_ids: [t.id] }]);
     const sa = await serviceAccount();
