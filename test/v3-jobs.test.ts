@@ -6,7 +6,7 @@ import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 interface Question { id: string; text: string; answer: string | null; audience: string; answered_by: string | null }
 interface Job {
   id: string; lane: string; repo: string; path: string; state: string; flow?: string; lease_expires_at: string | null; attempts: number;
-  pr_url: string | null; handoff: string | null; brief: string | null; agent: string | null; tier: string | null; reasoning: string | null;
+  pr_url: string | null; handoff: string | null; brief: string | null; agent: string | null; tier: string | null; mode: string | null; reasoning: string | null;
   decision_note: string | null; questions: Question[];
 }
 
@@ -33,7 +33,7 @@ const types = async (id: string) =>
   (await env.DB.prepare("SELECT type FROM events WHERE subject_id = ? ORDER BY id").bind(id).all<{ type: string }>()).results.map((r) => r.type);
 const jobRow = (id: string) => env.DB.prepare("SELECT state, lease_expires_at, claimed_by, attempts FROM jobs WHERE id = ?").bind(id).first<{ state: string; lease_expires_at: string | null; claimed_by: string | null; attempts: number }>();
 const pastLease = (id: string) => env.DB.prepare("UPDATE jobs SET lease_expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), id).run();
-const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", reasoning: "Small change in one module." };
+const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small change in one module." };
 
 /** A v3 job moved to qualifying and held by device d. */
 async function heldQualifying(d: TestDevice, over: Record<string, unknown> = {}): Promise<Job> {
@@ -157,7 +157,7 @@ describe("v3 job lifecycle", () => {
     const q = (await r.json()) as Job;
     expect(q.state).toBe("awaiting_approval");
     expect(q.lease_expires_at).toBeNull();
-    expect({ handoff: q.handoff, brief: q.brief, agent: q.agent, tier: q.tier, reasoning: q.reasoning }).toEqual(QUALIFY);
+    expect({ handoff: q.handoff, brief: q.brief, agent: q.agent, tier: q.tier, mode: q.mode, reasoning: q.reasoning }).toEqual(QUALIFY);
     expect((await types(j.id)).at(-1)).toBe("job.qualified");
     // No longer held.
     expect((await post(d, j.id, "qualify", QUALIFY)).status).toBe(409);

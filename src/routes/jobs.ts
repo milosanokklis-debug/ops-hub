@@ -2,7 +2,7 @@ import type { Route } from "../router";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { approve, cancel, reject, submit } from "./jobs/lifecycle";
-import { claim, complete, progress, qualify, renew, report } from "./jobs/queue";
+import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
 import { ask, answer } from "./jobs/questions";
 
 export { LEASE_MS, MAX_ATTEMPTS, JOB_DATA, FLAG_KINDS, STATES, setFlag, clearFlag, badState, forbidden, CLOSED_ANSWER, closeQuestions, oneJob, jobHead } from "./jobs/shared";
@@ -22,5 +22,6 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/complete$/, bases: ["device"], handler: complete },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/qualify$/, bases: ["device"], handler: qualify },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/progress$/, bases: ["device"], handler: progress },
+  { method: "POST", pattern: /^\/queue\/([^/]+)\/mode$/, bases: ["device"], handler: raiseMode },
   { method: "POST", pattern: /^\/questions\/([^/]+)\/answer$/, bases: ["device", "person"], handler: answer },
 ];

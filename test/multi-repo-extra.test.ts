@@ -19,7 +19,7 @@ describe("multi-repo edge cases", () => {
     const j = (await (await personCall("POST", "/jobs", body({ related_repos: ["o/a"] }))).json()) as Job;
     await personCall("POST", `/jobs/${j.id}/submit`);
     await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" });
-    const r = await deviceCall(d, "POST", `/queue/${j.id}/qualify`, { handoff: "h", brief: "b", agent: "ops-builder", tier: "sonnet", reasoning: "r", related_repos: ["o/b"] });
+    const r = await deviceCall(d, "POST", `/queue/${j.id}/qualify`, { handoff: "h", brief: "b", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "r", related_repos: ["o/b"] });
     expect(((await r.json()) as Job).related_repos).toEqual(["o/b"]);
   });
 
@@ -32,7 +32,7 @@ describe("multi-repo edge cases", () => {
     const j = (await (await personCall("POST", "/jobs", body())).json()) as Job;
     await personCall("POST", `/jobs/${j.id}/submit`);
     await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" });
-    await deviceCall(d, "POST", `/queue/${j.id}/qualify`, { handoff: "h", brief: "b", agent: "ops-builder", tier: "sonnet", reasoning: "r" });
+    await deviceCall(d, "POST", `/queue/${j.id}/qualify`, { handoff: "h", brief: "b", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "r" });
     await personCall("POST", `/jobs/${j.id}/approve`, {});
     await deviceCall(d, "POST", "/queue/claim", { stage: "approved" });
     await deviceCall(d, "POST", `/queue/${j.id}/report`, { note: "a", pr_url: "https://github.com/owner/main/pull/1" });

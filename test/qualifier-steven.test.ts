@@ -14,7 +14,7 @@ const body = (lane: string) => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
   return { lane, repo: "owner/qs", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `qs-${n}`, flow: "v3" };
 };
-const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", reasoning: "Small." };
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
 const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
 const answer = (d: TestDevice, qid: string, a = "Go with D1: it is already in the repo.") => post(d, `/questions/${qid}/answer`, { answer: a });
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;

@@ -63,6 +63,8 @@ export interface Job {
   brief?: string | null;
   agent?: string | null;
   tier?: Tier | null;
+  /** Build mode: light or critical. Null only before qualification. */
+  mode?: Mode | null;
   reasoning?: string | null;
   decision_note?: string | null;
   session_ref?: string | null;
@@ -80,6 +82,7 @@ export interface Job {
   repos?: string[];
 }
 export type Tier = "opus" | "sonnet";
+export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[] }
 export interface JobFilter { flag?: FlagKind; state?: JobState }
@@ -87,8 +90,10 @@ export interface JobFilter { flag?: FlagKind; state?: JobState }
 export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; reasoning: string; /** replaces the list set at create */ related_repos?: string[] }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** replaces the list set at create */ related_repos?: string[] }
 export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
+/** The holder raises its job to critical; lowering is refused. */
+export interface RaiseModeInput { mode: "critical"; reason: string }
 export interface FlagInput { kind: FlagKind; reason: string }
 export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string; pr_urls?: string[] }
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; note?: string }

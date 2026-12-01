@@ -12,7 +12,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls"] as const;
 export const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].join(", ");
@@ -166,7 +166,7 @@ export function deviceId(caller: Caller): string {
 }
 
 export interface Head { lane: string; flow: string; state: string }
-export interface LeaseChange { set: string; binds: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
+export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
  * Runs a lease operation on job `id` for the calling device. `plan` sees the job's flow and state and returns the
@@ -186,7 +186,7 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
     db.prepare(
       `UPDATE jobs SET ${p.set}, updated_at = ?, wtoken = ?, last_activity_at = ?
        WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review'${orDone ? ", 'done'" : ""})
-         AND (state IN ('review', 'done') OR lease_expires_at > ?)
+         AND (state IN ('review', 'done') OR lease_expires_at > ?)${p.guard ? ` AND ${p.guard}` : ""}
        RETURNING id`,
     ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
@@ -213,3 +213,6 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+
+/** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
+export const MODES = ["light", "critical"] as const;
