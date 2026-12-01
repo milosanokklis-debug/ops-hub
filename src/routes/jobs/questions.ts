@@ -5,7 +5,7 @@ import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
 import { wrongLane } from "../tasks";
-import { activity, auditRow, badState, clearFlag, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, oneJob, setFlag } from "./shared";
+import { activity, auditRow, badState, clearFlag, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
 
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
@@ -38,6 +38,7 @@ export async function ask(c: Ctx): Promise<Response> {
     if (!q) throw badState(`the job is no longer ${row.state}`);
     return json(await oneJob(db, id));
   }
+  if (row.state === "qualifying") await noUnreadChat(db, id);
   const fresh = iso(c.now + LEASE_MS);
   return leaseOp(c, "job.asked", (cur) => {
     const insert = (aud: string) => (token: string) => {
@@ -56,7 +57,7 @@ export async function ask(c: Ctx): Promise<Response> {
     if (cur.state === "qualifying") {
       if (audience === "steven") throw new HttpError(422, "bad_body", "a qualifying job asks the owner only");
       // v3.5: the Qualifier's run ends here; the last answer puts the job back in the queue.
-      return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], extra: insert("owner") };
+      return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], guard: `NOT ${PLAN_UNREAD}`, extra: insert("owner") };
     }
     if (cur.state === "building" || cur.state === "review") {
       // v3.5: a steven question raises the question flag; an owner question here is a HELPMEE.
@@ -77,8 +78,8 @@ export async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT q.job_id, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
-    .bind(qid).first<{ job_id: string; audience: string; answered: number; lane: string; flow: string; state: string }>();
+  const q = await db.prepare("SELECT q.job_id, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<{ job_id: string; audience: string; answered: number; lane: string; flow: string; state: string; drive: string }>();
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
@@ -100,6 +101,8 @@ export async function answer(c: Ctx): Promise<Response> {
   }
   // v3.16: any other caller with a lane (MCP, the lane console) answers only questions of its own lane.
   if (c.caller.lane && q.lane !== c.caller.lane) throw wrongLane();
+  // v3.25: a Builder's steven question stays a device's to answer; anything else on a PLAN job is the owner's.
+  if (q.audience !== "steven" || c.caller.console) ownerOnPlan(c, q.drive, "answers for");
   const qtoken = newToken();
   const jtoken = newToken();
   const v3token = newToken();

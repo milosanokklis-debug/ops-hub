@@ -12,7 +12,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by"] as const;
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls"] as const;
 /**
@@ -20,14 +20,20 @@ export const JSON_COLS = ["related_repos", "pr_urls"] as const;
  * that as `cancelled`. Writes and guards use the stored `state`.
  */
 export const READ_STATE = "CASE WHEN state = 'failed' AND note LIKE 'cancelled%' THEN 'cancelled' ELSE state END";
-export const JOB_COLS = [...V1_COLS, ...V3_COLS, ...JSON_COLS].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)).join(", ");
+/** v3.25: SQL (in a query FROM jobs) for "a PLAN job with an owner chat message its Qualifier has not read". */
+export const PLAN_UNREAD = "(drive = 'plan' AND EXISTS (SELECT 1 FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq))";
+/** v3.25: the chat summary of a job, as columns of a query FROM jobs. */
+const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id = jobs.id), 0) AS chat_last_seq,
+  (SELECT COUNT(*) FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq) AS chat_unread,
+  chat_read_seq`;
+export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)), CHAT_COLS].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
 export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
-export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string };
+export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
@@ -78,7 +84,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], questions: qs, flags, progress };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -218,6 +224,27 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+
+/** Contract v3.25: who drives a job: the owner with its Qualifier (plan) or the agents (auto). */
+export const DRIVES = ["plan", "auto"] as const;
+/** v3.25: the states in which the owner may change a job's drive. */
+export const DRIVE_STATES = ["draft", "qualifying", "needs_answers", "awaiting_approval"];
+
+/** v3.25: a console event turn acts for no one; the routes the owner keeps for himself refuse it. */
+export function ownerTurnOnly(c: Ctx, what: string): void {
+  if (c.caller.console && c.caller.turnKind !== "owner") throw forbidden(`only the owner ${what}; a console event turn may not`);
+}
+
+/** v3.25: a PLAN Qualifier reads the owner's chat messages (opsctl job chat) before it asks or qualifies; 409 otherwise. */
+export async function noUnreadChat(db: D1Database, id: string): Promise<void> {
+  const r = await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND ${PLAN_UNREAD}`).bind(id).first();
+  if (r) throw badState("an owner chat message is unread: read it with opsctl job chat first");
+}
+
+/** v3.25: on a PLAN job a lane device or a console event turn never decides for the owner (403 forbidden). */
+export function ownerOnPlan(c: Ctx, drive: string | null | undefined, what: string): void {
+  if (drive === "plan" && (c.caller.deviceId || (c.caller.console && c.caller.turnKind !== "owner"))) throw forbidden(`only the owner ${what} a PLAN job`);
+}
 
 /** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
 export const MODES = ["light", "critical"] as const;

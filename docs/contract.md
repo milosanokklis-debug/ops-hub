@@ -451,6 +451,10 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
 | pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
 | repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
+| drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
+| merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto` |
+| merge_allowed_by | string or null | The actor that allowed it (`person:<email>`, `service:<name>` or `console:<lane>`) |
+| chat | object | `{last_seq, unread_owner, read_seq}` (v3.25): the job chat's last seq (0 for none), the owner messages its Qualifier has not read, and the seq up to which it read them (unread = owner messages after `read_seq`) |
 
 Question (v3 fields):
 
@@ -964,3 +968,52 @@ stored state is `failed` and whose note starts with `cancelled` as `cancelled`, 
 - Writes and guards use the stored state: cancel, complete, leases, retries and `open=1` behave as before, and a
   cancelled job is terminal like a failed one (cancelling it again returns it unchanged).
 - Client 0.11.0: `JobState` includes `"cancelled"`. Clients treat it as closed, like `failed`, but not as a failure.
+
+### v3.25 Job drive, Qualifier chat and merge permission
+
+Every v3 job has a **drive** the owner picks: `plan` or `auto`. `auto` is today's behaviour: BigBossSteven answers
+the Qualifier first (v3.17), the lane console may approve a handoff that matches the task, and the Builder merges.
+`plan`: the owner shapes the plan with the job's Qualifier in the job's chat, and the job merges only after the owner
+allows it. The light/critical `mode` (v3.21) is separate and unchanged.
+
+Drive and merge permission:
+
+| Route | Who | Notes |
+|---|---|---|
+| POST /jobs (body `drive`) | person, device, console | `plan` or `auto`, default `auto`; any other value 422 `bad_body`; a v1 job with `drive` 422 |
+| POST /jobs/:id/drive | person | `{drive}`. Only in `draft`, `qualifying`, `needs_answers` or `awaiting_approval`; later 409 `bad_state`. Event `job.drive` and a progress entry `drive set to <drive> by <actor>` |
+| POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
+| POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state` |
+| POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden` |
+
+PLAN rules the hub enforces (403 `forbidden`, nothing changes):
+- a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
+  A device still answers a `steven` question (a Builder's) as before;
+- a device approving a PLAN job through the v3.11/v3.13 self-approve switch;
+- the lane console approving or answering for a PLAN job in an `event` turn, and changing any job's drive or allowing
+  a merge in an `event` turn. In an `owner` turn the console acts as before.
+
+The chat (PLAN jobs only; `job_messages`, migration 0016). Roles `owner`, `qualifier`, `system`; kinds `text`,
+`tool`, `status`, `error`; `body` is a JSON object for display (`{text}` for text), never HTML.
+
+| Route | Who | Notes |
+|---|---|---|
+| GET /jobs/:id/chat?after=&before=&limit= | person; device of the job's lane | Oldest first. `after` reads forward from a seq; `before` reads back in history; neither: the latest. `limit` 1 to 500, default 200. Another lane's device 403 `wrong_lane` |
+| POST /jobs/:id/chat | person | `{text}`, 1 to 20,000 chars; 201 with the message (role `owner`, actor the caller). By state: `draft`, `qualifying`: stored, unread. `needs_answers`: also answers every open owner question with the text (answered_by the caller) and the job goes back to `qualifying`. `awaiting_approval`: also rejects with the text as the note (event `job.rejected`) and the job goes back to `qualifying`. `approved` and later: 409 `bad_state` (read-only). An `auto` job: 409 `bad_state` |
+| POST /queue/:id/chat | the chat device | `{messages:[{kind, body, id?}]}`, 1 to 100 messages, each body at most 16 KB. Role `qualifier`. A repeated `id` from the same device is stored once. Returns `{last_seq, unread_owner, read_seq}` |
+| POST /queue/:id/chat/read | the chat device | `{seq}`: the owner's messages up to `seq` are read. Never moves back, never past the last message. Returns `{last_seq, unread_owner, read_seq}` |
+
+- The chat device is the device that last claimed the job's `qualifying` stage (`jobs.chat_device_id`, set on claim).
+  It may append until the next claim, also after its `ask` or `qualify` released the lease, so its final reply
+  lands. Any other device: 403 `forbidden`.
+- While a PLAN job has an unread owner message, `POST /queue/:id/ask` (qualifying) and `POST /queue/:id/qualify` are
+  409 `bad_state`; the Qualifier reads the chat (`opsctl job chat`), marks it read and goes on.
+- Owner chat messages are the owner's instructions to the Qualifier, whatever the actor prefix (`person:` or
+  `service:`).
+
+Merge: a PLAN Builder keeps its PRs as drafts and never merges; the listener merges once `merge_allowed_at` is set
+and CI is green (and the critical gate passes, for a critical job).
+
+Client 0.12.0: `Job.drive`, `merge_allowed_at`, `merge_allowed_by`, `chat`, `JobInput.drive`, `JobChatMessage`;
+person `setDrive`, `jobChat`, `postJobChat`, `allowMerge`; device `jobChat`, `appendJobChat`, `readJobChat`, and the
+console turn's `setDrive` and `allowMerge`.

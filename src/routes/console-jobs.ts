@@ -8,7 +8,7 @@ import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { approve, cancel, reject, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { jobHead } from "./jobs/shared";
 import { clear as clearFlag, set as setFlag } from "./flags";
@@ -20,7 +20,7 @@ async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
-  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true } };
+  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind } };
 }
 
 /** A console route on job params[0]: lane checked (404 unknown, 403 other lane), then the job route runs. */
@@ -51,6 +51,8 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/submit$/, bases: ["device"], handler: onJob(submit) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/approve$/, bases: ["device"], handler: onJob(approve) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },

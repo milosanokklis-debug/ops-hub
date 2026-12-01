@@ -6,6 +6,7 @@ import type {
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
+  Drive, JobChatInput, JobChatMessage, JobChatSummary,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -74,6 +75,8 @@ function taskCalls(send: Send) {
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
     /** A person answers any question; a device steven questions of its lane (v3.5), owner questions of its lane's jobs with the lane's device_answer switch on (v3.11, v3.13), and owner questions of its lane's needs_answers jobs (Qualifier questions, v3.17). */
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
+    /** v3.25: a PLAN job's chat; after: read forward from a seq, before: back in history; default the latest 200, oldest first. A device reads its own lane. */
+    jobChat: (id: string, q?: ConsoleMessagesQuery) => send<JobChatMessage[]>("GET", withQuery(`/jobs/${seg(id)}/chat`, q as Query)),
     // v2
     taskProgress: (id: string, p: ProgressInput) => send<Task>("POST", `/tasks/${seg(id)}/progress`, p),
     quickToday: () => send<QuickAnswer>("GET", "/quick/today"),
@@ -148,6 +151,10 @@ export function deviceClient(o: DeviceClientOptions) {
     raiseMode: (id: string, p: RaiseModeInput) => send<Job>("POST", `/queue/${seg(id)}/mode`, p),
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
+    /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
+    appendJobChat: (id: string, messages: JobChatInput[]) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat`, { messages }),
+    /** v3.25: marks the owner's chat messages up to seq as read (never backwards). */
+    readJobChat: (id: string, seq: number) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat/read`, { seq }),
     heartbeat: (h: HeartbeatInput) => send<{ ok: true }>("POST", "/heartbeat", h),
     /** v3.18: this PC's usage windows; an older observed_at than the stored one changes nothing. */
     putUsageWindows: (u: UsageWindowsInput) => send<DeviceUsage>("PUT", "/usage/windows", u),
@@ -186,6 +193,10 @@ export function deviceClient(o: DeviceClientOptions) {
         clearFlag: (id: string, kind: FlagKind) => t<Job>("POST", `${job(id)}/flags/${seg(kind)}/clear`, {}),
         /** Any open question (owner or steven) of the job. */
         answerQuestion: (jobId: string, questionId: string, answer: string) => t<Job>("POST", `${job(jobId)}/questions/${seg(questionId)}/answer`, { answer }),
+        /** v3.25, owner turns only (an event turn is 403): before approval. */
+        setDrive: (id: string, drive: Drive) => t<Job>("POST", `${job(id)}/drive`, { drive }),
+        /** v3.25, owner turns only: lets a PLAN job merge. */
+        allowMerge: (id: string, note?: string) => t<Job>("POST", `${job(id)}/allow-merge`, note === undefined ? {} : { note }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
         archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
@@ -227,6 +238,13 @@ export function personClient(o: PersonClientOptions) {
     /** v3.12: timer and manual update runs, newest first (at most 100). */
     listUpdates: (q?: { since?: string; lane?: Lane; device?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
+    // v3.25 drive, chat and merge permission
+    /** Draft to awaiting_approval only (409 later). */
+    setDrive: (id: string, drive: Drive) => send<Job>("POST", `/jobs/${seg(id)}/drive`, { drive }),
+    /** The owner's chat message to a PLAN job's Qualifier; in needs_answers it answers, in awaiting_approval it rejects. */
+    postJobChat: (id: string, text: string) => send<JobChatMessage>("POST", `/jobs/${seg(id)}/chat`, { text }),
+    /** Lets a PLAN job merge; the listener merges it once CI is green. */
+    allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     // v3.16 lane console (a person drives both lanes)
     getConsole: (lane: Lane) => send<Console>("GET", `/consoles/${lane}`),
     /** after: read forward from a seq; before: read back in history; default the latest 200, oldest first. */

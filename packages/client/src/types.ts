@@ -82,11 +82,24 @@ export interface Job {
   pr_urls?: string[];
   /** repo followed by related_repos: every repo the job touches, so a device can lock them all. */
   repos?: string[];
+  /** v3.25: plan (the owner shapes the plan with the Qualifier and allows the merge) or auto. Absent from an older hub. */
+  drive?: Drive;
+  /** v3.25: when and by whom a PLAN job's merge was allowed; null until then (always null for auto). */
+  merge_allowed_at?: string | null;
+  merge_allowed_by?: string | null;
+  /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
+  chat?: JobChatSummary;
 }
+export type Drive = "plan" | "auto";
+/** v3.25: one message of a PLAN job's chat; body is data for display (`{text}` for text, the tool row for tool). */
+export interface JobChatMessage { seq: number; job_id: string; role: "owner" | "qualifier" | "system"; kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; actor: string | null; created_at: string }
+/** A Qualifier device's chat message; `id` makes a retried batch safe. */
+export interface JobChatInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; id?: string }
+export interface JobChatSummary { last_seq: number; unread_owner: number; read_seq: number }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[] }
+export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
 export interface JobFilter { flag?: FlagKind; state?: JobState }
 /** v3.15 compact list item: only the fields below. */
 export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number }

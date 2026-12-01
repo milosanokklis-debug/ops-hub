@@ -1,9 +1,9 @@
 import { eventFor, newToken } from "../../events";
 import { json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { onlyKeys, reqStr, str } from "../../validate";
+import { oneOf, onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, AGENT_SQL, badState, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
+import { activity, AGENT_SQL, auditRow, badState, CLOSED_ANSWER, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -34,7 +34,8 @@ export async function approve(c: Ctx): Promise<Response> {
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
   const audit = await selfDecision(c, c.params[0], "approved", null);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
-  const row = await c.env.DB.prepare(`SELECT state, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; ok: number | null }>();
+  const row = await c.env.DB.prepare(`SELECT state, drive, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; ok: number | null }>();
+  ownerOnPlan(c, row?.drive, "approves");
   if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again.
   return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
@@ -76,5 +77,50 @@ export async function cancel(c: Ctx): Promise<Response> {
     eventFor(db, "questions", qtoken, { ...m, type: "question.closed" }, "json_object('job_id', job_id)"),
   ]);
   // upd is empty when the job was already terminal (or lost a race): nothing changed, answer with it as it is.
+  return json(await oneJob(db, id));
+}
+
+/** v3.25: the owner (a person, or the console in an owner turn) sets a v3 job's drive before approval. */
+export async function setDrive(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["drive"]);
+  const drive = oneOf(b.drive, "drive", DRIVES);
+  ownerTurnOnly(c, "changes a job's drive");
+  const id = c.params[0];
+  const cur = await jobHead(c, id);
+  if (cur.flow !== "v3" || !DRIVE_STATES.includes(cur.state)) throw badState(`the drive of a ${cur.state} job cannot change`);
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, "job.drive");
+  const [upd] = await db.batch([
+    db.prepare(`UPDATE jobs SET drive = ?, updated_at = ?, wtoken = ? WHERE id = ? AND flow = 'v3' AND state IN (SELECT value FROM json_each(?)) RETURNING id`)
+      .bind(drive, m.at, token, id, JSON.stringify(DRIVE_STATES)),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    auditRow(db, c, `drive set to ${drive} by ${c.caller.actor}`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) throw badState("the job is past approval");
+  return json(await oneJob(db, id));
+}
+
+/** v3.25: the owner (a person, or the console in an owner turn) lets a PLAN job merge; the listener merges it. */
+export async function allowMerge(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["note"]);
+  const note = str(b.note, "note", { optional: true, max: 2000 }) ?? null;
+  ownerTurnOnly(c, "allows a merge");
+  const id = c.params[0];
+  await jobHead(c, id);
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, "job.merge_allowed");
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET merge_allowed_at = ?, merge_allowed_by = ?, updated_at = ?, wtoken = ?
+       WHERE id = ? AND flow = 'v3' AND drive = 'plan' AND merge_allowed_at IS NULL AND state NOT IN ('done', 'failed', 'dead') RETURNING id`,
+    ).bind(m.at, m.actor, m.at, token, id),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    auditRow(db, c, `merge allowed by ${m.actor}${note ? `: ${note}` : ""}`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) throw badState("only a PLAN job not yet done or allowed can be allowed to merge");
   return json(await oneJob(db, id));
 }
