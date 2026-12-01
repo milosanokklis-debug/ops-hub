@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { call, deviceReq, personCall, type TestDevice } from "./helpers";
 
 /** Puts both lane consoles back to a fresh idle state with nothing waiting (tests share one database per file). */
 export async function resetConsoles(): Promise<void> {
@@ -12,3 +13,20 @@ export async function resetConsoles(): Promise<void> {
 
 export const consoleRow = (lane: string) =>
   env.DB.prepare("SELECT * FROM consoles WHERE lane = ?").bind(lane).first<Record<string, unknown>>();
+
+/** A device call with an optional X-Console-Token. */
+export async function consoleCall(d: TestDevice, method: string, path: string, body?: unknown, token?: string): Promise<Response> {
+  const req = await deviceReq(d, method, path, body);
+  if (token !== undefined) req.headers.set("X-Console-Token", token);
+  return call(req);
+}
+
+/** A live console turn of the device's lane, of the given kind (an owner message, a claim, then the kind set). */
+export async function consoleTurn(d: TestDevice, kind: "owner" | "event" = "owner"): Promise<string> {
+  await resetConsoles();
+  await personCall("POST", `/consoles/${d.lane}/messages`, { text: "go" });
+  const r = await consoleCall(d, "POST", "/console/claim", {});
+  if (r.status !== 200) throw new Error(`console claim: ${r.status}`);
+  await env.DB.prepare("UPDATE consoles SET turn_kind = ? WHERE lane = ?").bind(kind, d.lane).run();
+  return ((await r.json()) as { token: string }).token;
+}
