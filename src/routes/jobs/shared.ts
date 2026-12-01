@@ -209,3 +209,7 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
     ).bind(u, u.slice(19, u.indexOf("/pull/")), now, id, token),
   );
 }
+
+/** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
+export const AGENTS = ["ops-builder", "ui-builder", "local-builder"] as const;
+export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;

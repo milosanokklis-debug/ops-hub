@@ -3,7 +3,7 @@ import { json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
+import { activity, AGENT_SQL, badState, CLOSED_ANSWER, forbidden, JOB_DATA, jobHead, meta, oneJob, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -33,6 +33,9 @@ export async function approve(c: Ctx): Promise<Response> {
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
   const audit = await selfDecision(c, c.params[0], "approved", null);
+  // A job is approved only with an agent and a tier (a row from before they were required is fixed by migration 0012).
+  const row = await c.env.DB.prepare(`SELECT state, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; ok: number | null }>();
+  if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent and tier; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again.
   return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
 }
