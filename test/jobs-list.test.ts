@@ -14,7 +14,7 @@ const get = async <T>(d: TestDevice, q: string) => (await (await deviceCall(d, "
 describe("GET /jobs params", () => {
   it("bad fields, limit, cursor and unknown keys are 422 bad_body", async () => {
     const d = await makeDevice("personal");
-    for (const q of ["fields=full", "limit=0", "limit=1001", "limit=abc", "limit=-1", "limit=1.5", "cursor=!!!", `cursor=${btoa(JSON.stringify([1, 2]))}`, "foo=1"]) {
+    for (const q of ["fields=full", "limit=0", "limit=1001", "limit=abc", "limit=-1", "limit=1.5", "cursor=!!!", `cursor=${btoa(JSON.stringify([1, 2]))}`, "foo=1", "open=0", "open=yes"]) {
       const r = await deviceCall(d, "GET", `/jobs?${q}`);
       expect(r.status, q).toBe(422);
       expect(((await r.json()) as { error: string }).error).toBe("bad_body");
@@ -86,5 +86,19 @@ describe("GET /jobs params", () => {
     expect(item).toEqual(await (await deviceCall(d, "GET", `/jobs/${j.id}`)).json());
     expect((await get<Job[]>(d, "?state=draft")).some((x) => x.id === j.id)).toBe(true);
     expect((await get<Job[]>(d, "?state=done")).some((x) => x.id === j.id)).toBe(false);
+  });
+
+  it("open=1 leaves out done, failed and dead jobs and keeps the rest", async () => {
+    const d = await makeDevice("personal");
+    const repo = uniq();
+    const a = await mk(d, repo);
+    const b = await mk(d, repo);
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(b.id).run();
+    const ids = async (q: string) => (await get<Job[]>(d, q)).map((x) => x.id);
+    expect(await ids("")).toEqual(expect.arrayContaining([a.id, b.id]));
+    const open = await ids("?open=1");
+    expect(open).toContain(a.id);
+    expect(open).not.toContain(b.id);
+    expect(await ids("?open=1&fields=summary")).not.toContain(b.id);
   });
 });

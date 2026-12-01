@@ -8,6 +8,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 |---|---|---|
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | GET /jobs | Optional `fields=summary`, `limit`, `cursor`; default unchanged | v3.15 |
+| GET /jobs?open=1 | Leaves out done, failed and dead jobs (and the rows they carry); a poller that acts only on live jobs reads far fewer rows. Default unchanged | v3.19 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
