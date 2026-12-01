@@ -45,7 +45,11 @@ describe("progress check at block end", () => {
     const a = await newTask("Read chapter 4");
     const b = await newTask("Problem set 3");
     const c = await newTask("Already done", "done");
-    const now = Date.now();
+    // The next 17:00 UTC (midday New York): after the 21:00 check-in time the rollover also fires and adds a replan
+    // event, so a run in the evening failed. Later than now keeps the signed links valid.
+    const t0 = new Date();
+    t0.setUTCHours(17, 0, 0, 0);
+    const now = t0.getTime() > Date.now() ? t0.getTime() : t0.getTime() + 24 * 3600_000;
     const block = { id: crypto.randomUUID(), start: now - 61 * M, end: now - M, task_ids: [a.id, b.id, c.id], title: "Study block" };
     await sync([block]);
     await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount() });
