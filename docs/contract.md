@@ -9,6 +9,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | GET /jobs | Optional `fields=summary`, `limit`, `cursor`; default unchanged | v3.15 |
 | GET /jobs?open=1 | Leaves out done, failed and dead jobs (and the rows they carry); a poller that acts only on live jobs reads far fewer rows. Default unchanged | v3.19 |
+| POST /queue/claim `{stage: approved}` | No longer one build per repo and path: skips only a job whose branch another running job on the same repo uses. The per-repo cap is the device's (opsctl) | v3.20 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
@@ -102,7 +103,7 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 |---|---|---|
 | id | string | Set by the hub |
 | lane | string | personal or work |
-| repo, path | string | Where the work happens. One running job per repo and path |
+| repo, path | string | Where the work happens. One running job per repo and path (v1 claims; v3.20: approved claims check the branch instead) |
 | title, prompt | string | The prompt becomes the controller's base query |
 | idempotency_key | string | Unique. A repeat create returns the existing job |
 | state | string | ready, claimed, questions, running, review, done, failed or dead |
@@ -376,6 +377,7 @@ A hub timer runs every minute. Any job in claimed, questions or running whose le
 ## v1 clarifications (kept)
 - A lease expiry that brings attempts to 3 sends the job to dead, the same as a failure.
 - For claim's one-job-per-repo-and-path skip, claimed, questions and running count as running; review does not.
+  v3.20: this skip applies to the v1 claim (no stage) only; see v3.3 for approved claims.
 - Unknown ids, and person-only routes called under /d/v1, return 404 JSON. Answering an answered question is 422.
 - When a job leaves its run (done, failed or lease expired), its open questions get the answer
   "(closed: the job left this run unanswered)" and a question.closed event.
@@ -458,8 +460,14 @@ Question (v3 fields):
 - No body, `{}` or no stage: the v1 claim, unchanged. Only `ready` (v1) jobs are claimed, never a v3 job.
 - `stage: qualifying`: the oldest qualifying job of the lane with no holder. Its state stays `qualifying`; the lease
   and holder are set.
-- `stage: approved`: the oldest approved job of the lane; it moves to `building` under the lease. The one-job-per-repo-
-  and-path rule counts `building` as running, for both flows' claims.
+- `stage: approved`: the oldest approved job of the lane; it moves to `building` under the lease. v3.20 (parallel
+  builds): several jobs on one repo and path may build at once. The claim skips a job only when its `branch` is set
+  and another running job (claimed, questions, running or building) on the same repo has the same `branch`; the next
+  oldest job is tried instead. A job's branch is known once a `progress` call sets it (a retried job keeps it), so two
+  fresh jobs headed for the same branch are not caught here. Merge conflicts between parallel PRs are the builders'
+  job (merge main before merging).
+- The per-repo cap (how many builds one repo may run at once) is enforced on the device by opsctl, not by the hub.
+- The v1 claim's one-job-per-repo-and-path rule counts `building` as running.
 - The v2.6 usage pause applies to every stage. A claim answers 204 when there is no job.
 - Renew, the 10-minute lease and 409 lease_lost are as in v1, for qualifying and building jobs.
 - Lease expiry (the minute timer): a held qualifying job stays `qualifying` with no holder; a building job returns
@@ -509,7 +517,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
   `https://github.com/owner/name/pull/N`, deduped. It is the whole list the device sends: the last write wins (a later, shorter list drops the earlier entries), and leaving it out keeps the stored list. Not a PR url, not
   an array, or a v1 job: 422.
 - `repos` is computed (`[repo, ...related_repos]`) and is in every job response, including a claim, so a device can lock
-  every repo the job touches. The hub's one-job-per-repo-and-path claim check still looks only at the primary repo.
+  every repo the job touches. The hub's claim checks (v1 repo and path, v3.20 branch) look only at the primary repo.
 
 ### v3.5 Question audiences
 `POST /queue/:id/ask` takes `{text, audience?: "owner" | "steven"}` (holder only, as in v1).
