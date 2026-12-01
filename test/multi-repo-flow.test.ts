@@ -9,7 +9,7 @@ const body = (over: Record<string, unknown> = {}) => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
   return { lane: "work", repo: "owner/main", path: `p/${n}`, title: "T", prompt: "P", idempotency_key: `mf-${n}`, flow: "v3", ...over };
 };
-const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", reasoning: "Small." };
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
 const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 const PR1 = "https://github.com/owner/main/pull/1";
 const PR2 = "https://github.com/owner/api/pull/2";

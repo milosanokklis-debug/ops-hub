@@ -14,7 +14,7 @@ function body(over: Record<string, unknown> = {}) {
   return { lane: "personal", repo: "owner/perm", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `perm-${n}`, flow: "v3", ...over };
 }
 
-const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", reasoning: "Small change." };
+const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small change." };
 const drain = () => env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run();
 const settings = (s: Record<string, boolean>) => personCall("PUT", "/settings", s);
 const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
