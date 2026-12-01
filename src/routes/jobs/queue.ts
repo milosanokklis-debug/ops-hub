@@ -4,7 +4,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
-import { AGENTS, AGENT_SQL, badState, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, oneJob, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -25,7 +25,7 @@ export async function claim(c: Ctx): Promise<Response> {
   const pick = stage === "qualifying"
     ? "j.state = 'qualifying' AND j.claimed_by IS NULL"
     : stage === "approved"
-      ? `j.state = 'approved' AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
+      ? `j.state = 'approved' AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
       : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
@@ -108,11 +108,12 @@ export function complete(c: Ctx): Promise<Response> {
 
 export async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "reasoning", "related_repos"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "related_repos"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
   const tier = oneOf(b.tier, "tier", ["opus", "sonnet"] as const);
+  const mode = oneOf(b.mode, "mode", MODES);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.4: never while an owner question is open (lane and existence are checked first).
@@ -128,8 +129,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   return leaseOp(c, "job.qualified", (cur) => {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, reasoning, related],
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, mode, reasoning, related],
     };
   });
 }
