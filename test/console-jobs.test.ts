@@ -24,8 +24,8 @@ async function job(lane: "personal" | "work", state: string, createdBy = "person
   const id = `cj-${lane}-${++n}-${crypto.randomUUID().slice(0, 8)}`;
   const at = new Date().toISOString();
   await env.DB.prepare(
-    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, created_by)
-     VALUES (?, ?, 'owner/cj', ?, 'Console jobs', 'p', ?, ?, 0, ?, ?, 'v3', ?)`,
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, created_by, agent, tier)
+     VALUES (?, ?, 'owner/cj', ?, 'Console jobs', 'p', ?, ?, 0, ?, ?, 'v3', ?, 'ops-builder', 'sonnet')`,
   ).bind(id, lane, `src/${id}`, id, state, at, at, createdBy).run();
   return id;
 }
