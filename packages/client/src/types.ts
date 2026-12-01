@@ -5,7 +5,9 @@ export type TaskKind = "homework" | "email" | "application" | "personal";
 export type TaskStatus = "open" | "in_progress" | "done" | "dropped";
 export type JobState = "ready" | "claimed" | "questions" | "running" | "review" | "done" | "failed" | "dead"
   // v3 (contract v3.1)
-  | "draft" | "qualifying" | "needs_answers" | "awaiting_approval" | "approved" | "building";
+  | "draft" | "qualifying" | "needs_answers" | "awaiting_approval" | "approved" | "building"
+  // v3.24: a cancelled job reads as cancelled (stored as failed with a "cancelled" note)
+  | "cancelled";
 
 export interface Task {
   id: string;

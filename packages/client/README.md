@@ -94,6 +94,11 @@ Device turn (`consoleTurn(token)`): `archive({ session_id, reason: "idle" | "con
 `archiveMessages(id, { limit? })`. Person client: `consoleArchives(lane)` and `consoleArchiveMessages(lane, id, { limit? })`.
 Rules: `docs/contract.md` v3.22.
 
+## Cancelled state (0.11.0, contract v3.24)
+
+`JobState` includes `"cancelled"`: a cancelled job reads as `cancelled`, and `listJobs({ state: "cancelled" })` lists
+them. Treat it as closed, like `failed`, but not as a failure. Rules: `docs/contract.md` v3.24.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
