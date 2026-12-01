@@ -41,7 +41,8 @@ const remainder = (seq: string) => `
   owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'owner'),
   first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
   last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
-  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event')`;
+  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
+  urgent_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event' AND json_extract(body, '$.urgent'))`;
 const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_token_hash = NULL, turn_claimed_at = NULL, turn_expires_at = NULL, turn_resets = NULL, status = NULL";
 
 async function claim(c: Ctx): Promise<Response> {

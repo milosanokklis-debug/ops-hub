@@ -4,13 +4,15 @@ import type { Lane } from "../auth";
 
 export const TURN_MS = 30 * 60_000;
 export const TURN_MAX_MS = 6 * 3_600_000;
-/** Event debounce: a batch is due once its newest event is this old, or its oldest MAX_WAIT_MS old. */
+/** Urgent event debounce (v3.19): due once the newest event is QUIET_MS old, or the oldest urgent one MAX_WAIT_MS old. */
 export const QUIET_MS = 20_000;
 export const MAX_WAIT_MS = 120_000;
+/** Without an urgent event, waiting events are due once the oldest is this old. */
+export const BATCH_MS = 15 * 60_000;
 
 export interface ConsoleRow {
   lane: Lane; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
-  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number;
+  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
 }
@@ -23,7 +25,8 @@ export const held = (r: ConsoleRow, now: number) => !!r.turn_id && !!r.turn_expi
 
 export function eventsDue(r: ConsoleRow, now: number): boolean {
   if (r.events_waiting <= 0 || !r.last_event_at || !r.first_event_at) return false;
-  return now - Date.parse(r.last_event_at) >= QUIET_MS || now - Date.parse(r.first_event_at) >= MAX_WAIT_MS;
+  if (r.urgent_waiting_at && (now - Date.parse(r.last_event_at) >= QUIET_MS || now - Date.parse(r.urgent_waiting_at) >= MAX_WAIT_MS)) return true;
+  return now - Date.parse(r.first_event_at) >= BATCH_MS;
 }
 
 /** The kind of turn a claim would get now, or null. */
@@ -74,4 +77,4 @@ export const systemMessage = (db: D1Database, lane: string, text: string, now: n
 
 /** SQL SET list that marks every message of the lane so far as handed out (claim) or dropped (stop). */
 export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane),
-  owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0`;
+  owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0, urgent_waiting_at = NULL`;
