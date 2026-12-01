@@ -9,7 +9,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs | Each job also carries the v3 fields (`flow`, `flags`, `progress`, ...); questions carry `audience` and `answered_by`; new filters `flag` and `state` | v3.2, v3.6 |
 | GET /jobs | Optional `fields=summary`, `limit`, `cursor`; default unchanged | v3.15 |
 | GET /jobs?open=1 | Leaves out done, failed and dead jobs (and the rows they carry); a poller that acts only on live jobs reads far fewer rows. Default unchanged | v3.19 |
-| POST /queue/:id/qualify, approve, claim | Jobs carry `mode` (`light` or `critical`); qualify needs it. New `POST /queue/:id/mode` lets the holder raise it to `critical`, never lower it. Migration 0013 | v3.21 |
+| POST /queue/:id/qualify, approve, claim | Jobs carry `mode` (`light` or `critical`); qualify stores `light` when it is missing. New `POST /queue/:id/mode` lets the holder raise it to `critical`, never lower it. Migration 0013 | v3.21 |
 | POST /queue/claim `{stage: approved}` | No longer one build per repo and path: skips only a job whose branch another running job on the same repo uses. The per-repo cap is the device's (opsctl) | v3.20 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
@@ -437,7 +437,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | brief | string or null | A short brief the website reads aloud for approval |
 | agent | string or null | The Builder definition the Qualifier picked: `ops-builder`, `ui-builder` or `local-builder`. The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
 | tier | string or null | `opus` or `sonnet`. Null only before qualification; from awaiting_approval on it is always set (migration 0012 defaulted old jobs to sonnet) |
-| mode | string or null | `light` or `critical`: how the job is built. Qualify sets it and refuses a missing or unknown one; from awaiting_approval on it is always set (migration 0013 gave old jobs `light`; null only before qualification). The holder may raise it with `POST /queue/:id/mode`; it is never lowered |
+| mode | string or null | `light` or `critical`: how the job is built. Qualify sets it: a missing mode is stored as `light`, an unknown one is refused; from awaiting_approval on it is always set (migration 0013 gave old jobs `light`; null only before qualification). The holder may raise it with `POST /queue/:id/mode`; it is never lowered |
 | reasoning | string or null | One line on why that agent and tier |
 | decision_note | string or null | The owner's note on approve or reject |
 | session_ref | string or null | The Builder's session, so a fresh session can continue it |
@@ -493,7 +493,7 @@ Question (v3 fields):
 | POST /jobs/:id/reject | Person (device: v3.11) | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
 handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of `ops-builder`, `ui-builder`, `local-builder`, tier one
-of `opus`, `sonnet`, mode one of `light`, `critical` (a missing or unknown agent, tier or mode is 422 bad_body, the hub's bad-body status, and the job stays
+of `opus`, `sonnet`, mode one of `light`, `critical` (a missing or unknown agent or tier, or an unknown mode, is 422 bad_body, the hub's bad-body status, and the job stays
 qualifying), reasoning 1 to 500 on one line, note 1 to
 10,000. Approve of an awaiting_approval job that has no valid agent, tier and mode is 409 bad_state, and a claim with
 `stage: "approved"` skips such a job (204 when nothing else is ready; the same holds for a job without a mode). Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 403 unless v3.11 allows
