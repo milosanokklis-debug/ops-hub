@@ -31,3 +31,16 @@ BEGIN
       WHERE lane = consoles.lane AND seq > consoles.consumed_seq AND role = 'event' AND json_extract(body, '$.urgent'))
   WHERE lane = (SELECT lane FROM jobs WHERE id = CASE WHEN NEW.type LIKE 'job.%' THEN NEW.subject_id ELSE json_extract(NEW.data, '$.job_id') END);
 END;
+
+-- An archived console session: its range of lane messages and the device's carry-over note. Read only on request.
+CREATE TABLE console_archives (
+  id          TEXT PRIMARY KEY,
+  lane        TEXT NOT NULL CHECK (lane IN ('personal', 'work')),
+  session_id  TEXT NOT NULL,
+  reason      TEXT NOT NULL CHECK (reason IN ('idle', 'context', 'owner')),
+  note        TEXT CHECK (note IS NULL OR length(note) <= 4000),
+  from_seq    INTEGER NOT NULL,
+  to_seq      INTEGER NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX console_archives_lane ON console_archives (lane, created_at);

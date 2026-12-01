@@ -3,10 +3,10 @@ import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { oneOf, onlyKeys, str } from "../validate";
+import { oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
-  consoleView, dueTurn, held, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
+  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -177,6 +177,34 @@ async function renew(c: Ctx): Promise<Response> {
   return json({ expires_at: r.turn_expires_at, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
+/** v3.19: archive the session the device is leaving, up to the last message handed to this turn. */
+async function archive(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["session_id", "reason", "note"]);
+  const sid = reqStr(b.session_id, "session_id", 500);
+  const reason = oneOf(b.reason, "reason", ["idle", "context", "owner"] as const);
+  const note = str(b.note, "note", { optional: true, nullable: true, max: 4000 }) ?? null;
+  const row = await c.env.DB.prepare(
+    `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
+     SELECT ?, lane, ?, ?, ?, ${ARCHIVE_FROM}, consumed_seq, ? FROM consoles WHERE lane = ? AND turn_id = ?
+     RETURNING ${ARCHIVE_COLS}`,
+  ).bind(crypto.randomUUID(), sid, reason, note, iso(c.now), t.lane, t.turn_id).first();
+  if (!row) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
+  return json(row, 201);
+}
+
+async function archives(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  return json(await listArchives(c.env.DB, t.lane));
+}
+
+async function archiveMsgs(c: Ctx): Promise<Response> {
+  const t = await liveTurn(c);
+  return json(await archiveMessages(c, t.lane, c.params[0]));
+}
+
 export const consoleTurnRoutes: Route[] = [
   { method: "GET", pattern: /^\/console\/pending$/, bases: ["device"], handler: pending },
   { method: "POST", pattern: /^\/console\/claim$/, bases: ["device"], handler: claim },
@@ -184,4 +212,7 @@ export const consoleTurnRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/state$/, bases: ["device"], handler: setState },
   { method: "POST", pattern: /^\/console\/finish$/, bases: ["device"], handler: finish },
   { method: "POST", pattern: /^\/console\/renew$/, bases: ["device"], handler: renew },
+  { method: "POST", pattern: /^\/console\/archive$/, bases: ["device"], handler: archive },
+  { method: "GET", pattern: /^\/console\/archives$/, bases: ["device"], handler: archives },
+  { method: "GET", pattern: /^\/console\/archives\/([^/]+)\/messages$/, bases: ["device"], handler: archiveMsgs },
 ];
