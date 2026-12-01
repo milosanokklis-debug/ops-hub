@@ -154,3 +154,14 @@ describe("v3.25 the Qualifier and the chat", () => {
     expect((await deviceCall(p, "GET", `/jobs/${j.id}/chat`)).status).toBe(403);
   });
 });
+
+describe("v3.25 the chat device ends at the next claim", () => {
+  it("AC-3.3 after a build claim the old Qualifier device can no longer append", async () => {
+    const j = await qualifying(d);
+    expect((await post(d, `/queue/${j.id}/qualify`, QUALIFY)).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
+    const b = await makeDevice("work");
+    expect((await post(b, "/queue/claim", { stage: "approved" })).status).toBe(200);
+    expect((await post(d, `/queue/${j.id}/chat`, { messages: [{ kind: "text", body: { text: "late" } }] })).status).toBe(403);
+  });
+});
