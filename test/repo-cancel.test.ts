@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, call, BASE } from "./helpers";
+import type { JobState } from "../packages/client/src/types";
 
 interface Job { id: string; repo: string; state: string; note: string | null; lease_expires_at: string | null }
 
@@ -190,7 +191,8 @@ describe("cancelled state on read (v3.24)", () => {
     const all = await list("");
     expect(stateIn(all, old)).toBe("cancelled");
     expect(stateIn(all, boom)).toBe("failed");
-    const cancelled = await list("?state=cancelled");
+    const want: JobState = "cancelled";
+    const cancelled = await list(`?state=${want}`);
     expect(cancelled.map((x) => x.id)).toContain(old);
     expect(cancelled.every((x) => x.state === "cancelled")).toBe(true);
     const failed = await list("?state=failed");
