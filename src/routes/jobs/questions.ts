@@ -5,15 +5,39 @@ import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
 import { wrongLane } from "../tasks";
-import { activity, auditRow, badState, clearFlag, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, oneJob, setFlag } from "./shared";
+import { activity, auditRow, badState, clearFlag, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, oneJob, setFlag } from "./shared";
 
-export function ask(c: Ctx): Promise<Response> {
+/** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
+const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
+
+export async function ask(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["text", "audience"]);
   const text = reqStr(b.text, "text", 10_000);
   const audience = b.audience === undefined ? null : oneOf(b.audience, "audience", ["owner", "steven"] as const);
   const [id] = c.params;
   const db = c.env.DB;
+  const me = deviceId(c.caller);
+  const row = await db.prepare("SELECT lane, flow, state, claimed_by FROM jobs WHERE id = ?")
+    .bind(id).first<{ lane: string; flow: string; state: string; claimed_by: string | null }>();
+  if (!row) throw notFound("no such job");
+  if (c.caller.lane && row.lane !== c.caller.lane) throw wrongLane();
+  const holder = row.claimed_by === me && (row.state === "building" || row.state === "review");
+  if (row.flow === "v3" && !holder && !QUALIFIER_STATES.includes(row.state)) {
+    // v3.23: any lane device (Devops) asks without touching the job's state, holder or lease.
+    const aud = audience ?? "steven";
+    const qtoken = newToken();
+    await db.batch([
+      db.prepare(`INSERT INTO questions (id, job_id, text, asked_at, wtoken, audience) SELECT ?, id, ?, ?, ?, ? FROM jobs WHERE id = ? AND state = ?`)
+        .bind(crypto.randomUUID(), text, iso(c.now), qtoken, aud, id, row.state),
+      eventFor(db, "questions", qtoken, meta(c, "question.asked"), "json_object('job_id', job_id)"),
+      ...setFlag(db, id, aud === "steven" ? "question" : "helpmee", text, meta(c, "flag.set"),
+        "EXISTS (SELECT 1 FROM questions WHERE wtoken = ?)", [qtoken]),
+    ]);
+    const q = await db.prepare("SELECT 1 FROM questions WHERE wtoken = ?").bind(qtoken).first();
+    if (!q) throw badState(`the job is no longer ${row.state}`);
+    return json(await oneJob(db, id));
+  }
   const fresh = iso(c.now + LEASE_MS);
   return leaseOp(c, "job.asked", (cur) => {
     const insert = (aud: string) => (token: string) => {
@@ -105,7 +129,7 @@ export async function answer(c: Ctx): Promise<Response> {
        AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [qid, qtoken, q.job_id]),
     ...clearFlag(db, q.job_id, "helpmee", meta(c, "flag.cleared"),
       `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'owner')
-       AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state IN ('building', 'review'))
+       AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state NOT IN ('draft', 'qualifying', 'needs_answers'))
        AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
     // v3.7: a device answer is activity on the job.
     db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),

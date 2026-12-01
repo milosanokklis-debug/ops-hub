@@ -25,6 +25,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /questions/:id/answer | A device also answers an open owner question of its own lane's v3 job in `needs_answers` (a Qualifier question; BigBossSteven), with no setting, with an audit row | v3.17 |
 | /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 | /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
+| POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -934,3 +935,20 @@ Archives (the device archives the owner session it leaves; the raw transcript st
   carry (recent owner text and replies, job ids, titles and states), never tool output, paths or tokens.
 - Client 0.10.0: turn `archive`, `archives`, `archiveMessages`; person `consoleArchives`, `consoleArchiveMessages`;
   types `ConsoleArchive`, `ConsoleArchiveInput`.
+
+### v3.23 A lane device asks on a job in any state
+
+`POST /queue/:id/ask` (device), v3 jobs. Before, only the holder of a live `qualifying` or `building` lease, or of a
+`review` job, could ask (409 otherwise). Now:
+- The holder of a `building` or `review` job asks as before (a fresh lease, the `question` or `helpmee` flag).
+- The holder of a `qualifying` job asks the owner as before (the job goes to `needs_answers`).
+- Any other device of the job's lane asks on a job in any state but `draft`, `qualifying` and `needs_answers`
+  (e.g. a Devops on an `approved`, `review`, `done` or another device's `building` job). `audience` defaults to
+  `steven`: a steven question raises the `question` flag, an owner question the `helpmee` flag. The job's state,
+  `claimed_by` and lease do not change. A job in `draft`, `qualifying` or `needs_answers` stays 409.
+- Another lane's device is 403 `wrong_lane`.
+- Answering the last open owner question clears `helpmee` in every state but `draft`, `qualifying` and
+  `needs_answers` (before: only `building` and `review`).
+
+The hub never sends a Qualifier's question (owner audience, `needs_answers`) to BigBossSteven; the v3.17 rule only
+permits a device to answer one. No client change.
