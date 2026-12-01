@@ -25,7 +25,7 @@ export async function claim(c: Ctx): Promise<Response> {
   const pick = stage === "qualifying"
     ? "j.state = 'qualifying' AND j.claimed_by IS NULL"
     : stage === "approved"
-      ? `j.state = 'approved' AND (COALESCE(j.branch, '') = '' OR NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.id <> j.id AND r.state IN ${RUNNING}))`
+      ? `j.state = 'approved' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
       : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
