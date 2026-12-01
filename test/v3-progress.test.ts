@@ -10,7 +10,7 @@ function body(over: Record<string, unknown> = {}) {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
   return { lane: "work", repo: "owner/prog", path: `src/${n}`, title: "Build it", prompt: "Add the feature", idempotency_key: `pr-${n}`, flow: "v3", ...over };
 }
-const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "builder", tier: "sonnet", reasoning: "Small." };
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", reasoning: "Small." };
 const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 const activityOf = async (id: string) =>
   (await env.DB.prepare("SELECT last_activity_at AS a FROM jobs WHERE id = ?").bind(id).first<{ a: string | null }>())?.a ?? null;

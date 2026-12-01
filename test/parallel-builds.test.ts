@@ -21,7 +21,7 @@ async function drain() {
 
 const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 const claim = (d: TestDevice, stage?: string) => deviceCall(d, "POST", "/queue/claim", stage === undefined ? undefined : { stage });
-const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "builder", tier: "sonnet", reasoning: "Small change in one module." };
+const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ops-builder", tier: "sonnet", reasoning: "Small change in one module." };
 const row = (id: string) =>
   env.DB.prepare("SELECT state, lease_expires_at, claimed_by, attempts, branch FROM jobs WHERE id = ?").bind(id)
     .first<{ state: string; lease_expires_at: string | null; claimed_by: string | null; attempts: number; branch: string | null }>();
