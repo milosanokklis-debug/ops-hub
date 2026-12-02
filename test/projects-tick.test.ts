@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { personCall } from "./helpers";
 import { tick } from "./loop-helpers";
+import { projectsLoop } from "../src/projects";
 import { newProject, sec, type Project } from "./project-helpers";
 
 interface Job { id: string; state: string; title: string; prompt: string; drive: string; project_role: string; section_key: string; created_by: string; repo: string; lane: string }
@@ -90,5 +91,20 @@ describe("v3.27 project ordering loop", () => {
     await personCall("POST", `/projects/${p.id}/state`, { state: "paused" });
     await tick(t0);
     expect(await sectionJobs(p.id)).toHaveLength(0);
+  });
+});
+
+describe("v3.27 project ordering loop, overlapping runs", () => {
+  it("step 5: two loop runs over the same snapshot start one job and log each finish once", async () => {
+    const p = await activeProject([sec("a"), sec("b", ["a"])]);
+    await Promise.all([projectsLoop(env.DB, t0), projectsLoop(env.DB, t0)]);
+    const first = await sectionJobs(p.id);
+    expect(first).toHaveLength(1);
+    await setJob(first[0].id, "done");
+    await Promise.all([projectsLoop(env.DB, t0 + 60_000), projectsLoop(env.DB, t0 + 60_000)]);
+    const got = await getProject(p.id);
+    expect(logged(got, "section a done")).toBe(1);
+    expect(logged(got, "section b started as job")).toBe(1);
+    expect(await sectionJobs(p.id)).toHaveLength(2);
   });
 });

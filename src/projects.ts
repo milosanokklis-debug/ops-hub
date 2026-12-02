@@ -99,7 +99,7 @@ const HUB = "service:hub";
 /**
  * The minute loop (v3.27): for each active project, logs each section's finish once, then either sets the project done
  * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
- * Idempotent: a section starts only while it has no job and the same tries, under a key unique per try.
+ * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<void> {
   const { results: projects } = await db.prepare("SELECT id, lane, title, drive FROM projects WHERE state = 'active'").all<{ id: string; lane: string; title: string; drive: string }>();
@@ -150,7 +150,7 @@ function projectStep(db: D1Database, p: { id: string; lane: string; title: strin
       id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
       prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
       drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
-    }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.tries = ? AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id, next.tries]),
+    }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id]),
     db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
       .bind(token, at, next.id),
     logChange(db, "jobs", token, { kind: "section", text: `section ${next.key} started as job ${id}`, sectionKey: next.key, jobId: id }, HUB, at),
