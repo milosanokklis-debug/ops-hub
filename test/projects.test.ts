@@ -190,3 +190,34 @@ describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () 
     expect(await errorOf(await post(p.id, "/changes", { kind: "doc", text: "x" }))).toBe("bad_body");
   });
 });
+
+describe("v3.27 usage cap setting and counted project usage", () => {
+  it("step 6: project_usage_cap_pct defaults to 50, a person sets 0..100", async () => {
+    expect(((await (await personCall("GET", "/settings")).json()) as { project_usage_cap_pct: number }).project_usage_cap_pct).toBe(50);
+    expect((await personCall("PUT", "/settings", { project_usage_cap_pct: 30 })).status).toBe(200);
+    expect(((await (await personCall("GET", "/settings")).json()) as { project_usage_cap_pct: number }).project_usage_cap_pct).toBe(30);
+    expect((await personCall("PUT", "/settings", { project_usage_cap_pct: 0 })).status).toBe(200);
+    for (const bad of [101, -1, 2.5, "50"]) expect((await personCall("PUT", "/settings", { project_usage_cap_pct: bad })).status, String(bad)).toBe(422);
+    await personCall("PUT", "/settings", { project_usage_cap_pct: 50 });
+  });
+
+  it("step 6: usage counts plan and section jobs; change jobs show in usage_manual only", async () => {
+    const d = await makeDevice("work");
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const section = await startSection(p.id, "a", "building");
+    const change = (await (await post(p.id, "/jobs", { title: "Fix", prompt: "p", idempotency_key: `u-${p.id}` })).json()) as Job;
+    const run = (job: string, cost: number, n: number) => env.DB.prepare(
+      `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, input_tokens, output_tokens, cost_usd, updated_at)
+       VALUES (?, 'work', ?, 'builder', ?, '2026-12-01T00:00:00.000Z', ?, ?, ?, '2026-12-01T00:00:00.000Z')`,
+    ).bind(d.id, crypto.randomUUID(), job, n, n * 2, cost).run();
+    await run(section, 1.5, 10);
+    await run(section, 2, 20);
+    await run(change.id, 4, 100);
+    const got = await getProject(p.id);
+    expect(got.usage).toEqual({ runs: 2, cost_usd: 3.5, input_tokens: 30, output_tokens: 60 });
+    expect(got.usage_manual).toEqual({ runs: 1, cost_usd: 4, input_tokens: 100, output_tokens: 200 });
+    const empty = await getProject((await newProject()).id);
+    expect(empty.usage).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
+  });
+});
