@@ -87,10 +87,16 @@ export interface Job {
   /** v3.25: when and by whom a PLAN job's merge was allowed; null until then (always null for auto). */
   merge_allowed_at?: string | null;
   merge_allowed_by?: string | null;
+  /** v3.27: the project the job belongs to, its section key, and its role there; null outside a project. */
+  project_id?: string | null;
+  section_key?: string | null;
+  project_role?: ProjectRole | null;
   /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
   chat?: JobChatSummary;
 }
 export type Drive = "plan" | "auto";
+/** v3.27: a project job plans the project, builds one of its sections, or is a change the owner started by hand. */
+export type ProjectRole = "plan" | "section" | "change";
 /** v3.25: one message of a PLAN job's chat; body is data for display (`{text}` for text, the tool row for tool). */
 export interface JobChatMessage { seq: number; job_id: string; role: "owner" | "qualifier" | "system"; kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; actor: string | null; created_at: string }
 /** A Qualifier device's chat message; `id` makes a retried batch safe. */
