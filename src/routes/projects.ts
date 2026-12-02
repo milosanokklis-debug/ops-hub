@@ -258,9 +258,11 @@ async function retry(c: Ctx): Promise<Response> {
   const { p, s, state } = await section(c);
   if (state !== "failed") throw badState(`only a failed section is retried; ${s.key} is ${state}`);
   const db = c.env.DB;
-  await write(c, p.id, "", [], "1", [], "project.change", { kind: "section", text: `section ${s.key} retried (job ${s.job_id} failed)`, sectionKey: s.key, jobId: s.job_id }, (token) => [
+  const linked = "EXISTS (SELECT 1 FROM project_sections WHERE id = ? AND job_id = ?)";
+  const ok = await write(c, p.id, "", [], linked, [s.id, s.job_id], "project.change", { kind: "section", text: `section ${s.key} retried (job ${s.job_id} failed)`, sectionKey: s.key, jobId: s.job_id }, (token) => [
     db.prepare(`UPDATE project_sections SET job_id = NULL, logged_state = NULL, updated_at = ? WHERE id = ? AND job_id = ? AND ${PROJECT_TOKEN}`).bind(iso(c.now), s.id, s.job_id, token),
   ]);
+  if (!ok) throw badState(`section ${s.key} changed; read the project again`);
   return json(await full(db, await head(c, p.id)));
 }
 
@@ -269,9 +271,11 @@ async function skip(c: Ctx): Promise<Response> {
   const { p, s, state } = await section(c);
   if (!["ready", "blocked", "failed"].includes(state)) throw badState(`only a ready, blocked or failed section is skipped; ${s.key} is ${state}`);
   const db = c.env.DB;
-  await write(c, p.id, "", [], "1", [], "project.change", { kind: "section", text: `section ${s.key} skipped`, sectionKey: s.key }, (token) => [
+  const open = "EXISTS (SELECT 1 FROM project_sections WHERE id = ? AND skipped_at IS NULL AND job_id IS ?)";
+  const ok = await write(c, p.id, "", [], open, [s.id, s.job_id], "project.change", { kind: "section", text: `section ${s.key} skipped`, sectionKey: s.key }, (token) => [
     db.prepare(`UPDATE project_sections SET skipped_at = ?, updated_at = ? WHERE id = ? AND skipped_at IS NULL AND ${PROJECT_TOKEN}`).bind(iso(c.now), iso(c.now), s.id, token),
   ]);
+  if (!ok) throw badState(`section ${s.key} changed; read the project again`);
   return json(await full(db, await head(c, p.id)));
 }
 
