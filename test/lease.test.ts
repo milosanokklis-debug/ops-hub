@@ -1,8 +1,9 @@
 import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { expireLeases } from "../src/lease";
 import wranglerToml from "../wrangler.toml?raw";
-import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
+import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
 interface Job { id: string; state: string; attempts: number; lease_expires_at: string | null }
 const MIN = 60_000;
@@ -110,5 +111,45 @@ describe("lease timer", () => {
   it("AC-7.4 wrangler.toml runs the timer every minute", () => {
     const triggers = wranglerToml.slice(wranglerToml.indexOf("[triggers]"));
     expect(triggers).toMatch(/^\[triggers\]\s*\ncrons\s*=\s*\[\s*"\* \* \* \* \*"\s*\]/);
+  });
+});
+
+describe("v3.26 a building job waiting on the owner keeps its attempts on lease expiry", () => {
+  const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ui-forge", tier: "opus", mode: "light", reasoning: "A new page." };
+  const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
+
+  /** A v3 job claimed into building by d, with the given attempts and one open question for the audience. */
+  async function waiting(d: TestDevice, audience: "owner" | "steven"): Promise<{ id: string; qid: string }> {
+    await env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run();
+    const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
+    const j = (await (await personCall("POST", "/jobs", { lane: "work", repo: "owner/wait", path: `p/${n}`, title: "t", prompt: "p", idempotency_key: `wait-${n}`, flow: "v3" })).json()) as Job;
+    expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    expect((await post(d, j.id, "qualify", QUALIFY)).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
+    const c = (await (await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).json()) as Job;
+    expect([c.id, c.state]).toEqual([j.id, "building"]);
+    const asked = (await (await post(d, j.id, "ask", { text: "ART DIRECTION (round 1): A | B | C", audience })).json()) as Job & { questions: { id: string }[] };
+    await env.DB.prepare("UPDATE jobs SET attempts = 2, lease_expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), j.id).run();
+    return { id: j.id, qid: asked.questions[0].id };
+  }
+  const open = (qid: string) => env.DB.prepare("SELECT answer FROM questions WHERE id = ?").bind(qid).first<{ answer: string | null }>();
+
+  it("AC-7.5 an open owner question: back to approved, attempts kept, question open; a claim resumes it", async () => {
+    const d = await makeDevice("work");
+    const { id, qid } = await waiting(d, "owner");
+    await expireLeases(env.DB, Date.now());
+    expect(await row(id)).toMatchObject({ state: "approved", attempts: 2, lease_expires_at: null, claimed_by: null });
+    expect(await open(qid)).toEqual({ answer: null });
+    const c = (await (await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).json()) as Job;
+    expect([c.id, c.state, c.attempts]).toEqual([id, "building", 2]);
+    expect(await open(qid)).toEqual({ answer: null });
+  });
+
+  it("AC-7.5 only a steven question: attempts + 1 and dead at 3, as before", async () => {
+    const d = await makeDevice("work");
+    const { id } = await waiting(d, "steven");
+    await expireLeases(env.DB, Date.now());
+    expect(await row(id)).toMatchObject({ state: "dead", attempts: 3 });
   });
 });
