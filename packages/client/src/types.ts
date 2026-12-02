@@ -170,7 +170,7 @@ export interface Settings {
 }
 
 export type UsageStateValue = "ok" | "near_limit";
-export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane }
+export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane; hit?: boolean }
 export interface UsageState { lane: Lane; state: UsageStateValue; set_at: string; expires_at: string | null }
 
 // ---- v3.18: usage windows, agent runs (counts only) and the PR record ----

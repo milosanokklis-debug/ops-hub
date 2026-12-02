@@ -1,9 +1,10 @@
 import { iso } from "../time";
 import { eventDirect } from "../events";
+import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
-import { badBody, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { badBody, bool, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
@@ -35,22 +36,49 @@ async function putSettings(c: Ctx): Promise<Response> {
 
 async function putUsage(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, c.caller.lane ? ["state", "ttl_min"] : ["state", "ttl_min", "lane"]);
+  onlyKeys(b, c.caller.lane ? ["state", "ttl_min", "hit"] : ["state", "ttl_min", "lane", "hit"]);
   const state = oneOf(b.state, "state", ["ok", "near_limit"] as const);
   const lane = c.caller.lane ?? oneOf(b.lane, "lane", LANES);
   const ttl = b.ttl_min === undefined ? DEFAULT_USAGE_TTL_MIN : int(b.ttl_min, "ttl_min", 1);
   if (ttl > 1440) throw badBody("ttl_min must be at most 1440");
+  const hit = b.hit === undefined ? false : bool(b.hit, "hit");
+  if (hit && state !== "near_limit") throw badBody("hit needs state near_limit");
   const setAt = iso(c.now);
   const expires = state === "near_limit" ? iso(c.now + ttl * 60_000) : null;
   const db = c.env.DB;
+  // hit_emailed_at survives only while the lane stays in one unexpired near_limit period.
   await db.batch([
     db.prepare(
       `INSERT INTO usage_state (lane, state, set_at, expires_at, set_by) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (lane) DO UPDATE SET state = excluded.state, set_at = excluded.set_at, expires_at = excluded.expires_at, set_by = excluded.set_by`,
+       ON CONFLICT (lane) DO UPDATE SET state = excluded.state, set_at = excluded.set_at, expires_at = excluded.expires_at, set_by = excluded.set_by,
+         hit_emailed_at = CASE WHEN excluded.state = 'near_limit' AND usage_state.state = 'near_limit' AND usage_state.expires_at > excluded.set_at
+           THEN usage_state.hit_emailed_at END`,
     ).bind(lane, state, setAt, expires, c.caller.actor),
-    eventDirect(db, `usage:${lane}`, { at: setAt, actor: c.caller.actor, type: "usage.changed" }, { lane, state, expires_at: expires }),
+    eventDirect(db, `usage:${lane}`, { at: setAt, actor: c.caller.actor, type: "usage.changed" }, { lane, state, expires_at: expires, ...(hit ? { hit } : {}) }),
   ]);
+  if (hit) await emailHit(c, lane, expires!);
   return json({ lane, state, set_at: setAt, expires_at: expires });
+}
+
+/** The first hit of a lane's near_limit period emails the owner; the conditional update makes it once. */
+async function emailHit(c: Ctx, lane: string, expires: string): Promise<void> {
+  const db = c.env.DB;
+  const at = iso(c.now);
+  const claimed = await db.prepare("UPDATE usage_state SET hit_emailed_at = ? WHERE lane = ? AND hit_emailed_at IS NULL").bind(at, lane).run();
+  if (claimed.meta.changes !== 1) return;
+  const dev = c.caller.deviceId
+    ? await db.prepare("SELECT name FROM devices WHERE id = ?").bind(c.caller.deviceId).first<{ name: string }>()
+    : null;
+  const body = [
+    `Lane: ${lane}`,
+    `Device: ${dev?.name ?? c.caller.actor}`,
+    `Expected reset: ${expires} (UTC)`,
+    "",
+    "Claude hit its usage limit. Paused jobs continue automatically after the reset.",
+  ].join("\n");
+  const r = await sendEmail(c.env, (await loadSettings(db)).email_to, `Claude usage limit reached: lane ${lane}`, body, c.now);
+  const type = r === "sent" ? "email.sent" : r.startsWith("skipped") ? "email.skipped" : "email.failed";
+  await eventDirect(db, `usage:${lane}`, { at, actor: "hub", type }, { result: r }).run();
 }
 
 async function getUsage(c: Ctx): Promise<Response> {
