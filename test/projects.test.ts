@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 
@@ -60,5 +61,60 @@ describe("v3.27 project create, list and get", () => {
     const mine = all.find((x) => x.id === id);
     expect(mine).toMatchObject({ state: "planning", drive: "plan", doc_version: 0 });
     expect(mine!.sections).toEqual({ total: 0, done: 0, active: 0, failed: 0, blocked: 0, ready: 0, skipped: 0 });
+  });
+});
+
+export const newProject = async (extra: Record<string, unknown> = {}) => (await (await personCall("POST", "/projects", body(extra))).json()) as Project;
+export const sec = (key: string, depends_on: string[] = [], extra: Record<string, unknown> = {}) => ({ key, title: `T ${key}`, summary: `Do ${key}`, repo: "o/main", depends_on, ...extra });
+const putSections = (id: string, sections: unknown[]) => personCall("PUT", `/projects/${id}/sections`, { sections });
+
+describe("v3.27 project doc and sections", () => {
+  it("step 3: PUT doc bumps doc_version; a stale base_version is 409 version_conflict and changes nothing", async () => {
+    const p = await newProject();
+    const r1 = await personCall("PUT", `/projects/${p.id}/doc`, { doc: "# Doc v1", base_version: 0, note: "first draft" });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toMatchObject({ doc: "# Doc v1", doc_version: 1 });
+    const r2 = await personCall("PUT", `/projects/${p.id}/doc`, { doc: "# Other", base_version: 0 });
+    expect(r2.status).toBe(409);
+    expect(await errorOf(r2)).toBe("version_conflict");
+    const got = await getProject(p.id);
+    expect(got).toMatchObject({ doc: "# Doc v1", doc_version: 1 });
+    expect(got.changes.at(-1)).toMatchObject({ kind: "doc", text: "first draft" });
+    expect(await errorOf(await personCall("PUT", `/projects/${p.id}/doc`, { doc: "x", base_version: 1, extra: 1 }))).toBe("bad_body");
+  });
+
+  it("step 3: sections get derived states; a cycle, an unknown dependency, a duplicate key or over 50 sections is 422", async () => {
+    const p = await newProject();
+    const ok = await putSections(p.id, [sec("a"), sec("b", ["a"]), sec("c", ["b"])]);
+    expect(ok.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "ready"], ["b", "blocked"], ["c", "blocked"]]);
+    expect(got.changes.at(-1)).toMatchObject({ kind: "plan", text: "sections set (3)" });
+    const many = Array.from({ length: 51 }, (_, i) => sec(`s${i}`));
+    for (const bad of [
+      [sec("a"), sec("b", ["c"]), sec("c", ["b"])],
+      [sec("a", ["a"])],
+      [sec("a"), sec("b", ["zz"])],
+      [sec("a"), sec("a")],
+      [sec("Bad_Key")],
+      many,
+    ]) {
+      const r = await putSections(p.id, bad);
+      expect(r.status, JSON.stringify(bad).slice(0, 80)).toBe(422);
+    }
+    expect((await getProject(p.id)).sections.map((s) => s.key)).toEqual(["a", "b", "c"]);
+  });
+
+  it("step 3: a started section must stay in the plan and keep its repo and dependencies", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"])]);
+    await env.DB.prepare("UPDATE project_sections SET tries = 1 WHERE project_id = ? AND key = 'a'").bind(p.id).run();
+    expect(await errorOf(await putSections(p.id, [sec("b")]))).toBe("bad_state");
+    expect(await errorOf(await putSections(p.id, [sec("a", [], { repo: "o/other" }), sec("b", ["a"])]))).toBe("bad_state");
+    const r = await putSections(p.id, [sec("b"), sec("a", [], { title: "New title" })]);
+    expect(r.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => s.key)).toEqual(["b", "a"]);
+    expect(got.sections[1]).toMatchObject({ title: "New title" });
   });
 });
