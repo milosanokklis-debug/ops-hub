@@ -26,6 +26,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 | /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
+| POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
+| PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -299,7 +301,7 @@ A token FCM reports as unregistered is dropped. Without FCM secrets (FCM_SERVICE
 queued with last_error `no_channel` (`no_tokens` when no phone is registered, `no_link_secret` without
 LINK_SECRET) and is delivered once that is fixed. After 5 failed tries it is failed; a queued notification that
 still has a last_error after 24 hours becomes failed, so a late fix does not flood the phone.
-Email (morning summary only) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
+Email (the morning summary and, from v3.28, the usage-limit hit) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
 settings.email_to; without either it logs `email.skipped`.
 
 ### v2.8 Signed one-tap links
@@ -557,7 +559,8 @@ nullable columns; existing rows are unchanged and read as `[]`.
 
 ### v3.6 Flags
 Flag: `{id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by}`. Kinds: `stalled` (set by the watchdog),
-`question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request). A job has at most one active
+`question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request), `usage` (paused for the
+Claude usage limit, v3.28). A job has at most one active
 (not cleared) flag of each kind.
 
 | Method and path | Caller | Body | Effect |
@@ -1127,3 +1130,23 @@ id, data `{state, drive, doc_version}`), plus `job.created` for each project job
 Client 0.13.0: `Job.project_id`, `section_key`, `project_role`, `Settings.project_usage_cap_pct`, the project types,
 and `createProject`, `listProjects`, `getProject`, `putProjectDoc`, `setProjectSections`, `setProjectState`,
 `retrySection`, `skipSection`, `createProjectJob`, `addProjectChange` (both clients) and `setProjectDrive` (person).
+
+### v3.28 Usage flag kind
+
+Flag kind `usage`: a device paused the job's agent run because Claude's usage or session limit was hit, and resumes it
+by itself after the limit resets. The reason says when (`Claude usage limit; resumes about 2026-12-02T21:02Z`). The
+device sets it when it pauses and clears it when it resumes; a person may clear it too. It is not job activity (v3.7)
+and does not reach the lane console (v3.22). Migration 0018 rebuilds `job_flags` to allow the kind; existing rows and
+indexes are kept.
+
+`PUT /usage` takes an optional `hit: true`, only with `state: "near_limit"` (else 422): the device's agent run stopped
+on the limit, not just near it. The first hit in a lane's limit period emails the owner at settings.email_to, subject
+`Claude usage limit reached: lane <lane>`, with the lane, the device name, the expected reset (the new `expires_at`,
+UTC) and that paused jobs continue automatically. A period lasts while the lane stays near_limit and unexpired
+(repeated near_limit PUTs extend it); `ok` or expiry ends it, and the next hit emails again. Each lane has its own
+period. The send logs `email.sent`, `email.skipped` (no MAIL, EMAIL_FROM or email_to; never an error) or
+`email.failed`, subject `usage:<lane>`; the PUT returns 200 either way. A PUT without `hit` behaves as in v2.6.
+Migration 0019 adds `usage_state.hit_emailed_at`.
+
+Client: `FlagKind` includes `usage` and `UsageInput` has `hit?` (types only, in the next client release; 0.13.0
+works unchanged).

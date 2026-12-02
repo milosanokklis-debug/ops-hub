@@ -39,7 +39,7 @@ export interface Question {
   answered_by?: string | null;
 }
 
-export type FlagKind = "stalled" | "question" | "helpmee" | "devops";
+export type FlagKind = "stalled" | "question" | "helpmee" | "devops" | "usage";
 /** v3.6 */
 export interface Flag { id: string; job_id: string; kind: FlagKind; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 /** v3.8 */
@@ -178,7 +178,7 @@ export interface Settings {
 }
 
 export type UsageStateValue = "ok" | "near_limit";
-export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane }
+export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane; hit?: boolean }
 export interface UsageState { lane: Lane; state: UsageStateValue; set_at: string; expires_at: string | null }
 
 // ---- v3.18: usage windows, agent runs (counts only) and the PR record ----
