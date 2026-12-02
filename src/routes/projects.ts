@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { badState, meta } from "./jobs/shared";
+import { badState, DRIVES, forbidden, JOB_COLS, meta, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -18,6 +18,8 @@ const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
 /** A section with a job, now or before, is locked: only its title and summary may change. */
 const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries > 0)";
+/** The state changes a device may make (a person may make any). */
+const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
 interface ProjectRow { id: string; lane: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
@@ -207,6 +209,106 @@ async function putSections(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
+/** POST /projects/:id/state: going active needs a section; a device may only start, pause and resume. */
+async function setState(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["state"]);
+  const state = oneOf(b.state, "state", PROJECT_STATES);
+  const p = await head(c, c.params[0]);
+  if (c.caller.kind !== "person" && !DEVICE_MOVES.includes(`${p.state}>${state}`)) throw forbidden(`a device may not move a project from ${p.state} to ${state}`);
+  const ok = await write(c, p.id, "state = ?", [state], "state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id))",
+    [p.state, state], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` });
+  if (!ok) throw badState(state === "active" ? "a project goes active only with at least one section" : `the project is no longer ${p.state}`);
+  return json(await full(c.env.DB, await head(c, p.id)));
+}
+
+/** POST /projects/:id/drive: only a person changes a project's drive (every project starts in plan). */
+async function setDrive(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["drive"]);
+  const drive = oneOf(b.drive, "drive", DRIVES);
+  if (c.caller.kind !== "person") throw forbidden("only a person changes a project's drive");
+  const p = await head(c, c.params[0]);
+  await write(c, p.id, "drive = ?", [drive], "1", [], "project.state", { kind: "scope", text: `drive ${p.drive} -> ${drive}` });
+  return json(await full(c.env.DB, await head(c, p.id)));
+}
+
+/** The section `key` of the project with its derived state; 404 when unknown. */
+async function section(c: Ctx): Promise<{ p: ProjectRow; s: SectionRow; state: SectionState }> {
+  const [id, key] = c.params;
+  onlyKeys(jsonBody(c), []);
+  const p = await head(c, id);
+  const rows = await loadSections(c.env.DB, [p.id]);
+  const s = rows.find((r) => r.key === key);
+  if (!s) throw notFound("no such section");
+  return { p, s, state: sectionStates(rows).get(key)! };
+}
+
+/** POST /projects/:id/sections/:key/retry: a failed section drops its job (which keeps its project_id); the tick restarts it. */
+async function retry(c: Ctx): Promise<Response> {
+  const { p, s, state } = await section(c);
+  if (state !== "failed") throw badState(`only a failed section is retried; ${s.key} is ${state}`);
+  const db = c.env.DB;
+  await write(c, p.id, "", [], "1", [], "project.change", { kind: "section", text: `section ${s.key} retried (job ${s.job_id} failed)`, sectionKey: s.key, jobId: s.job_id }, (token) => [
+    db.prepare(`UPDATE project_sections SET job_id = NULL, logged_state = NULL, updated_at = ? WHERE id = ? AND job_id = ? AND ${PROJECT_TOKEN}`).bind(iso(c.now), s.id, s.job_id, token),
+  ]);
+  return json(await full(db, await head(c, p.id)));
+}
+
+/** POST /projects/:id/sections/:key/skip: a ready, blocked or failed section counts as finished for its dependents. */
+async function skip(c: Ctx): Promise<Response> {
+  const { p, s, state } = await section(c);
+  if (!["ready", "blocked", "failed"].includes(state)) throw badState(`only a ready, blocked or failed section is skipped; ${s.key} is ${state}`);
+  const db = c.env.DB;
+  await write(c, p.id, "", [], "1", [], "project.change", { kind: "section", text: `section ${s.key} skipped`, sectionKey: s.key }, (token) => [
+    db.prepare(`UPDATE project_sections SET skipped_at = ?, updated_at = ? WHERE id = ? AND skipped_at IS NULL AND ${PROJECT_TOKEN}`).bind(iso(c.now), iso(c.now), s.id, token),
+  ]);
+  return json(await full(db, await head(c, p.id)));
+}
+
+/** POST /projects/:id/jobs: a job the owner starts by hand (project_role change), not limited and not counted. */
+async function createJob(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key"]);
+  const title = reqStr(b.title, "title", 1000);
+  const prompt = reqStr(b.prompt, "prompt", 100_000);
+  const key = reqStr(b.idempotency_key, "idempotency_key", 500);
+  const p = await head(c, c.params[0]);
+  const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] : repoName(b.repo, "repo");
+  const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
+  const drive = b.drive === undefined ? p.drive : oneOf(b.drive, "drive", DRIVES);
+  if (p.state === "archived") throw badState("an archived project takes no new jobs");
+  const db = c.env.DB;
+  const id = crypto.randomUUID();
+  const token = newToken();
+  const m = meta(c, "job.created");
+  const jobKey = `project:${p.id}:job:${key}`;
+  const res = await db.batch([
+    ...jobInsert(db, { id, lane: p.lane, repo, related, title, prompt, key: jobKey, drive, projectId: p.id, role: "change", sectionKey: null, actor: m.actor, at: m.at, token },
+      "EXISTS (SELECT 1 FROM projects WHERE id = ? AND state != 'archived')", [p.id]),
+    logChange(db, "jobs", token, { kind: "job", text: `job ${id} started: ${title}`, jobId: id }, m.actor, m.at),
+    db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(m.at, p.id, token),
+    db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(jobKey),
+  ]);
+  const rows = res.at(-1)!.results as (JobRow & { wtoken: string })[];
+  if (rows.length === 0) throw badState("an archived project takes no new jobs");
+  const { wtoken, ...row } = rows[0];
+  return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
+}
+
+/** POST /projects/:id/changes: appends to the change log (the phase 2 agents log Builder changes with it). */
+async function addChange(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["kind", "text", "job_id", "section_key"]);
+  const ch: Change = {
+    kind: oneOf(b.kind, "kind", ["note", "scope", "job"] as const), text: reqStr(b.text, "text", 4000),
+    jobId: str(b.job_id, "job_id", { optional: true, max: 100 }), sectionKey: str(b.section_key, "section_key", { optional: true, max: 40 }),
+  };
+  const p = await head(c, c.params[0]);
+  await write(c, p.id, "", [], "1", [], "project.change", ch);
+  return json(await full(c.env.DB, await head(c, p.id)), 201);
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));
@@ -218,4 +320,10 @@ export const projectRoutes: Route[] = [
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/state$/, bases: ["device", "person"], handler: setState },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/drive$/, bases: ["device", "person"], handler: setDrive },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/retry$/, bases: ["device", "person"], handler: retry },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/jobs$/, bases: ["device", "person"], handler: createJob },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/changes$/, bases: ["device", "person"], handler: addChange },
 ];
