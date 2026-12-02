@@ -118,7 +118,7 @@ describe("v3.26 a building job waiting on the owner keeps its attempts on lease 
   const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ui-forge", tier: "opus", mode: "light", reasoning: "A new page." };
   const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 
-  /** A v3 job claimed into building by d, with the given attempts and one open question for the audience. */
+  /** A v3 job building on d with attempts 2, an expired lease and one open question for the audience. */
   async function waiting(d: TestDevice, audience: "owner" | "steven"): Promise<{ id: string; qid: string }> {
     await env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run();
     const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
