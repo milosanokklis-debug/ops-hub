@@ -118,3 +118,89 @@ describe("v3.27 project doc and sections", () => {
     expect(got.sections[1]).toMatchObject({ title: "New title" });
   });
 });
+
+const post = (id: string, path: string, b: unknown) => personCall("POST", `/projects/${id}${path}`, b);
+const setJobState = (id: string, state: string, note: string | null = null) => env.DB.prepare("UPDATE jobs SET state = ?, note = ? WHERE id = ?").bind(state, note, id).run();
+/** Links a fresh job of the given state to a section, as the tick would. */
+async function startSection(pid: string, key: string, state: string, note: string | null = null) {
+  const jid = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, project_id, section_key, project_role, note)
+     VALUES (?, 'work', 'o/main', '.', 't', 'p', ?, ?, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'v3', ?, ?, 'section', ?)`,
+  ).bind(jid, `k-${jid}`, state, pid, key, note).run();
+  await env.DB.prepare("UPDATE project_sections SET job_id = ?, tries = tries + 1 WHERE project_id = ? AND key = ?").bind(jid, pid, key).run();
+  return jid;
+}
+
+describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () => {
+  it("step 4: going active needs a section; a device may only start, pause and resume", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    expect(await errorOf(await post(p.id, "/state", { state: "active" }))).toBe("bad_state");
+    await putSections(p.id, [sec("a")]);
+    const act = await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "active" });
+    expect(act.status).toBe(200);
+    expect(((await act.json()) as Project).state).toBe("active");
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "paused" })).status).toBe(200);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "archived" })).status).toBe(403);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "done" })).status).toBe(403);
+    expect((await post(p.id, "/state", { state: "archived" })).status).toBe(200);
+    expect((await getProject(p.id)).changes.filter((c) => c.kind === "scope")).toHaveLength(3);
+  });
+
+  it("step 4: only a person changes the drive", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(403);
+    const r = await post(p.id, "/drive", { drive: "auto" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Project).drive).toBe("auto");
+    expect(await errorOf(await post(p.id, "/drive", { drive: "fast" }))).toBe("bad_body");
+    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "scope" });
+  });
+
+  it("step 4: manual jobs run side by side as change jobs, each logged; archived refuses them", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    await post(p.id, "/state", { state: "active" });
+    const r1 = await post(p.id, "/jobs", { title: "Fix 1", prompt: "fix it", idempotency_key: `m1-${p.id}` });
+    const r2 = await post(p.id, "/jobs", { title: "Fix 2", prompt: "fix more", idempotency_key: `m2-${p.id}`, drive: "auto", repo: "o/side" });
+    expect([r1.status, r2.status]).toEqual([201, 201]);
+    const again = await post(p.id, "/jobs", { title: "Fix 1", prompt: "fix it", idempotency_key: `m1-${p.id}` });
+    expect(again.status).toBe(200);
+    const j1 = (await r1.json()) as Job;
+    const j2 = (await r2.json()) as Job;
+    expect(j1).toMatchObject({ state: "qualifying", project_role: "change", project_id: p.id, drive: "plan", repo: "o/main" });
+    expect(j2).toMatchObject({ state: "qualifying", project_role: "change", drive: "auto", repo: "o/side" });
+    const got = await getProject(p.id);
+    expect(got.jobs.filter((j) => j.project_role === "change" && j.state === "qualifying")).toHaveLength(2);
+    expect(got.changes.filter((c) => c.kind === "job")).toHaveLength(2);
+    await post(p.id, "/state", { state: "archived" });
+    expect(await errorOf(await post(p.id, "/jobs", { title: "Fix 3", prompt: "p", idempotency_key: `m3-${p.id}` }))).toBe("bad_state");
+  });
+
+  it("step 4: retry a failed section, skip a ready or blocked one; other states are 409", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"]), sec("c")]);
+    const ja = await startSection(p.id, "a", "building");
+    expect(await errorOf(await post(p.id, "/sections/a/retry", {}))).toBe("bad_state");
+    expect(await errorOf(await post(p.id, "/sections/a/skip", {}))).toBe("bad_state");
+    await setJobState(ja, "failed", "cancelled");
+    const r = await post(p.id, "/sections/a/retry", {});
+    expect(r.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections[0]).toMatchObject({ key: "a", state: "ready", job: null });
+    expect(got.jobs.map((j) => j.id)).toContain(ja);
+    expect((await post(p.id, "/sections/b/skip", {})).status).toBe(200);
+    expect((await getProject(p.id)).sections.map((s) => s.state)).toEqual(["ready", "skipped", "ready"]);
+    expect((await post(p.id, "/sections/zz/skip", {})).status).toBe(404);
+  });
+
+  it("step 4: POST changes appends a note; a bad kind is 422", async () => {
+    const p = await newProject();
+    const r = await post(p.id, "/changes", { kind: "job", text: "Builder merged PR 12", job_id: "j-1", section_key: "a" });
+    expect(r.status).toBe(201);
+    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "job", text: "Builder merged PR 12", job_id: "j-1", section_key: "a" });
+    expect(await errorOf(await post(p.id, "/changes", { kind: "doc", text: "x" }))).toBe("bad_body");
+  });
+});
