@@ -3,7 +3,7 @@ import { iso } from "../time";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { findCycle, jobInsert, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { badState, DRIVES, forbidden, JOB_COLS, meta, withQuestions, type JobRow } from "./jobs/shared";
@@ -12,7 +12,6 @@ import { wrongLane } from "./tasks";
 
 const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
-const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_version', doc_version)";
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;

@@ -1,10 +1,13 @@
 /** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
-import { eventFor } from "./events";
+import { eventFor, newToken } from "./events";
+import { iso } from "./time";
 import { JOB_DATA, READ_STATE } from "./routes/jobs/shared";
 
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
 export type ProjectRole = "plan" | "section" | "change";
+/** Event data for a project change. */
+export const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_version', doc_version)";
 
 export interface SectionRow {
   id: string; project_id: string; key: string; position: number; title: string; summary: string; repo: string; related_repos: string; depends_on: string;
@@ -88,4 +91,70 @@ export function logChange(db: D1Database, from: "projects" | "jobs", token: stri
     `INSERT INTO project_changes (project_id, kind, section_key, job_id, text, actor, created_at)
      SELECT ${from === "projects" ? "id" : "project_id"}, ?, ?, ?, ?, ?, ? FROM ${from} WHERE wtoken = ?`,
   ).bind(ch.kind, ch.sectionKey ?? null, ch.jobId ?? null, ch.text.slice(0, 4000), actor, at, token);
+}
+
+/** The actor of the jobs and changes the ordering loop makes. */
+const HUB = "service:hub";
+
+/**
+ * The minute loop (v3.27): for each active project, logs each section's finish once, then either sets the project done
+ * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
+ * Idempotent: a section starts only while it has no job and the same tries, under a key unique per try.
+ */
+export async function projectsLoop(db: D1Database, nowMs: number): Promise<void> {
+  const { results: projects } = await db.prepare("SELECT id, lane, title, drive FROM projects WHERE state = 'active'").all<{ id: string; lane: string; title: string; drive: string }>();
+  if (projects.length === 0) return;
+  const all = await loadSections(db, projects.map((p) => p.id));
+  const at = iso(nowMs);
+  for (const p of projects) {
+    try {
+      const stmts = projectStep(db, p, all.filter((s) => s.project_id === p.id), at);
+      if (stmts.length) await db.batch(stmts);
+    } catch (e) {
+      console.error(`projects loop failed on project ${p.id}`, e);
+    }
+  }
+}
+
+function projectStep(db: D1Database, p: { id: string; lane: string; title: string; drive: string }, rows: SectionRow[], at: string): D1PreparedStatement[] {
+  const states = sectionStates(rows);
+  const out: D1PreparedStatement[] = [];
+  for (const s of rows) {
+    const st = states.get(s.key)!;
+    if ((st !== "done" && st !== "failed") || s.logged_state === st) continue;
+    out.push(
+      db.prepare(
+        `INSERT INTO project_changes (project_id, kind, section_key, job_id, text, actor, created_at)
+         SELECT ?, 'section', ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM project_sections WHERE id = ? AND job_id = ? AND logged_state IS NOT ?)`,
+      ).bind(p.id, s.key, s.job_id, `section ${s.key} ${st} (job ${s.job_id})`, HUB, at, s.id, s.job_id, st),
+      db.prepare("UPDATE project_sections SET logged_state = ? WHERE id = ? AND job_id = ?").bind(st, s.id, s.job_id),
+    );
+  }
+  const finished = [...states.values()];
+  if (rows.length > 0 && finished.every((st) => st === "done" || st === "skipped")) {
+    const token = newToken();
+    const m = { at, actor: HUB, type: "project.state" };
+    out.push(
+      db.prepare("UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active'").bind(at, token, p.id),
+      eventFor(db, "projects", token, m, PROJECT_DATA),
+      logChange(db, "projects", token, { kind: "scope", text: "state active -> done (every section done or skipped)" }, HUB, at),
+    );
+    return out;
+  }
+  const next = finished.includes("active") ? undefined : rows.find((s) => states.get(s.key) === "ready");
+  if (!next) return out;
+  const id = crypto.randomUUID();
+  const token = newToken();
+  out.push(
+    ...jobInsert(db, {
+      id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
+      prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
+      drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
+    }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.tries = ? AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id, next.tries]),
+    db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
+      .bind(token, at, next.id),
+    logChange(db, "jobs", token, { kind: "section", text: `section ${next.key} started as job ${id}`, sectionKey: next.key, jobId: id }, HUB, at),
+    db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(at, p.id, token),
+  );
+  return out;
 }

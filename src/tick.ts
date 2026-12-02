@@ -9,6 +9,7 @@ import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
 import { deadlineWarnings } from "./loops/warn";
 import { deliver } from "./notify";
+import { projectsLoop } from "./projects";
 
 export type Loop = [name: string, run: () => Promise<unknown>];
 
@@ -33,6 +34,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
     ["runs", () => pruneRuns(env.DB, nowMs)],
+    ["projects", () => projectsLoop(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
   ]);
