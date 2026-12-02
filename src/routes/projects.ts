@@ -1,11 +1,12 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
+import { iso } from "../time";
 import { eventFor, newToken } from "../events";
-import { json, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { jobInsert, loadSections, logChange, sectionStates, SECTION_STATES, type SectionRow, type SectionState } from "../projects";
-import { badBody, LANES, oneOf, onlyKeys, repoName, reqStr } from "../validate";
+import { findCycle, jobInsert, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { meta } from "./jobs/shared";
+import { badState, meta } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -13,6 +14,11 @@ const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state,
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_version', doc_version)";
 const MAX_REPOS = 10;
+const MAX_SECTIONS = 50;
+const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
+/** A section with a job, now or before, is locked: only its title and summary may change. */
+const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries > 0)";
+const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
 interface ProjectRow { id: string; lane: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
 
@@ -106,6 +112,101 @@ async function list(c: Ctx): Promise<Response> {
   }));
 }
 
+/**
+ * One guarded write on project `id` (only while `guard` holds), with its event, its change log entry and `extra`
+ * statements that act only when the project row carries the token. False when the guard matched nothing.
+ */
+async function write(c: Ctx, id: string, set: string, binds: unknown[], guard: string, gb: unknown[], type: string, ch: Change, extra: (token: string) => D1PreparedStatement[] = () => []): Promise<boolean> {
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, type);
+  const [upd] = await db.batch([
+    db.prepare(`UPDATE projects SET ${set ? `${set}, ` : ""}updated_at = ?, wtoken = ? WHERE id = ? AND ${guard} RETURNING id`).bind(...binds, m.at, token, id, ...gb),
+    eventFor(db, "projects", token, m, PROJECT_DATA),
+    logChange(db, "projects", token, ch, m.actor, m.at),
+    ...extra(token),
+  ]);
+  return upd.results.length > 0;
+}
+
+/** PUT /projects/:id/doc: a new doc version, only on top of the version the writer read (409 version_conflict otherwise). */
+async function putDoc(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["doc", "base_version", "note"]);
+  const doc = reqStr(b.doc, "doc", 200_000);
+  const base = int(b.base_version, "base_version");
+  const note = str(b.note, "note", { optional: true, max: 4000 });
+  const p = await head(c, c.params[0]);
+  if (!(await write(c, p.id, "doc = ?, doc_version = doc_version + 1", [doc], "doc_version = ?", [base], "project.doc", { kind: "doc", text: note ?? "doc updated" })))
+    throw new HttpError(409, "version_conflict", `the doc is past version ${base}; read it again`);
+  return json(await full(c.env.DB, await head(c, p.id)));
+}
+
+interface SectionIn { key: string; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[] }
+
+function parseSections(v: unknown): SectionIn[] {
+  if (!Array.isArray(v) || v.length > MAX_SECTIONS) throw badBody(`sections must be an array of at most ${MAX_SECTIONS} sections`);
+  const out = v.map((x, i): SectionIn => {
+    const n = `sections[${i}]`;
+    if (!x || typeof x !== "object" || Array.isArray(x)) throw badBody(`${n} must be an object`);
+    const o = x as Record<string, unknown>;
+    onlyKeys(o, ["key", "title", "summary", "repo", "related_repos", "depends_on"]);
+    if (typeof o.key !== "string" || !SECTION_KEY.test(o.key)) throw badBody(`${n}.key must be 1 to 40 of a-z, 0-9 and -`);
+    const repo = repoName(o.repo, `${n}.repo`);
+    const deps = o.depends_on ?? [];
+    if (!Array.isArray(deps) || deps.some((d) => typeof d !== "string")) throw badBody(`${n}.depends_on must be an array of section keys`);
+    return {
+      key: o.key, title: reqStr(o.title, `${n}.title`, 1000), summary: reqStr(o.summary, `${n}.summary`, 100_000), repo,
+      related_repos: o.related_repos === undefined ? [] : relatedRepos(o.related_repos, repo), depends_on: [...new Set(deps as string[])],
+    };
+  });
+  const deps = new Map<string, string[]>();
+  for (const s of out) {
+    if (deps.has(s.key)) throw badBody(`section key ${s.key} is given twice`);
+    deps.set(s.key, s.depends_on);
+  }
+  for (const s of out) {
+    const unknown = s.depends_on.find((d) => !deps.has(d));
+    if (unknown) throw badBody(`section ${s.key} depends on unknown section ${unknown}`);
+  }
+  const cycle = findCycle(deps);
+  if (cycle) throw badBody(`section ${cycle} is part of a dependency cycle`);
+  return out;
+}
+
+const sameSet = (a: string[], stored: string) => JSON.stringify([...a].sort()) === JSON.stringify((JSON.parse(stored) as string[]).sort());
+
+/** PUT /projects/:id/sections: replaces the plan; a started section stays, with only its title and summary changeable. */
+async function putSections(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["sections"]);
+  const sections = parseSections(b.sections);
+  const p = await head(c, c.params[0]);
+  const db = c.env.DB;
+  for (const s of await loadSections(db, [p.id])) {
+    if (!s.job_id && s.tries === 0) continue;
+    const n = sections.find((x) => x.key === s.key);
+    if (!n) throw badState(`section ${s.key} has started, so it stays in the plan`);
+    if (n.repo !== s.repo || !sameSet(n.related_repos, s.related_repos) || !sameSet(n.depends_on, s.depends_on))
+      throw badState(`section ${s.key} has started: only its title and summary may change`);
+  }
+  const at = iso(c.now);
+  await write(c, p.id, "", [], "1", [], "project.sections", { kind: "plan", text: `sections set (${sections.length})` }, (token) => [
+    db.prepare(`DELETE FROM project_sections WHERE project_id = ? AND key NOT IN (SELECT value FROM json_each(?)) AND NOT ${LOCKED} AND ${PROJECT_TOKEN}`)
+      .bind(p.id, JSON.stringify(sections.map((s) => s.key)), token),
+    ...sections.map((s, i) => db.prepare(
+      `INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, related_repos, depends_on, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}
+       ON CONFLICT (project_id, key) DO UPDATE SET position = excluded.position, title = excluded.title, summary = excluded.summary,
+         repo = CASE WHEN ${LOCKED} THEN project_sections.repo ELSE excluded.repo END,
+         related_repos = CASE WHEN ${LOCKED} THEN project_sections.related_repos ELSE excluded.related_repos END,
+         depends_on = CASE WHEN ${LOCKED} THEN project_sections.depends_on ELSE excluded.depends_on END,
+         updated_at = excluded.updated_at`,
+    ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), at, at, token)),
+  ]);
+  return json(await full(db, await head(c, p.id)));
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));
@@ -115,4 +216,6 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/projects$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: list },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
+  { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
+  { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
 ];
