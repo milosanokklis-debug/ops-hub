@@ -1018,3 +1018,15 @@ compatibility, with no effect on merging.
 Client 0.12.0: `Job.drive`, `merge_allowed_at`, `merge_allowed_by`, `chat`, `JobInput.drive`, `JobChatMessage`;
 person `setDrive`, `jobChat`, `postJobChat`, `allowMerge`; device `jobChat`, `appendJobChat`, `readJobChat`, and the
 console turn's `setDrive` and `allowMerge`.
+
+### v3.26 A building job waiting on the owner keeps its attempts on lease expiry
+
+A Builder that asked the owner (`POST /queue/:id/ask` with `audience: "owner"` on a `building` job: a HELPMEE, or a
+ui-forge art-direction pick) ends its turn and waits; its device keeps renewing the lease. When the lease lapses
+anyway (the PC is off while the owner thinks), the lease timer sends a v3 `building` job that still has an open
+`owner` question back to `approved` with `attempts` unchanged; it never goes `dead` for that reason. Its questions
+and its `helpmee` flag stay. The next `POST /queue/claim` with `stage: "approved"` moves it to `building` as usual,
+and the new Builder sees the open question and waits for the answer.
+
+Every other expiry is unchanged: a `building` job with only `steven` questions, or none, gets `attempts + 1` and goes
+`dead` at `MAX_ATTEMPTS` (3). No route or field changes; no client change.
