@@ -1,22 +1,10 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
+import { body, newProject, sec, type Project } from "./project-helpers";
 
-export interface Project {
-  id: string; lane: string; title: string; drive: string; state: string; doc: string; doc_version: number; repos: string[];
-  sections: { key: string; state: string; job: { id: string; state: string } | null }[];
-  jobs: { id: string; state: string; project_role: string }[];
-  changes: { kind: string; text: string; section_key: string | null; job_id: string | null }[];
-  usage: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number };
-  usage_manual: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number };
-}
 interface Job { id: string; state: string; drive: string; project_id: string; project_role: string; repo: string; related_repos: string[]; title: string; prompt: string }
 
-let seq = 0;
-const body = (extra: Record<string, unknown> = {}) => {
-  const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", title: `Proj ${n}`, proposal: "Build a big thing", repos: ["o/main", "o/side"], idempotency_key: `proj-${n}`, ...extra };
-};
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 const getProject = async (id: string) => (await (await personCall("GET", `/projects/${id}`)).json()) as Project;
 
@@ -64,8 +52,6 @@ describe("v3.27 project create, list and get", () => {
   });
 });
 
-export const newProject = async (extra: Record<string, unknown> = {}) => (await (await personCall("POST", "/projects", body(extra))).json()) as Project;
-export const sec = (key: string, depends_on: string[] = [], extra: Record<string, unknown> = {}) => ({ key, title: `T ${key}`, summary: `Do ${key}`, repo: "o/main", depends_on, ...extra });
 const putSections = (id: string, sections: unknown[]) => personCall("PUT", `/projects/${id}/sections`, { sections });
 
 describe("v3.27 project doc and sections", () => {
