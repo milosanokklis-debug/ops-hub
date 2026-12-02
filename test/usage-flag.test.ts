@@ -57,9 +57,10 @@ describe("v3.27 usage flag", () => {
     const idx = (await mig.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'job_flags'").all<{ name: string }>()).results.map((r) => r.name);
     expect(idx).toEqual(expect.arrayContaining(["job_flags_active", "job_flags_job"]));
 
-    await mig.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'flag.set', 'f3', ?)")
-      .bind(at, JSON.stringify({ job_id: "m17", kind: "usage" })).run();
+    // The console trigger still reads the flag reason from the rebuilt table (only helpmee reaches the console).
+    await mig.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'device:x', 'flag.set', 'f1', ?)")
+      .bind(at, JSON.stringify({ job_id: "m17", kind: "helpmee" })).run();
     const msg = await mig.prepare("SELECT body FROM console_messages WHERE json_extract(body, '$.job_id') = 'm17' ORDER BY seq DESC").first<{ body: string }>();
-    expect(JSON.parse(msg!.body).text).toBe("r");
+    expect(JSON.parse(msg!.body).text).toBe("CI is red");
   });
 });
