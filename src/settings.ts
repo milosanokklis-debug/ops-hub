@@ -20,6 +20,8 @@ export interface Settings {
   device_answer_work: boolean;
   /** v3.13: a work-lane device may approve or reject the work jobs it created. */
   device_self_approve_work: boolean;
+  /** v3.27: the share (0..100 %) of the account's weekly Claude usage that counted project jobs may use. */
+  project_usage_cap_pct: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
   device_self_approve: false,
   device_answer_work: false,
   device_self_approve_work: false,
+  project_usage_cap_pct: 50,
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
@@ -116,6 +119,11 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     if (!(k in b)) continue;
     if (typeof b[k] !== "boolean") throw badBody(`${k} must be true or false`);
     out[k] = b[k];
+  }
+  if ("project_usage_cap_pct" in b) {
+    const n = int(b.project_usage_cap_pct, "project_usage_cap_pct");
+    if (n > 100) throw badBody("project_usage_cap_pct must be at most 100");
+    out.project_usage_cap_pct = n;
   }
   return out;
 }

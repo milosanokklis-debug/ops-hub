@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
+
+interface Seen { method: string; url: string; body: string }
+
+function fakeFetch() {
+  const seen: Seen[] = [];
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    seen.push({ method: req.method, url: req.url, body: await req.text() });
+    return Response.json({ ok: 1 });
+  }) as typeof fetch;
+  return { f, seen };
+}
+
+const BASE = "https://hub.example";
+const call = (s: Seen) => [`${s.method} ${new URL(s.url).pathname}${new URL(s.url).search}`, s.body ? JSON.parse(s.body) : undefined];
+const SECTION = { key: "a", title: "A", summary: "Do A", repo: "o/r", depends_on: [] };
+
+describe("v3.27 project calls", () => {
+  it("step 7: the person client sends every project call with the contract method, path and body", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.createProject({ lane: "work", title: "P", proposal: "Build", repos: ["o/r"], idempotency_key: "k" });
+    await c.listProjects();
+    await c.listProjects({ lane: "work", state: "active" });
+    await c.getProject("p 1");
+    await c.putProjectDoc("p1", { doc: "# D", base_version: 3, note: "n" });
+    await c.setProjectSections("p1", [SECTION]);
+    await c.setProjectState("p1", "paused");
+    await c.setProjectDrive("p1", "auto");
+    await c.retrySection("p1", "a");
+    await c.skipSection("p1", "b");
+    await c.createProjectJob("p1", { title: "Fix", prompt: "p", idempotency_key: "m1", drive: "plan" });
+    await c.addProjectChange("p1", { kind: "job", text: "merged", job_id: "j1" });
+    expect(seen.map(call)).toEqual([
+      ["POST /v1/projects", { lane: "work", title: "P", proposal: "Build", repos: ["o/r"], idempotency_key: "k" }],
+      ["GET /v1/projects", undefined],
+      ["GET /v1/projects?lane=work&state=active", undefined],
+      ["GET /v1/projects/p%201", undefined],
+      ["PUT /v1/projects/p1/doc", { doc: "# D", base_version: 3, note: "n" }],
+      ["PUT /v1/projects/p1/sections", { sections: [SECTION] }],
+      ["POST /v1/projects/p1/state", { state: "paused" }],
+      ["POST /v1/projects/p1/drive", { drive: "auto" }],
+      ["POST /v1/projects/p1/sections/a/retry", {}],
+      ["POST /v1/projects/p1/sections/b/skip", {}],
+      ["POST /v1/projects/p1/jobs", { title: "Fix", prompt: "p", idempotency_key: "m1", drive: "plan" }],
+      ["POST /v1/projects/p1/changes", { kind: "job", text: "merged", job_id: "j1" }],
+    ]);
+  });
+
+  it("step 7: the device client sends the project calls under /d/v1", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await c.getProject("p1");
+    await c.putProjectDoc("p1", { doc: "# D", base_version: 0 });
+    await c.setProjectState("p1", "active");
+    await c.addProjectChange("p1", { kind: "note", text: "hi" });
+    expect(seen.map(call)).toEqual([
+      ["GET /d/v1/projects/p1", undefined],
+      ["PUT /d/v1/projects/p1/doc", { doc: "# D", base_version: 0 }],
+      ["POST /d/v1/projects/p1/state", { state: "active" }],
+      ["POST /d/v1/projects/p1/changes", { kind: "note", text: "hi" }],
+    ]);
+  });
+});
