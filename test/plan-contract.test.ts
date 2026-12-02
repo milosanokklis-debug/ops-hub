@@ -22,4 +22,9 @@ describe("contract v3.25", () => {
     const t = contract.slice(start, contract.indexOf("### v3.3 "));
     for (const f of ["drive", "merge_allowed_at", "merge_allowed_by", "chat"]) expect(t, f).toContain(`| ${f} |`);
   });
+
+  it("AC-4 a PLAN job merges like AUTO; allow-merge is legacy", () => {
+    expect(contract).not.toContain("the listener merges once `merge_allowed_at` is set");
+    expect(contract).toContain("no effect on merging");
+  });
 });

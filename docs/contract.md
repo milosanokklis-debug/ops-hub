@@ -452,8 +452,8 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
 | repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
 | drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
-| merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto` |
-| merge_allowed_by | string or null | The actor that allowed it (`person:<email>`, `service:<name>` or `console:<lane>`) |
+| merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto`. Legacy: kept for compatibility, no effect on merging. |
+| merge_allowed_by | string or null | The actor that allowed it (`person:<email>`, `service:<name>` or `console:<lane>`). Legacy: kept for compatibility, no effect on merging. |
 | chat | object | `{last_seq, unread_owner, read_seq}` (v3.25): the job chat's last seq (0 for none), the owner messages its Qualifier has not read, and the seq up to which it read them (unread = owner messages after `read_seq`) |
 
 Question (v3 fields):
@@ -983,8 +983,8 @@ Drive and merge permission:
 | POST /jobs (body `drive`) | person, device, console | `plan` or `auto`, default `auto`; any other value 422 `bad_body`; a v1 job with `drive` 422 |
 | POST /jobs/:id/drive | person | `{drive}`. Only in `draft`, `qualifying`, `needs_answers` or `awaiting_approval`; later 409 `bad_state`. Event `job.drive` and a progress entry `drive set to <drive> by <actor>` |
 | POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
-| POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state` |
-| POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden` |
+| POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
+| POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
@@ -1011,8 +1011,9 @@ The chat (PLAN jobs only; `job_messages`, migration 0016). Roles `owner`, `quali
 - Owner chat messages are the owner's instructions to the Qualifier, whatever the actor prefix (`person:` or
   `service:`).
 
-Merge: a PLAN Builder keeps its PRs as drafts and never merges; the listener merges once `merge_allowed_at` is set
-and CI is green (and the critical gate passes, for a critical job).
+Merge: a PLAN job merges like an AUTO job, per its mode, on green CI (and the critical gate, for a critical job).
+The PC side no longer reads `merge_allowed_at`; the allow-merge routes and fields are legacy, kept for
+compatibility, with no effect on merging.
 
 Client 0.12.0: `Job.drive`, `merge_allowed_at`, `merge_allowed_by`, `chat`, `JobInput.drive`, `JobChatMessage`;
 person `setDrive`, `jobChat`, `postJobChat`, `allowMerge`; device `jobChat`, `appendJobChat`, `readJobChat`, and the

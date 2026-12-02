@@ -105,6 +105,8 @@ them. Treat it as closed, like `failed`, but not as a failure. Rules: `docs/cont
 `setDrive(id, drive)`, `jobChat(id, { after?, before?, limit? })`, `postJobChat(id, text)`, `allowMerge(id, note?)`.
 A device: `jobChat(id, { after })`, `appendJobChat(id, messages)` and `readJobChat(id, seq)` (the chat device only);
 in a console turn, `setDrive` and `allowMerge` (owner turns only). Rules: `docs/contract.md` v3.25.
+`allowMerge` and `Job.merge_allowed_at`/`merge_allowed_by` are legacy: kept for compatibility, no effect on merging
+(a PLAN job merges like an AUTO job, per its mode, on green CI).
 
 ## Queue notes
 
