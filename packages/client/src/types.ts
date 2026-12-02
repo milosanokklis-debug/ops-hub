@@ -173,6 +173,8 @@ export interface Settings {
   device_answer_work?: boolean;
   /** v3.13: a work-lane device may approve or reject the work jobs it created (default false). Not shown to a personal device. */
   device_self_approve_work?: boolean;
+  /** v3.27: the share (0..100 %, default 50) of the account's weekly Claude usage that counted project jobs (plan and section) may use. */
+  project_usage_cap_pct?: number;
 }
 
 export type UsageStateValue = "ok" | "near_limit";
@@ -311,3 +313,39 @@ export interface ConsoleMessageInput { kind: "text" | "tool" | "status" | "error
 export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; stop: boolean }
 export interface ConsoleStateInput { session_id?: string | null; status?: string | null }
 export interface ConsoleFinishInput { outcome: "done" | "error" | "stopped"; session_id?: string | null; detail?: string | null }
+
+// v3.27 projects
+export type ProjectState = "planning" | "active" | "paused" | "done" | "archived";
+/** Derived from the section's job at read time; never stored. */
+export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
+export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
+/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). */
+export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 1 to 10 owner/name, the first is the planning job's repo */ repos: string[]; idempotency_key: string }
+export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
+export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
+export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
+export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
+export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
+export interface ProjectSection {
+  key: string; position: number; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[];
+  tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
+  job: { id: string; state: JobState; title: string; pr_url: string | null; pr_urls: string[] } | null;
+}
+export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_key: string | null; job_id: string | null; text: string; actor: string; created_at: string }
+export interface Project {
+  id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
+  idempotency_key: string; created_by: string; created_at: string; updated_at: string;
+  sections: ProjectSection[];
+  /** Every job of the project, oldest first. */
+  jobs: (JobSummary & { project_role: ProjectRole })[];
+  /** The last 500 changes, oldest first. */
+  changes: ProjectChange[];
+  /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
+  usage: ProjectUsage;
+  /** Agent runs of change jobs (shown, never counted). */
+  usage_manual: ProjectUsage;
+}
+export interface ProjectSummary {
+  id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  sections: { total: number } & Record<SectionState, number>;
+}
