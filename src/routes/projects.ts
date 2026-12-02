@@ -45,11 +45,21 @@ async function full(db: D1Database, p: ProjectRow) {
   const { results: changes } = await db.prepare(
     "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
   ).bind(p.id).all();
+  const { results: use } = await db.prepare(
+    `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
+     FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
+  ).bind(p.id).all<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>();
+  const usage = (manual: number) => {
+    const { manual: _m, ...u } = use.find((x) => x.manual === manual) ?? { manual, runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 };
+    return u;
+  };
   return {
     ...p, repos: JSON.parse(p.repos) as string[],
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
     jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[] })),
     changes,
+    usage: usage(0),
+    usage_manual: usage(1),
   };
 }
 
