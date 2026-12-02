@@ -7,6 +7,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
+  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -108,6 +109,24 @@ function taskCalls(send: Send) {
     runSummary: (q: { lane?: Lane; days: 1 | 7 }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
     /** The PR record: PRs that opened, merged or closed since `since` (all when not given). */
     listPrs: (q?: { lane?: Lane; since?: string }) => send<JobPr[]>("GET", withQuery("/prs", q)),
+    // v3.27 projects (a device reads and writes only its own lane's)
+    /** A project in PLAN drive with its planning job (qualifying, PLAN); a replay of the key returns the same project. */
+    createProject: (p: ProjectInput) => send<Project>("POST", "/projects", p),
+    /** Summaries with section counts by state, newest update first. */
+    listProjects: (q?: { lane?: Lane; state?: ProjectState }) => send<ProjectSummary[]>("GET", withQuery("/projects", q)),
+    getProject: (id: string) => send<Project>("GET", `/projects/${seg(id)}`),
+    putProjectDoc: (id: string, d: ProjectDocInput) => send<Project>("PUT", `/projects/${seg(id)}/doc`, d),
+    /** Replaces the plan; a started section stays, with only its title and summary changeable. */
+    setProjectSections: (id: string, sections: ProjectSectionInput[]) => send<Project>("PUT", `/projects/${seg(id)}/sections`, { sections }),
+    /** A device may only start (planning to active), pause and resume. */
+    setProjectState: (id: string, state: ProjectState) => send<Project>("POST", `/projects/${seg(id)}/state`, { state }),
+    /** A failed section drops its job; the hub starts it again. */
+    retrySection: (id: string, key: string) => send<Project>("POST", `/projects/${seg(id)}/sections/${seg(key)}/retry`, {}),
+    /** A ready, blocked or failed section counts as finished for its dependents. */
+    skipSection: (id: string, key: string) => send<Project>("POST", `/projects/${seg(id)}/sections/${seg(key)}/skip`, {}),
+    /** A job started by hand in the project (project_role change): not limited, not counted toward the usage cap. */
+    createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
+    addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
   };
 }
 
@@ -238,6 +257,8 @@ export function personClient(o: PersonClientOptions) {
     /** v3.12: timer and manual update runs, newest first (at most 100). */
     listUpdates: (q?: { since?: string; lane?: Lane; device?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
+    /** v3.27: only a person changes a project's drive. */
+    setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */
     setDrive: (id: string, drive: Drive) => send<Job>("POST", `/jobs/${seg(id)}/drive`, { drive }),

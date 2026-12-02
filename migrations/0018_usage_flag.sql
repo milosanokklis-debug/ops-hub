@@ -1,4 +1,4 @@
--- Contract v3.27: flag kind `usage` (a Claude usage-limit pause). SQLite cannot change a CHECK, so job_flags is
+-- Contract v3.28: flag kind `usage` (a Claude usage-limit pause). SQLite cannot change a CHECK, so job_flags is
 -- rebuilt: rows moved aside, the table and its indexes created again with the new kind, rows copied back. No rename,
 -- so the console_events trigger (it reads job_flags by name) is never checked against a missing table.
 CREATE TABLE job_flags_old AS SELECT id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by, wtoken FROM job_flags;

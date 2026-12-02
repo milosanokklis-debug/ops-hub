@@ -10,6 +10,7 @@ import { flagRoutes } from "./flags";
 import { jobChatRoutes } from "./job-chat";
 import { jobRoutes } from "./jobs";
 import { notificationRoutes } from "./notifications";
+import { projectRoutes } from "./projects";
 import { proposalRoutes } from "./proposals";
 import { prRoutes } from "./prs";
 import { runRoutes } from "./runs";
@@ -21,5 +22,5 @@ import { usageWindowRoutes } from "./usage-windows";
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
   ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes,
-  ...usageWindowRoutes, ...runRoutes, ...prRoutes,
+  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes,
 ];

@@ -2,11 +2,11 @@ import { applyD1Migrations, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 
-// v3.27: the `usage` flag kind (a Claude usage-limit pause) and migration 0017 that allows it.
+// v3.28: the `usage` flag kind (a Claude usage-limit pause) and migration 0018 that allows it.
 interface Job { id: string; flags: { kind: string; reason: string; cleared_at: string | null }[] }
 const active = (j: Job, kind: string) => j.flags.filter((f) => f.kind === kind && f.cleared_at === null);
 
-describe("v3.27 usage flag", () => {
+describe("v3.28 usage flag", () => {
   it("AC-1.1 a device sets, lists and clears a usage flag on a building v3 job", async () => {
     const d = await makeDevice("personal");
     const n = crypto.randomUUID().slice(0, 8);
@@ -28,11 +28,11 @@ describe("v3.27 usage flag", () => {
     expect(active((await c.json()) as Job, "usage")).toHaveLength(0);
   });
 
-  it("AC-1.2 migration 0017 keeps existing flags, the one-active index and the console flag text", async () => {
+  it("AC-1.2 migration 0018 keeps existing flags, the one-active index and the console flag text", async () => {
     const mig = env.MIG_DB;
     const all = env.TEST_MIGRATIONS;
-    expect(all.map((m) => m.name)).toContain("0017_usage_flag.sql");
-    await applyD1Migrations(mig, all.filter((m) => m.name < "0017"));
+    expect(all.map((m) => m.name)).toContain("0018_usage_flag.sql");
+    await applyD1Migrations(mig, all.filter((m) => m.name < "0018"));
     const at = "2026-12-02T20:00:00.000Z";
     await mig.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)

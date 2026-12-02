@@ -26,8 +26,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 | /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
-| POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0017 | v3.27 |
-| PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0018 | v3.27 |
+| POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
+| PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -141,6 +141,7 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 | device_self_approve | boolean | false | "Let my PC approve and reject its own personal jobs" (v3.11) |
 | device_answer_work | boolean | false | "Let my work PC answer questions on my work jobs" (v3.13) |
 | device_self_approve_work | boolean | false | "Let my work PC approve and reject its own work jobs" (v3.13) |
+| project_usage_cap_pct | integer | 50 | 0 to 100: the share of the account's weekly (seven_day) Claude usage that counted project jobs may use (v3.27). The hub stores it; the PC enforces it |
 
 A device reads every field except the other lane's two permission switches (v3.13).
 
@@ -300,7 +301,7 @@ A token FCM reports as unregistered is dropped. Without FCM secrets (FCM_SERVICE
 queued with last_error `no_channel` (`no_tokens` when no phone is registered, `no_link_secret` without
 LINK_SECRET) and is delivered once that is fixed. After 5 failed tries it is failed; a queued notification that
 still has a last_error after 24 hours becomes failed, so a late fix does not flood the phone.
-Email (the morning summary and, from v3.27, the usage-limit hit) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
+Email (the morning summary and, from v3.28, the usage-limit hit) goes through the Worker's send_email binding MAIL from the var EMAIL_FROM to
 settings.email_to; without either it logs `email.skipped`.
 
 ### v2.8 Signed one-tap links
@@ -456,6 +457,9 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
 | merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto`. Legacy: kept for compatibility, no effect on merging. |
 | merge_allowed_by | string or null | The actor that allowed it (`person:<email>`, `service:<name>` or `console:<lane>`). Legacy: kept for compatibility, no effect on merging. |
+| project_id | string or null | The project the job belongs to (v3.27); null outside a project |
+| section_key | string or null | The project section the job builds (v3.27); set on `section` jobs only |
+| project_role | string or null | `plan`, `section` or `change` (v3.27); null outside a project |
 | chat | object | `{last_seq, unread_owner, read_seq}` (v3.25): the job chat's last seq (0 for none), the owner messages its Qualifier has not read, and the seq up to which it read them (unread = owner messages after `read_seq`) |
 
 Question (v3 fields):
@@ -556,7 +560,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
 ### v3.6 Flags
 Flag: `{id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by}`. Kinds: `stalled` (set by the watchdog),
 `question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request), `usage` (paused for the
-Claude usage limit, v3.27). A job has at most one active
+Claude usage limit, v3.28). A job has at most one active
 (not cleared) flag of each kind.
 
 | Method and path | Caller | Body | Effect |
@@ -1034,12 +1038,105 @@ and the new Builder sees the open question and waits for the answer.
 Every other expiry is unchanged: a `building` job with only `steven` questions, or none, gets `attempts + 1` and goes
 `dead` at `MAX_ATTEMPTS` (3). No route or field changes; no client change.
 
-### v3.27 Usage flag kind
+### v3.27 Projects
+
+A **project** is work that needs many Builder sessions, possibly over weeks and several repos. It has the owner's
+proposal, a shared context doc (markdown, versioned), ordered **sections** with dependencies, and a change log.
+Migration 0017 adds the tables `projects`, `project_sections` and `project_changes`, and three job fields (v3.2):
+`project_id`, `section_key` and `project_role`.
+
+Project:
+
+| Field | Type | Notes |
+|---|---|---|
+| id | string | |
+| lane | string | `personal` or `work` |
+| title | string | Up to 1000 chars |
+| proposal | string | The owner's proposal, up to 100,000 chars |
+| doc | string | The shared context doc (markdown, up to 200,000 chars); `''` at first |
+| doc_version | integer | 0 at first; +1 on each doc write |
+| drive | string | `plan` or `auto`. Every project starts in `plan`; only a person changes it |
+| state | string | `planning`, `active`, `paused`, `done` or `archived` |
+| repos | string[] | 1 to 10 `owner/name`; the first is the planning job's repo |
+| idempotency_key, created_by, created_at, updated_at | string | |
+
+Section: `key` (1 to 40 of `a-z0-9-`, unique in the project), `position` (body order), `title`, `summary` (up to
+100,000 chars; it becomes the section job's prompt), `repo`, `related_repos` (up to 5), `depends_on` (section keys),
+`tries` (jobs started for it), `skipped_at`, `created_at`, `updated_at`, the derived `state` and `job`
+(`{id, state, title, pr_url, pr_urls}` of its current job, or null).
+
+Section states are derived at read time from the section's current job, never stored:
+
+| State | When |
+|---|---|
+| `skipped` | `skipped_at` is set |
+| `done` | its job reads `done` |
+| `failed` | its job reads `failed`, `dead` or `cancelled` |
+| `active` | its job is in any other state |
+| `ready` | no job, and every section it depends on is `done` or `skipped` |
+| `blocked` | no job, and some section it depends on is not `done` or `skipped` |
+
+Change: `seq`, `kind` (`doc`, `plan`, `section`, `job`, `scope` or `note`), `section_key`, `job_id`, `text` (up to
+4000 chars), `actor`, `created_at`.
+
+Project jobs (`project_role`):
+- `plan`: the planning job, made with the project. Drive always `plan`.
+- `section`: a section's job, started by the hub's ordering loop. Drive: the project's.
+- `change`: a job the owner started by hand in the project. Drive: the given one, else the project's.
+
+Every project job is a v3 job created straight in `qualifying` (path `.`), so the lane's Qualifier claims it as usual.
+
+Routes (both bases unless noted). A device reads and writes only its own lane's projects (another lane's project is
+403 `wrong_lane`; an unknown one 404 `not_found`); a person sees both lanes. Bodies take only the listed keys
+(any other is 422 `bad_body`). Every write returns the full project unless noted.
+
+| Route | Notes |
+|---|---|
+| POST /projects | `{lane, title, proposal, repos, idempotency_key}` (no `drive`: 422). 201 with the project; a replay of the key 200 with the same project. In the same batch it creates the planning job: repo `repos[0]`, related_repos the next ones (at most 5), title `Plan project: <title>`, prompt the proposal plus a line `Project: <id>`, drive `plan`, project_role `plan`, idempotency_key `project:<id>:plan`. Events `project.created` and `job.created`; change `plan` "project created" |
+| GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
+| GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
+| PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
+| PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}]}` replaces the plan. 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
+| POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state` |
+| POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
+| POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
+| POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
+| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]`. 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit; never counts as an active section |
+| POST /projects/:id/changes | `{kind: note\|scope\|job, text, job_id?, section_key?}`: appends a change (the agents log Builder changes with it). 201 with the project; event `project.change` |
+
+Ordering loop (the hub timer, every minute, before notification delivery). For each `active` project:
+1. Each section whose job became `done` or `failed` gets one change `section` "section <key> done (job <id>)" or
+   "section <key> failed (job <id>)", logged once per job (`logged_state`).
+2. When every section is `done` or `skipped`, the project goes `done` (change `scope`, event `project.state`).
+3. Otherwise, only while no section is `active` (one automatic section at a time; `change` jobs do not count), the
+   lowest-position `ready` section starts: a job in the project's lane with the section's repo and related_repos,
+   title `<project title>: <section title>`, prompt the section summary plus lines `Project: <id>` and
+   `Section: <key>`, the project's drive, project_role `section`, created_by `service:hub`, idempotency_key
+   `project:<id>:section:<key>:<tries + 1>`. Change `section` "section <key> started as job <id>", event `job.created`.
+4. A `failed` section never starts its dependents; they stay `blocked` until it is retried or skipped. Since a failed
+   section is not `active`, another independent `ready` section may start.
+Running the loop twice in the same minute starts nothing twice. A `paused`, `planning`, `done` or `archived` project
+starts nothing.
+
+Usage. `usage` sums the agent runs (v3.18 `agent_runs`) of the project's `plan` and `section` jobs: `{runs, cost_usd,
+input_tokens, output_tokens}`. This is the counted usage. `usage_manual` is the same sum for `change` jobs: shown,
+never counted. Agent runs are kept 30 days, so both cover the last 30 days at most. The Setting
+`project_usage_cap_pct` (0 to 100, default 50, person `PUT /settings`) caps the share of the account's weekly Claude
+usage that counted project jobs may use; the hub stores it and the PC enforces it.
+
+Events: `project.created`, `project.doc`, `project.sections`, `project.state`, `project.change` (subject the project
+id, data `{state, drive, doc_version}`), plus `job.created` for each project job.
+
+Client 0.13.0: `Job.project_id`, `section_key`, `project_role`, `Settings.project_usage_cap_pct`, the project types,
+and `createProject`, `listProjects`, `getProject`, `putProjectDoc`, `setProjectSections`, `setProjectState`,
+`retrySection`, `skipSection`, `createProjectJob`, `addProjectChange` (both clients) and `setProjectDrive` (person).
+
+### v3.28 Usage flag kind
 
 Flag kind `usage`: a device paused the job's agent run because Claude's usage or session limit was hit, and resumes it
 by itself after the limit resets. The reason says when (`Claude usage limit; resumes about 2026-12-02T21:02Z`). The
 device sets it when it pauses and clears it when it resumes; a person may clear it too. It is not job activity (v3.7)
-and does not reach the lane console (v3.22). Migration 0017 rebuilds `job_flags` to allow the kind; existing rows and
+and does not reach the lane console (v3.22). Migration 0018 rebuilds `job_flags` to allow the kind; existing rows and
 indexes are kept.
 
 `PUT /usage` takes an optional `hit: true`, only with `state: "near_limit"` (else 422): the device's agent run stopped
@@ -1049,7 +1146,7 @@ UTC) and that paused jobs continue automatically. A period lasts while the lane 
 (repeated near_limit PUTs extend it); `ok` or expiry ends it, and the next hit emails again. Each lane has its own
 period. The send logs `email.sent`, `email.skipped` (no MAIL, EMAIL_FROM or email_to; never an error) or
 `email.failed`, subject `usage:<lane>`; the PUT returns 200 either way. A PUT without `hit` behaves as in v2.6.
-Migration 0018 adds `usage_state.hit_emailed_at`.
+Migration 0019 adds `usage_state.hit_emailed_at`.
 
-Client: `FlagKind` includes `usage` and `UsageInput` has `hit?` (types only, in the next client release; 0.12.0
+Client: `FlagKind` includes `usage` and `UsageInput` has `hit?` (types only, in the next client release; 0.13.0
 works unchanged).

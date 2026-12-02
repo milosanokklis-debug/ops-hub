@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
 import { callWith } from "./loop-helpers";
 
-// v3.27: PUT /usage with hit: true emails the owner once per lane per limit period.
+// v3.28: PUT /usage with hit: true emails the owner once per lane per limit period.
 interface Sent { to: string; raw: string }
 let sent: Sent[] = [];
 const MAIL = { send: async (m: Record<string, unknown>) => void sent.push({ to: m.to as string, raw: String(m["EmailMessage::raw"] ?? m.raw) }) } as unknown as SendEmail;
@@ -19,7 +19,7 @@ beforeEach(async () => {
   await env.DB.prepare("DELETE FROM usage_state").run();
 });
 
-describe("v3.27 usage limit email", () => {
+describe("v3.28 usage limit email", () => {
   it("AC-2.1 two hits in one lane send exactly one email naming the lane; a PUT without hit sends none", async () => {
     const d = await makeDevice("personal");
     expect((await put(d, { state: "near_limit", ttl_min: 60 })).status).toBe(200);

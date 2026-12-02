@@ -1,0 +1,223 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { deviceCall, makeDevice, personCall } from "./helpers";
+import { body, newProject, sec, type Project } from "./project-helpers";
+
+interface Job { id: string; state: string; drive: string; project_id: string; project_role: string; repo: string; related_repos: string[]; title: string; prompt: string }
+
+const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
+const getProject = async (id: string) => (await (await personCall("GET", `/projects/${id}`)).json()) as Project;
+
+describe("v3.27 project create, list and get", () => {
+  it("step 2: POST /projects is idempotent, starts in plan drive with one PLAN planning job", async () => {
+    const b = body();
+    const r1 = await personCall("POST", "/projects", b);
+    expect(r1.status).toBe(201);
+    const p1 = (await r1.json()) as Project;
+    const r2 = await personCall("POST", "/projects", b);
+    expect(r2.status).toBe(200);
+    expect(((await r2.json()) as Project).id).toBe(p1.id);
+    expect(p1).toMatchObject({ lane: "work", drive: "plan", state: "planning", doc: "", doc_version: 0, repos: ["o/main", "o/side"] });
+
+    const p = await getProject(p1.id);
+    expect(p.jobs).toHaveLength(1);
+    expect(p.jobs[0]).toMatchObject({ state: "qualifying", project_role: "plan" });
+    const job = (await (await personCall("GET", `/jobs/${p.jobs[0].id}`)).json()) as Job;
+    expect(job).toMatchObject({ drive: "plan", project_id: p1.id, project_role: "plan", repo: "o/main", related_repos: ["o/side"], title: `Plan project: ${b.title}` });
+    expect(job.prompt).toContain(`Project: ${p1.id}`);
+    expect(p.changes).toEqual([expect.objectContaining({ kind: "plan", text: "project created" })]);
+  });
+
+  it("step 2: a body with drive, an unknown key or no repos is 422", async () => {
+    for (const bad of [body({ drive: "auto" }), body({ drive: "plan" }), body({ nope: 1 }), body({ repos: [] }), body({ repos: "o/r" })])
+      expect(await errorOf(await personCall("POST", "/projects", bad))).toBe("bad_body");
+  });
+
+  it("step 2: lane scoping: a device of the other lane is refused; the list is scoped", async () => {
+    const w = await makeDevice("work");
+    const p = await makeDevice("personal");
+    const created = await deviceCall(w, "POST", "/projects", body());
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as Project;
+    expect((await deviceCall(p, "POST", "/projects", body())).status).toBe(403);
+    expect((await deviceCall(w, "GET", `/projects/${id}`)).status).toBe(200);
+    expect([403, 404]).toContain((await deviceCall(p, "GET", `/projects/${id}`)).status);
+    expect((await personCall("GET", `/projects/${crypto.randomUUID()}`)).status).toBe(404);
+    const plist = (await (await deviceCall(p, "GET", "/projects")).json()) as { id: string }[];
+    expect(plist.map((x) => x.id)).not.toContain(id);
+    const all = (await (await personCall("GET", "/projects?lane=work&state=planning")).json()) as { id: string; sections: Record<string, number> }[];
+    const mine = all.find((x) => x.id === id);
+    expect(mine).toMatchObject({ state: "planning", drive: "plan", doc_version: 0 });
+    expect(mine!.sections).toEqual({ total: 0, done: 0, active: 0, failed: 0, blocked: 0, ready: 0, skipped: 0 });
+  });
+});
+
+const putSections = (id: string, sections: unknown[]) => personCall("PUT", `/projects/${id}/sections`, { sections });
+
+describe("v3.27 project doc and sections", () => {
+  it("step 3: PUT doc bumps doc_version; a stale base_version is 409 version_conflict and changes nothing", async () => {
+    const p = await newProject();
+    const r1 = await personCall("PUT", `/projects/${p.id}/doc`, { doc: "# Doc v1", base_version: 0, note: "first draft" });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toMatchObject({ doc: "# Doc v1", doc_version: 1 });
+    const r2 = await personCall("PUT", `/projects/${p.id}/doc`, { doc: "# Other", base_version: 0 });
+    expect(r2.status).toBe(409);
+    expect(await errorOf(r2)).toBe("version_conflict");
+    const got = await getProject(p.id);
+    expect(got).toMatchObject({ doc: "# Doc v1", doc_version: 1 });
+    expect(got.changes.at(-1)).toMatchObject({ kind: "doc", text: "first draft" });
+    expect(await errorOf(await personCall("PUT", `/projects/${p.id}/doc`, { doc: "x", base_version: 1, extra: 1 }))).toBe("bad_body");
+  });
+
+  it("step 3: sections get derived states; a cycle, an unknown dependency, a duplicate key or over 50 sections is 422", async () => {
+    const p = await newProject();
+    const ok = await putSections(p.id, [sec("a"), sec("b", ["a"]), sec("c", ["b"])]);
+    expect(ok.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "ready"], ["b", "blocked"], ["c", "blocked"]]);
+    expect(got.changes.at(-1)).toMatchObject({ kind: "plan", text: "sections set (3)" });
+    const many = Array.from({ length: 51 }, (_, i) => sec(`s${i}`));
+    for (const bad of [
+      [sec("a"), sec("b", ["c"]), sec("c", ["b"])],
+      [sec("a", ["a"])],
+      [sec("a"), sec("b", ["zz"])],
+      [sec("a"), sec("a")],
+      [sec("Bad_Key")],
+      many,
+    ]) {
+      const r = await putSections(p.id, bad);
+      expect(r.status, JSON.stringify(bad).slice(0, 80)).toBe(422);
+    }
+    expect((await getProject(p.id)).sections.map((s) => s.key)).toEqual(["a", "b", "c"]);
+  });
+
+  it("step 3: a started section must stay in the plan and keep its repo and dependencies", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"])]);
+    await env.DB.prepare("UPDATE project_sections SET tries = 1 WHERE project_id = ? AND key = 'a'").bind(p.id).run();
+    expect(await errorOf(await putSections(p.id, [sec("b")]))).toBe("bad_state");
+    expect(await errorOf(await putSections(p.id, [sec("a", [], { repo: "o/other" }), sec("b", ["a"])]))).toBe("bad_state");
+    const r = await putSections(p.id, [sec("b"), sec("a", [], { title: "New title" })]);
+    expect(r.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => s.key)).toEqual(["b", "a"]);
+    expect(got.sections[1]).toMatchObject({ title: "New title" });
+  });
+});
+
+const post = (id: string, path: string, b: unknown) => personCall("POST", `/projects/${id}${path}`, b);
+const setJobState = (id: string, state: string, note: string | null = null) => env.DB.prepare("UPDATE jobs SET state = ?, note = ? WHERE id = ?").bind(state, note, id).run();
+/** Links a fresh job of the given state to a section, as the tick would. */
+async function startSection(pid: string, key: string, state: string, note: string | null = null) {
+  const jid = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, project_id, section_key, project_role, note)
+     VALUES (?, 'work', 'o/main', '.', 't', 'p', ?, ?, 0, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'v3', ?, ?, 'section', ?)`,
+  ).bind(jid, `k-${jid}`, state, pid, key, note).run();
+  await env.DB.prepare("UPDATE project_sections SET job_id = ?, tries = tries + 1 WHERE project_id = ? AND key = ?").bind(jid, pid, key).run();
+  return jid;
+}
+
+describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () => {
+  it("step 4: going active needs a section; a device may only start, pause and resume", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    expect(await errorOf(await post(p.id, "/state", { state: "active" }))).toBe("bad_state");
+    await putSections(p.id, [sec("a")]);
+    const act = await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "active" });
+    expect(act.status).toBe(200);
+    expect(((await act.json()) as Project).state).toBe("active");
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "paused" })).status).toBe(200);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "archived" })).status).toBe(403);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "done" })).status).toBe(403);
+    expect((await post(p.id, "/state", { state: "archived" })).status).toBe(200);
+    expect((await getProject(p.id)).changes.filter((c) => c.kind === "scope")).toHaveLength(3);
+  });
+
+  it("step 4: only a person changes the drive", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(403);
+    const r = await post(p.id, "/drive", { drive: "auto" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Project).drive).toBe("auto");
+    expect(await errorOf(await post(p.id, "/drive", { drive: "fast" }))).toBe("bad_body");
+    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "scope" });
+  });
+
+  it("step 4: manual jobs run side by side as change jobs, each logged; archived refuses them", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    await post(p.id, "/state", { state: "active" });
+    const r1 = await post(p.id, "/jobs", { title: "Fix 1", prompt: "fix it", idempotency_key: `m1-${p.id}` });
+    const r2 = await post(p.id, "/jobs", { title: "Fix 2", prompt: "fix more", idempotency_key: `m2-${p.id}`, drive: "auto", repo: "o/side" });
+    expect([r1.status, r2.status]).toEqual([201, 201]);
+    const again = await post(p.id, "/jobs", { title: "Fix 1", prompt: "fix it", idempotency_key: `m1-${p.id}` });
+    expect(again.status).toBe(200);
+    const j1 = (await r1.json()) as Job;
+    const j2 = (await r2.json()) as Job;
+    expect(j1).toMatchObject({ state: "qualifying", project_role: "change", project_id: p.id, drive: "plan", repo: "o/main" });
+    expect(j2).toMatchObject({ state: "qualifying", project_role: "change", drive: "auto", repo: "o/side" });
+    const got = await getProject(p.id);
+    expect(got.jobs.filter((j) => j.project_role === "change" && j.state === "qualifying")).toHaveLength(2);
+    expect(got.changes.filter((c) => c.kind === "job")).toHaveLength(2);
+    await post(p.id, "/state", { state: "archived" });
+    expect(await errorOf(await post(p.id, "/jobs", { title: "Fix 3", prompt: "p", idempotency_key: `m3-${p.id}` }))).toBe("bad_state");
+  });
+
+  it("step 4: retry a failed section, skip a ready or blocked one; other states are 409", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"]), sec("c")]);
+    const ja = await startSection(p.id, "a", "building");
+    expect(await errorOf(await post(p.id, "/sections/a/retry", {}))).toBe("bad_state");
+    expect(await errorOf(await post(p.id, "/sections/a/skip", {}))).toBe("bad_state");
+    await setJobState(ja, "failed", "cancelled");
+    const r = await post(p.id, "/sections/a/retry", {});
+    expect(r.status).toBe(200);
+    const got = await getProject(p.id);
+    expect(got.sections[0]).toMatchObject({ key: "a", state: "ready", job: null });
+    expect(got.jobs.map((j) => j.id)).toContain(ja);
+    expect((await post(p.id, "/sections/b/skip", {})).status).toBe(200);
+    expect((await getProject(p.id)).sections.map((s) => s.state)).toEqual(["ready", "skipped", "ready"]);
+    expect((await post(p.id, "/sections/zz/skip", {})).status).toBe(404);
+  });
+
+  it("step 4: POST changes appends a note; a bad kind is 422", async () => {
+    const p = await newProject();
+    const r = await post(p.id, "/changes", { kind: "job", text: "Builder merged PR 12", job_id: "j-1", section_key: "a" });
+    expect(r.status).toBe(201);
+    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "job", text: "Builder merged PR 12", job_id: "j-1", section_key: "a" });
+    expect(await errorOf(await post(p.id, "/changes", { kind: "doc", text: "x" }))).toBe("bad_body");
+  });
+});
+
+describe("v3.27 usage cap setting and counted project usage", () => {
+  it("step 6: project_usage_cap_pct defaults to 50, a person sets 0..100", async () => {
+    expect(((await (await personCall("GET", "/settings")).json()) as { project_usage_cap_pct: number }).project_usage_cap_pct).toBe(50);
+    expect((await personCall("PUT", "/settings", { project_usage_cap_pct: 30 })).status).toBe(200);
+    expect(((await (await personCall("GET", "/settings")).json()) as { project_usage_cap_pct: number }).project_usage_cap_pct).toBe(30);
+    expect((await personCall("PUT", "/settings", { project_usage_cap_pct: 0 })).status).toBe(200);
+    for (const bad of [101, -1, 2.5, "50"]) expect((await personCall("PUT", "/settings", { project_usage_cap_pct: bad })).status, String(bad)).toBe(422);
+    await personCall("PUT", "/settings", { project_usage_cap_pct: 50 });
+  });
+
+  it("step 6: usage counts plan and section jobs; change jobs show in usage_manual only", async () => {
+    const d = await makeDevice("work");
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const section = await startSection(p.id, "a", "building");
+    const change = (await (await post(p.id, "/jobs", { title: "Fix", prompt: "p", idempotency_key: `u-${p.id}` })).json()) as Job;
+    const run = (job: string, cost: number, n: number) => env.DB.prepare(
+      `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, input_tokens, output_tokens, cost_usd, updated_at)
+       VALUES (?, 'work', ?, 'builder', ?, '2026-12-01T00:00:00.000Z', ?, ?, ?, '2026-12-01T00:00:00.000Z')`,
+    ).bind(d.id, crypto.randomUUID(), job, n, n * 2, cost).run();
+    await run(section, 1.5, 10);
+    await run(section, 2, 20);
+    await run(change.id, 4, 100);
+    const got = await getProject(p.id);
+    expect(got.usage).toEqual({ runs: 2, cost_usd: 3.5, input_tokens: 30, output_tokens: 60 });
+    expect(got.usage_manual).toEqual({ runs: 1, cost_usd: 4, input_tokens: 100, output_tokens: 200 });
+    const empty = await getProject((await newProject()).id);
+    expect(empty.usage).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
+  });
+});
