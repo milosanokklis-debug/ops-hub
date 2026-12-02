@@ -36,7 +36,7 @@ export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
-export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops"] as const;
+export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops", "usage"] as const;
 export const STATES = ["ready", "claimed", "questions", "running", "draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review", "done", "failed", "dead", "cancelled"] as const;
 
 /**

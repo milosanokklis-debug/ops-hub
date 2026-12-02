@@ -26,6 +26,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /usage/windows, /runs, /runs/summary, /prs | New: per-PC usage windows, agent runs (counts only) and the PR record, lane-scoped. PUT/GET /usage and the heartbeat are unchanged | v3.18 |
 | /console/pending, /console/claim; /console/archive*, /consoles/:lane/archives* | Only judgment events wake the console within the 20 s / 120 s debounce, the rest wait 15 min; only `helpmee` flags are injected. New archive routes; a person reset archives the session. Migration 0014 | v3.22 |
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
+| POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0017 | v3.27 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -553,7 +554,8 @@ nullable columns; existing rows are unchanged and read as `[]`.
 
 ### v3.6 Flags
 Flag: `{id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by}`. Kinds: `stalled` (set by the watchdog),
-`question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request). A job has at most one active
+`question` (Builder → Steven), `helpmee` (Steven → owner), `devops` (a help request), `usage` (paused for the
+Claude usage limit, v3.27). A job has at most one active
 (not cleared) flag of each kind.
 
 | Method and path | Caller | Body | Effect |
@@ -1030,3 +1032,11 @@ and the new Builder sees the open question and waits for the answer.
 
 Every other expiry is unchanged: a `building` job with only `steven` questions, or none, gets `attempts + 1` and goes
 `dead` at `MAX_ATTEMPTS` (3). No route or field changes; no client change.
+
+### v3.27 Usage flag kind
+
+Flag kind `usage`: a device paused the job's agent run because Claude's usage or session limit was hit, and resumes it
+by itself after the limit resets. The reason says when (`Claude usage limit; resumes about 2026-12-02T21:02Z`). The
+device sets it when it pauses and clears it when it resumes; a person may clear it too. It is not job activity (v3.7)
+and does not reach the lane console (v3.22). Migration 0017 rebuilds `job_flags` to allow the kind; existing rows and
+indexes are kept. Client: `FlagKind` includes `usage`.

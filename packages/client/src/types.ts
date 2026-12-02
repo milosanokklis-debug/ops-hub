@@ -39,7 +39,7 @@ export interface Question {
   answered_by?: string | null;
 }
 
-export type FlagKind = "stalled" | "question" | "helpmee" | "devops";
+export type FlagKind = "stalled" | "question" | "helpmee" | "devops" | "usage";
 /** v3.6 */
 export interface Flag { id: string; job_id: string; kind: FlagKind; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 /** v3.8 */
