@@ -8,7 +8,7 @@ export const newToken = () => crypto.randomUUID();
 export interface EventMeta { at: string; actor: string; type: string }
 
 /** One event per row of `table` whose wtoken = token. dataSql is a constant SQL expression over that row. */
-export function eventFor(db: D1Database, table: "tasks" | "jobs" | "questions" | "job_flags", token: string, m: EventMeta, dataSql = "'{}'"): D1PreparedStatement {
+export function eventFor(db: D1Database, table: "tasks" | "jobs" | "questions" | "job_flags" | "projects", token: string, m: EventMeta, dataSql = "'{}'"): D1PreparedStatement {
   return db
     .prepare(`INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, ?, ?, id, ${dataSql} FROM ${table} WHERE wtoken = ?`)
     .bind(m.at, m.actor, m.type, token);

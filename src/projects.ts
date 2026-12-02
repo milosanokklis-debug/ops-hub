@@ -1,0 +1,91 @@
+/** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
+import { eventFor } from "./events";
+import { JOB_DATA, READ_STATE } from "./routes/jobs/shared";
+
+export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
+export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
+export type ProjectRole = "plan" | "section" | "change";
+
+export interface SectionRow {
+  id: string; project_id: string; key: string; position: number; title: string; summary: string; repo: string; related_repos: string; depends_on: string;
+  job_id: string | null; tries: number; skipped_at: string | null; logged_state: string | null; created_at: string; updated_at: string;
+  job_state: string | null; job_title: string | null; job_pr_url: string | null; job_pr_urls: string | null;
+}
+
+/** Sections of the given projects with their job's read state, in position order. */
+export async function loadSections(db: D1Database, projectIds: string[]): Promise<SectionRow[]> {
+  const { results } = await db.prepare(
+    `SELECT s.*, (SELECT ${READ_STATE} FROM jobs WHERE id = s.job_id) AS job_state, j.title AS job_title, j.pr_url AS job_pr_url, j.pr_urls AS job_pr_urls
+     FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id
+     WHERE s.project_id IN (SELECT value FROM json_each(?)) ORDER BY s.project_id, s.position`,
+  ).bind(JSON.stringify(projectIds)).all<SectionRow>();
+  return results;
+}
+
+/** The derived state of each section of one project, by key. */
+export function sectionStates(rows: Pick<SectionRow, "key" | "depends_on" | "skipped_at" | "job_id" | "job_state">[]): Map<string, SectionState> {
+  const out = new Map<string, SectionState>();
+  for (const s of rows) {
+    if (s.skipped_at) out.set(s.key, "skipped");
+    else if (s.job_id) out.set(s.key, s.job_state === "done" ? "done" : ["failed", "dead", "cancelled"].includes(s.job_state ?? "") ? "failed" : "active");
+  }
+  for (const s of rows) {
+    if (out.has(s.key)) continue;
+    const deps = JSON.parse(s.depends_on) as string[];
+    out.set(s.key, deps.every((d) => out.get(d) === "done" || out.get(d) === "skipped") ? "ready" : "blocked");
+  }
+  return out;
+}
+
+/** The key of a section in `deps` that is part of a dependency cycle, or null. Every dependency is a known key. */
+export function findCycle(deps: Map<string, string[]>): string | null {
+  const seen = new Map<string, "open" | "closed">();
+  const visit = (k: string): string | null => {
+    if (seen.get(k) === "closed") return null;
+    if (seen.get(k) === "open") return k;
+    seen.set(k, "open");
+    for (const d of deps.get(k)!) {
+      const c = visit(d);
+      if (c) return c;
+    }
+    seen.set(k, "closed");
+    return null;
+  };
+  for (const k of deps.keys()) {
+    const c = visit(k);
+    if (c) return c;
+  }
+  return null;
+}
+
+export interface NewJob {
+  id: string; lane: string; repo: string; related: string[]; title: string; prompt: string; key: string; drive: string;
+  projectId: string; role: ProjectRole; sectionKey: string | null; actor: string; at: string; token: string;
+}
+
+/**
+ * A v3 project job, inserted straight into `qualifying` (path `.`), with its job.created event. The insert happens
+ * only while `guard` (SQL with binds `gb`) holds and the idempotency key is new; the event follows the row's `token`.
+ */
+export function jobInsert(db: D1Database, j: NewJob, guard: string, gb: unknown[]): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive, project_id, section_key, project_role)
+       SELECT ?, ?, ?, '.', ?, ?, ?, 'qualifying', 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.lane, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.drive, j.projectId, j.sectionKey, j.role, ...gb),
+    eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
+  ];
+}
+
+export interface Change { kind: "doc" | "plan" | "section" | "job" | "scope" | "note"; text: string; sectionKey?: string | null; jobId?: string | null }
+
+/**
+ * A change log entry for the project (or the project job) row carrying `token`, so a write that matched nothing logs
+ * nothing.
+ */
+export function logChange(db: D1Database, from: "projects" | "jobs", token: string, ch: Change, actor: string, at: string): D1PreparedStatement {
+  return db.prepare(
+    `INSERT INTO project_changes (project_id, kind, section_key, job_id, text, actor, created_at)
+     SELECT ${from === "projects" ? "id" : "project_id"}, ?, ?, ?, ?, ?, ? FROM ${from} WHERE wtoken = ?`,
+  ).bind(ch.kind, ch.sectionKey ?? null, ch.jobId ?? null, ch.text.slice(0, 4000), actor, at, token);
+}
