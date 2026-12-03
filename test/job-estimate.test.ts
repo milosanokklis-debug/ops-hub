@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
-import { newProject } from "./project-helpers";
+import { newProject, sec } from "./project-helpers";
 
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
 const ESTIMATE = { bucket: "M", reason: "like #x", basis_job_ids: ["x"], low_confidence: false };
@@ -86,5 +86,26 @@ describe("job estimate (v3.31)", () => {
     const after = (await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown; jobs: { id: string; estimate: unknown }[] };
     expect(after.estimate).toEqual(est);
     expect(after.jobs.find((j) => j.id === plan)!.estimate).toEqual(est);
+  });
+
+  it("PUT /projects/:id/sections with an estimate stores it on the planning job; without one it keeps it; an invalid one is 422", async () => {
+    const d = await makeDevice("work");
+    const p = await newProject();
+    const put = (b: Record<string, unknown>) => deviceCall(d, "PUT", `/projects/${p.id}/sections`, { sections: [sec("a")], ...b });
+    const est = { ...ESTIMATE, bucket: "L" };
+    const r = await put({ estimate: est });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { estimate: unknown }).estimate).toEqual(est);
+    const got = (await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown; jobs: { id: string; estimate: unknown }[] };
+    expect(got.estimate).toEqual(est);
+    expect(got.jobs.find((j) => j.id === p.jobs[0].id)!.estimate).toEqual(est);
+    expect((await put({})).status).toBe(200);
+    expect(((await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown }).estimate).toEqual(est);
+    for (const estimate of [{ ...ESTIMATE, bucket: "XXL" }, { ...ESTIMATE, reason: "a\nb" }, null]) {
+      const bad = await put({ estimate });
+      expect(bad.status, JSON.stringify(estimate)).toBe(422);
+      expect(((await bad.json()) as { error: string }).error).toBe("bad_body");
+    }
+    expect(((await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown }).estimate).toEqual(est);
   });
 });
