@@ -17,6 +17,7 @@ const DEFAULTS = {
   device_answer_work: false,
   device_self_approve_work: false,
   project_usage_cap_pct: 50,
+  project_usage_cap_pct_work: 50,
 };
 
 let seq = 0;

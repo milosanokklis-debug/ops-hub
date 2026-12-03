@@ -106,7 +106,7 @@ function taskCalls(send: Send) {
     /** Agent runs, newest first; running only with `running: true`. */
     listRuns: (q?: RunFilter) => send<AgentRun[]>("GET", withQuery("/runs", q && { ...q, running: q.running === undefined ? undefined : q.running ? 1 : 0 })),
     /** Token and cost totals by role, job and repo for runs that ended in the last 1 or 7 days. */
-    runSummary: (q: { lane?: Lane; days: 1 | 7 }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
+    runSummary: (q: { lane?: Lane; days: 1 | 7 } | { lane?: Lane; since: string }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
     /** The PR record: PRs that opened, merged or closed since `since` (all when not given). */
     listPrs: (q?: { lane?: Lane; since?: string }) => send<JobPr[]>("GET", withQuery("/prs", q)),
     // v3.27 projects (a device reads and writes only its own lane's)
@@ -158,7 +158,7 @@ export function deviceClient(o: DeviceClientOptions) {
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
-    claim: (q?: { stage: "qualifying" | "approved" }) => send<Job | null>("POST", "/queue/claim", q),
+    claim: (q?: { stage: "qualifying" | "approved"; exclude_projects?: boolean }) => send<Job | null>("POST", "/queue/claim", q),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
     /** v3.5: audience owner or steven (default: owner for v1 and qualifying jobs, steven while building). */
     ask: (id: string, text: string, audience?: "owner" | "steven") => send<Job>("POST", `/queue/${seg(id)}/ask`, audience ? { text, audience } : { text }),

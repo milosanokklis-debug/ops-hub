@@ -22,6 +22,8 @@ export interface Settings {
   device_self_approve_work: boolean;
   /** v3.27: the share (0..100 %) of the account's weekly Claude usage that counted project jobs may use. */
   project_usage_cap_pct: number;
+  /** v3.31: the work lane's project usage cap; `project_usage_cap_pct` stays the personal lane's. */
+  project_usage_cap_pct_work: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -39,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   device_answer_work: false,
   device_self_approve_work: false,
   project_usage_cap_pct: 50,
+  project_usage_cap_pct_work: 50,
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
@@ -120,10 +123,11 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     if (typeof b[k] !== "boolean") throw badBody(`${k} must be true or false`);
     out[k] = b[k];
   }
-  if ("project_usage_cap_pct" in b) {
-    const n = int(b.project_usage_cap_pct, "project_usage_cap_pct");
-    if (n > 100) throw badBody("project_usage_cap_pct must be at most 100");
-    out.project_usage_cap_pct = n;
+  for (const k of ["project_usage_cap_pct", "project_usage_cap_pct_work"] as const) {
+    if (!(k in b)) continue;
+    const n = int(b[k], k);
+    if (n > 100) throw badBody(`${k} must be at most 100`);
+    out[k] = n;
   }
   return out;
 }

@@ -175,6 +175,8 @@ export interface Settings {
   device_self_approve_work?: boolean;
   /** v3.27: the share (0..100 %, default 50) of the account's weekly Claude usage that counted project jobs (plan and section) may use. */
   project_usage_cap_pct?: number;
+  /** v3.31: the work lane's project usage cap (0..100 %, default 50); `project_usage_cap_pct` is the personal lane's. */
+  project_usage_cap_pct_work?: number;
 }
 
 export type UsageStateValue = "ok" | "near_limit";
@@ -239,9 +241,12 @@ export interface RunFilter { lane?: Lane; since?: string; running?: boolean; lim
 export interface RunTotals { runs: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; num_turns: number }
 export interface RunSummary {
   lane: Lane | null;
-  days: 1 | 7;
+  /** null when the window was given as `since` (v3.31) */
+  days: 1 | 7 | null;
   since: string;
   totals: RunTotals;
+  /** v3.31: runs of project `plan` and `section` jobs (the usage counted toward the project cap) */
+  projects: RunTotals;
   by_role: (RunTotals & { role: RunRole })[];
   by_job: (RunTotals & { job_id: string; title: string | null; repo: string | null })[];
   by_repo: (RunTotals & { repo: string })[];
