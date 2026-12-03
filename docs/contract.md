@@ -29,6 +29,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
 | PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
+| POST /queue/:id/qualify, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.30 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1169,3 +1170,34 @@ same as a direct user token, only when all of these hold:
 Otherwise the actor stays `service:<common_name>` and the request is served as before (never refused for the
 header); the hub logs one warning naming the reason, never the token. The header is ignored on a user token. With
 any of the three secrets unset the feature is off. The header changes only the actor, never what the caller may do.
+
+### v3.30 Job estimate and job history
+
+`POST /queue/:id/qualify` takes an optional `estimate`, the Qualifier's size of the job measured against past done
+jobs: `{"bucket": "S" | "M" | "L" | "XL", "reason": string (one line, at most 300 characters), "basis_job_ids":
+string[] (0 to 10 job ids it compared with), "low_confidence": boolean}`. Every key is required inside the object;
+anything else is 422 `bad_body`. A qualify without `estimate` works as before and stores null (a re-qualify replaces
+the old one). Nothing in the hub gates on it. Migration 0021 adds `jobs.estimate` (JSON text) and an index on
+`events (subject_id, type)`.
+
+Every v3 job in `GET /jobs`, `GET /jobs/:id` and `GET /console/jobs` carries `estimate` (that object or null); the
+`fields=summary` items carry it too. `GET /projects/:id`: each `jobs[]` item carries `estimate`, and the project a
+top-level `estimate`, its planning job's (`project_role` `plan`; the newest when there are several), which stands
+for the whole project.
+
+`GET /jobs/history` (both bases, lane-scoped like `GET /jobs`, read-only): `done` jobs, newest first (by
+`updated_at`). Optional `repo` (owner/name) and `limit` (1 to 200, default 50); any other param is 422. Each item:
+
+| Field | Type | Meaning |
+|---|---|---|
+| id, repo, title, agent, tier, mode | as on the job | |
+| steps | integer or null | The highest `of` in the job's progress log |
+| builder_minutes | number or null | Sum of the job's `builder` agent run durations, in minutes (one decimal); null once the runs are pruned (30 days) |
+| wall_minutes | number or null | From the first build claim (`job.claimed` into `building`; v1: `claimed`) to the last `job.done` event, in minutes (one decimal); null without both |
+| rejects | integer | `job.rejected` events |
+| retries | integer | `job.failed` and `job.lease_expired` events |
+| estimate | object or null | As above |
+| project_role | string or null | `plan`, `section` or `change` |
+
+Client 0.14.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
+and `JobHistoryItem` types, and `jobHistory()` (both clients).

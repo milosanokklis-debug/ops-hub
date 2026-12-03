@@ -1,5 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
+  JobHistoryFilter,
+  JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
@@ -61,6 +63,8 @@ function taskCalls(send: Send) {
       (f: JobPageFilter & { fields: "summary" }): Promise<JobPage<JobSummary>>;
       (f?: JobPageFilter): Promise<JobPage<Job>>;
     },
+    /** v3.30: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
+    jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
     // v3: jobs (both bases)

@@ -93,7 +93,18 @@ export interface Job {
   project_role?: ProjectRole | null;
   /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
   chat?: JobChatSummary;
+  /** v3.30: the Qualifier's size estimate; null when it gave none. Absent from an older hub. */
+  estimate?: Estimate | null;
 }
+/** v3.30: a job's size against past done jobs. */
+export interface Estimate { bucket: "S" | "M" | "L" | "XL"; /** one line */ reason: string; /** at most 10 */ basis_job_ids: string[]; low_confidence: boolean }
+/** v3.30: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null once the runs are pruned. */
+export interface JobHistoryItem {
+  id: string; repo: string; title: string; agent: string | null; tier: Tier | null; mode: Mode | null; steps: number | null;
+  builder_minutes: number | null; wall_minutes: number | null; rejects: number; retries: number; estimate: Estimate | null; project_role: ProjectRole | null;
+}
+/** v3.30: repo is owner/name; limit 1 to 200, default 50. */
+export interface JobHistoryFilter { repo?: string; limit?: number }
 export type Drive = "plan" | "auto";
 /** v3.27: a project job plans the project, builds one of its sections, or is a change the owner started by hand. */
 export type ProjectRole = "plan" | "section" | "change";
@@ -108,10 +119,10 @@ export type Mode = "light" | "critical";
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
 export interface JobFilter { flag?: FlagKind; state?: JobState }
 /** v3.15 compact list item: only the fields below. */
-export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number }
+export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.30 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** replaces the list set at create */ related_repos?: string[] }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.30 */ estimate?: Estimate }
 export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
 /** The holder raises its job to critical; lowering is refused. */
 export interface RaiseModeInput { mode: "critical"; reason: string }
@@ -336,6 +347,8 @@ export interface Project {
   id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
   sections: ProjectSection[];
+  /** v3.30: the planning job's estimate, which stands for the whole project. */
+  estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
   jobs: (JobSummary & { project_role: ProjectRole })[];
   /** The last 500 changes, oldest first. */
