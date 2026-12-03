@@ -215,6 +215,18 @@ describe("v3.27 usage cap setting and counted project usage", () => {
     await personCall("PUT", "/settings", { project_usage_cap_pct: 50 });
   });
 
+  it("v3.31 step 1: project_usage_cap_pct_work is the work lane's cap, default 50, a person sets 0..100", async () => {
+    type S = { project_usage_cap_pct_work: number };
+    expect(((await (await personCall("GET", "/settings")).json()) as S).project_usage_cap_pct_work).toBe(50);
+    expect((await personCall("PUT", "/settings", { project_usage_cap_pct_work: 30 })).status).toBe(200);
+    expect(((await (await personCall("GET", "/settings")).json()) as S).project_usage_cap_pct_work).toBe(30);
+    for (const bad of [101, -1, 2.5, "50"]) expect((await personCall("PUT", "/settings", { project_usage_cap_pct_work: bad })).status, String(bad)).toBe(422);
+    const w = await makeDevice("work");
+    expect(((await (await deviceCall(w, "GET", "/settings")).json()) as S).project_usage_cap_pct_work).toBe(30);
+    expect((await deviceCall(w, "PUT", "/settings", { project_usage_cap_pct_work: 10 })).status).toBe(403);
+    await personCall("PUT", "/settings", { project_usage_cap_pct_work: 50 });
+  });
+
   it("step 6: usage counts plan and section jobs; change jobs show in usage_manual only", async () => {
     const d = await makeDevice("work");
     const p = await newProject();
