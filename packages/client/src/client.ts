@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  JobHistoryFilter,
+  Estimate, JobHistoryFilter,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
@@ -121,7 +121,7 @@ function taskCalls(send: Send) {
     getProject: (id: string) => send<Project>("GET", `/projects/${seg(id)}`),
     putProjectDoc: (id: string, d: ProjectDocInput) => send<Project>("PUT", `/projects/${seg(id)}/doc`, d),
     /** Replaces the plan; a started section stays, with only its title and summary changeable. */
-    setProjectSections: (id: string, sections: ProjectSectionInput[]) => send<Project>("PUT", `/projects/${seg(id)}/sections`, { sections }),
+    setProjectSections: (id: string, sections: ProjectSectionInput[], estimate?: Estimate) => send<Project>("PUT", `/projects/${seg(id)}/sections`, estimate ? { sections, estimate } : { sections }),
     /** A device may only start (planning to active), pause and resume. */
     setProjectState: (id: string, state: ProjectState) => send<Project>("POST", `/projects/${seg(id)}/state`, { state }),
     /** A failed section drops its job; the hub starts it again. */

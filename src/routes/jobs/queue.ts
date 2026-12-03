@@ -144,7 +144,7 @@ export async function qualify(c: Ctx): Promise<Response> {
 const BUCKETS = ["S", "M", "L", "XL"] as const;
 
 /** v3.31: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}. */
-function estimateBody(v: unknown) {
+export function estimateBody(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("estimate must be an object");
   const e = v as Record<string, unknown>;
   onlyKeys(e, ["bucket", "reason", "basis_job_ids", "low_confidence"]);
