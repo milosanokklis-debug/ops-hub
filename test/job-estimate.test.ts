@@ -27,7 +27,7 @@ async function listed(d: TestDevice, id: string, query = "") {
   return ((await r.json()) as { id: string; estimate: unknown }[]).find((j) => j.id === id)!;
 }
 
-describe("job estimate (v3.31)", () => {
+describe("job estimate (v3.32)", () => {
   it("a qualify with an estimate stores it; GET /jobs (full and summary) and GET /jobs/:id return the object", async () => {
     const d = await makeDevice("work");
     const id = await held(d);
