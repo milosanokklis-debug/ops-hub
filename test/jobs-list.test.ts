@@ -33,7 +33,7 @@ describe("GET /jobs params", () => {
     expect((await deviceCall(d, "POST", `/jobs/${j.id}/flags`, { kind: "stalled", reason: "x" })).status).toBeLessThan(300);
     const find = async (dev: TestDevice, q: string) => (await get<Summary[]>(dev, q)).find((x) => x.id === j.id);
     const s = (await find(d, "?fields=summary"))!;
-    expect(Object.keys(s).sort()).toEqual(["flags", "id", "lane", "lease_expires_at", "open_questions", "pr_url", "repo", "state", "title"]);
+    expect(Object.keys(s).sort()).toEqual(["estimate", "flags", "id", "lane", "lease_expires_at", "open_questions", "pr_url", "repo", "state", "title"]);
     expect(s.flags).toEqual(["stalled"]);
     expect(s.open_questions).toBe(1);
     expect(await find(w, "?fields=summary")).toBeUndefined();

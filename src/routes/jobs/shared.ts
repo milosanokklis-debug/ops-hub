@@ -13,6 +13,8 @@ export const MAX_ATTEMPTS = 3;
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
 export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role"] as const;
+/** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
+export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls"] as const;
 /**
@@ -26,14 +28,14 @@ export const PLAN_UNREAD = "(drive = 'plan' AND EXISTS (SELECT 1 FROM job_messag
 const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id = jobs.id), 0) AS chat_last_seq,
   (SELECT COUNT(*) FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq) AS chat_unread,
   chat_read_seq`;
-export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)), CHAT_COLS].join(", ");
+export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)), CHAT_COLS].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
 export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
-export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
+export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate", unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops", "usage"] as const;
@@ -84,7 +86,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
