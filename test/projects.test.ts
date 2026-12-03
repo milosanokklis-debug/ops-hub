@@ -223,7 +223,7 @@ describe("v3.27 usage cap setting and counted project usage", () => {
     for (const bad of [101, -1, 2.5, "50"]) expect((await personCall("PUT", "/settings", { project_usage_cap_pct_work: bad })).status, String(bad)).toBe(422);
     const w = await makeDevice("work");
     expect(((await (await deviceCall(w, "GET", "/settings")).json()) as S).project_usage_cap_pct_work).toBe(30);
-    expect((await deviceCall(w, "PUT", "/settings", { project_usage_cap_pct_work: 10 })).status).toBe(403);
+    expect((await deviceCall(w, "PUT", "/settings", { project_usage_cap_pct_work: 10 })).status).toBe(404);
     await personCall("PUT", "/settings", { project_usage_cap_pct_work: 50 });
   });
 
