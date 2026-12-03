@@ -6,7 +6,7 @@ import { estimateOf } from "./shared";
 const ev = (types: string) => `FROM events e WHERE e.subject_id = j.id AND e.type IN (${types})`;
 
 /**
- * GET /jobs/history (v3.31): the lane's done jobs, newest first, with what the Qualifier sizes a new job against.
+ * GET /jobs/history (v3.32): the lane's done jobs, newest first, with what the Qualifier sizes a new job against.
  * builder_minutes sums the job's builder runs (null once the runs are pruned); wall_minutes runs from the first build
  * claim (v1: claim) to the last done, so waits before the build do not count.
  */

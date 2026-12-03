@@ -104,20 +104,26 @@ const SUMS = `count(*) AS runs, COALESCE(sum(input_tokens), 0) AS input_tokens, 
 const ORDER = "cost_usd DESC, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens DESC";
 
 async function summary(c: Ctx): Promise<Response> {
-  const days = Number(oneOf(c.url.searchParams.get("days") ?? "1", "days", ["1", "7"] as const));
+  const q = c.url.searchParams;
+  // v3.31: `since` (instead of days, at most 30 days back: runs are kept that long) sets the window's start.
+  const given = q.get("since");
+  if (given !== null && q.has("days")) throw badBody("give days or since, not both");
+  const days = given === null ? Number(oneOf(q.get("days") ?? "1", "days", ["1", "7"] as const)) : null;
+  const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given, "since");
+  if (Date.parse(since) < c.now - RUN_KEEP_MS) throw badBody("since must be within the last 30 days");
   const lane = readLane(c);
-  const since = iso(c.now - days * 24 * 3_600_000);
   const db = c.env.DB;
   // Runs that ended in the window, summed on the hub (indexed by lane, ended_at).
   const where = "WHERE (?1 IS NULL OR r.lane = ?1) AND r.ended_at >= ?2";
-  const [totals, byRole, byJob, byRepo] = await db.batch([
+  const [totals, projects, byRole, byJob, byRepo] = await db.batch([
     db.prepare(`SELECT ${SUMS} FROM agent_runs r ${where}`).bind(lane, since),
+    db.prepare(`SELECT ${SUMS} FROM agent_runs r JOIN jobs j ON j.id = r.job_id ${where} AND j.project_role IN ('plan', 'section')`).bind(lane, since),
     db.prepare(`SELECT r.role, ${SUMS} FROM agent_runs r ${where} GROUP BY r.role ORDER BY ${ORDER}`).bind(lane, since),
     db.prepare(`SELECT r.job_id, j.title, r.repo, ${SUMS} FROM agent_runs r LEFT JOIN jobs j ON j.id = r.job_id ${where} AND r.job_id IS NOT NULL
       GROUP BY r.job_id ORDER BY ${ORDER} LIMIT 20`).bind(lane, since),
     db.prepare(`SELECT r.repo, ${SUMS} FROM agent_runs r ${where} AND r.repo IS NOT NULL GROUP BY r.repo ORDER BY ${ORDER}`).bind(lane, since),
   ]);
-  return json({ lane, days, since, totals: totals.results[0], by_role: byRole.results, by_job: byJob.results, by_repo: byRepo.results });
+  return json({ lane, days, since, totals: totals.results[0], projects: projects.results[0], by_role: byRole.results, by_job: byJob.results, by_repo: byRepo.results });
 }
 
 /** Timer: runs older than 30 days go. */

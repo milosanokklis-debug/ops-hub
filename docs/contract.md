@@ -13,6 +13,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/claim `{stage: approved}` | No longer one build per repo and path: skips only a job whose branch another running job on the same repo uses. The per-repo cap is the device's (opsctl) | v3.20 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
+| POST /queue/claim | Optional `exclude_projects: true` skips project `plan` and `section` jobs (`change` jobs stay claimable); a non-boolean is 422. Without it the claim is unchanged | v3.31 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
 | POST /jobs/:id/approve, /reject | Also a device route, for a device's own jobs of its lane when the owner allows it for that lane | v3.11, v3.13 |
 | POST /commands, GET /commands, GET /updates | New person routes: ask devices to update, list commands and update runs | v3.12 |
@@ -29,8 +30,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
 | PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
 | POST /projects/:id/state | `planning` to `active` also closes the project's open `plan` job as `done` (note "project started", holder and lease cleared, open questions closed) in the same batch | v3.30 |
+| GET /runs/summary | Optional `since=<ISO time>` (at most 30 days back) instead of `days` (then `days` is null); the response adds `projects`, the sums of project `plan` and `section` runs. Without `since` unchanged | v3.31 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
-| POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.31 |
+| POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -145,7 +147,8 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 | device_self_approve | boolean | false | "Let my PC approve and reject its own personal jobs" (v3.11) |
 | device_answer_work | boolean | false | "Let my work PC answer questions on my work jobs" (v3.13) |
 | device_self_approve_work | boolean | false | "Let my work PC approve and reject its own work jobs" (v3.13) |
-| project_usage_cap_pct | integer | 50 | 0 to 100: the share of the account's weekly (seven_day) Claude usage that counted project jobs may use (v3.27). The hub stores it; the PC enforces it |
+| project_usage_cap_pct | integer | 50 | 0 to 100: the share of the account's weekly (seven_day) Claude usage that counted project jobs may use (v3.27); the personal lane's since v3.31. The hub stores it; the PC enforces it |
+| project_usage_cap_pct_work | integer | 50 | 0 to 100: the same cap for the work lane (v3.31) |
 
 A device reads every field except the other lane's two permission switches (v3.13).
 
@@ -1183,7 +1186,27 @@ guard changes nothing, the plan job included.
 
 Client 0.14.0: no new calls (`setProjectState` already exists); the release also carries the v3.28 types.
 
-### v3.31 Job estimate and job history
+### v3.31 Per-lane project usage cap
+
+Each lane has its own project usage cap. The Setting `project_usage_cap_pct` stays the personal lane's cap;
+`project_usage_cap_pct_work` (integer 0 to 100, default 50, person `PUT /settings`, else 422) is the work lane's. A
+device of either lane reads both. The hub stores them; each PC enforces its lane's cap.
+
+`POST /d/v1/queue/claim` takes an optional `exclude_projects` (boolean; anything else 422). With `true` the claim
+skips jobs whose `project_role` is `plan` or `section` and returns the next oldest job of the stage; a project's
+`change` jobs and jobs of no project are claimed as usual. It is part of the one atomic claim statement. Without it,
+or with `false`, the claim is unchanged. A PC sends it while its lane is over its project usage cap.
+
+`GET /runs/summary` takes an optional `since=<ISO 8601 time with a zone>` instead of `days` (both given, a malformed
+time or one more than 30 days back: 422). The window is then runs that ended at or after `since`, and `days` is
+`null`. Every response (with `days` too) adds `projects`: the same totals for runs of jobs whose `project_role` is
+`plan` or `section`, the usage a project cap counts. A PC reads `projects.cost_usd / totals.cost_usd` since the start
+of its weekly window as the lane's project share.
+
+Client 0.15.0: `Settings.project_usage_cap_pct_work`, `claim({stage, exclude_projects})`, `runSummary({since})` and
+`RunSummary.projects` (`days` may be null).
+
+### v3.32 Job estimate and job history
 
 `POST /queue/:id/qualify` takes an optional `estimate`, the Qualifier's size of the job measured against past done
 jobs: `{"bucket": "S" | "M" | "L" | "XL", "reason": string (one line, at most 300 characters), "basis_job_ids":
@@ -1215,5 +1238,5 @@ the sections, so the Project-Planner sizes the whole project there; without it t
 | estimate | object or null | As above |
 | project_role | string or null | `plan`, `section` or `change` |
 
-Client 0.15.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
+Client 0.16.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
 and `JobHistoryItem` types, `jobHistory()` (both clients) and an optional `estimate` on `setProjectSections()`.
