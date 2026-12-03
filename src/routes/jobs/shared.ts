@@ -104,6 +104,12 @@ export async function byJob<T extends { job_id: string }>(db: D1Database, ids: s
 export const SINCE_SQL = `SELECT rowid AS seq, id, job_id, at, actor, text, issue_url, pr_url, step, of FROM job_progress
   WHERE rowid > ?1 AND rowid <= ?2 AND +job_id IN (SELECT value FROM json_each(?3)) ORDER BY at, rowid`;
 const PROGRESS_COLS = "id, job_id, at, actor, text, issue_url, pr_url, step, of";
+/**
+ * v3.32: SINCE_SQL for progress_since=0 (a full read), on the (job_id, at) index: a rowid range from 0 is the whole
+ * table. The unary + keeps the planner off the rowid range.
+ */
+export const FULL_SEQ_SQL = `SELECT rowid AS seq, ${PROGRESS_COLS} FROM job_progress
+  WHERE +rowid > ?1 AND +rowid <= ?2 AND job_id IN (SELECT value FROM json_each(?3)) ORDER BY at, rowid`;
 
 /** v3.32: the optional progress_since query param: a decimal integer of at most 15 digits, or null when absent. */
 export function progressSince(q: Record<string, string>): number | null {
@@ -117,7 +123,7 @@ async function progressAfter(db: D1Database, ids: string[], since: number) {
   const top = await db.prepare("SELECT COALESCE(MAX(rowid), 0) AS m FROM job_progress").first<{ m: number }>();
   const cursor = top!.m;
   const out = new Map<string, { job_id: string }[]>(ids.map((id) => [id, []]));
-  const { results } = await db.prepare(SINCE_SQL).bind(since, cursor, JSON.stringify(ids)).all<{ job_id: string }>();
+  const { results } = await db.prepare(since === 0 ? FULL_SEQ_SQL : SINCE_SQL).bind(since, cursor, JSON.stringify(ids)).all<{ job_id: string }>();
   for (const r of results) out.get(r.job_id)!.push(r);
   return { cursor, progress: out };
 }
