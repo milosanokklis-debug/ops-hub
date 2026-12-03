@@ -98,14 +98,14 @@ export async function byJob<T extends { job_id: string }>(db: D1Database, ids: s
   return out;
 }
 
+const PROGRESS_COLS = "id, job_id, at, actor, text, issue_url, pr_url, step, of";
 /**
  * v3.33: the progress rows of the jobs in JSON array ?3 with since ?1 < rowid <= ?2. A rowid range on the table
  * itself: SQLite cannot index rowid, and the unary + keeps the planner off the (job_id, at) index, which would
  * read every row of each job.
  */
-export const SINCE_SQL = `SELECT rowid AS seq, id, job_id, at, actor, text, issue_url, pr_url, step, of FROM job_progress
+export const SINCE_SQL = `SELECT rowid AS seq, ${PROGRESS_COLS} FROM job_progress
   WHERE rowid > ?1 AND rowid <= ?2 AND +job_id IN (SELECT value FROM json_each(?3)) ORDER BY at, rowid`;
-const PROGRESS_COLS = "id, job_id, at, actor, text, issue_url, pr_url, step, of";
 /**
  * v3.33: SINCE_SQL for progress_since=0 (a full read), on the (job_id, at) index: a rowid range from 0 is the whole
  * table. The unary + keeps the planner off the rowid range.
