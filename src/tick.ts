@@ -33,7 +33,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["github", () => processDeliveries(env, nowMs)],
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
-    ["runs", () => pruneRuns(env.DB, nowMs)],
+    ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
     ["projects", () => projectsLoop(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
