@@ -69,6 +69,17 @@ npx wrangler secret put ACCESS_AUD   # paste the AUD tag when asked
 
 Until `ACCESS_AUD` is set the Worker refuses every /v1 request.
 
+Optional (contract v3.29): so that owner answers, approvals and chat from the personal-planner Work Mode dashboard
+are recorded as the owner rather than its service token, set three more Worker secrets:
+
+```bash
+npx wrangler secret put OWNER_FORWARD_CLIENT_IDS   # the planner's service-token client id, e.g. <id>.access
+npx wrangler secret put OWNER_FORWARD_AUD          # the AUD tag of the planner's own Access application
+npx wrangler secret put OWNER_EMAILS               # the owner's email (comma-separated for more than one)
+```
+
+The planner and the hub must use the same Access team. With any of the three unset, those calls stay `service:*`.
+
 ## Live checks
 
 ```bash

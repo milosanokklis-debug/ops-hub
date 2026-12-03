@@ -28,6 +28,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
 | POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
 | PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
+| all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -121,7 +122,8 @@ Question: id, job_id, text, answer (null until answered), asked_at, answered_at.
 
 Event: id (integer, increasing), at, actor, type, subject_id, data. Append-only. Every write to a task, job, question,
 proposal, setting or notification adds one. Actors: `device:<id>`, `person:<email>`, `service:<name>`, `hub`,
-`github`, `link`, `mcp:<lane>`.
+`github`, `link`, `mcp:<lane>`. A service token that forwards the owner's verified Access JWT in
+`X-Owner-Access-Jwt` acts as `person:<email>` (v3.29).
 
 ### Settings (v2)
 One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
@@ -467,7 +469,7 @@ Question (v3 fields):
 | Field | Type | Notes |
 |---|---|---|
 | audience | string | owner or steven. v1 questions are owner |
-| answered_by | string or null | The actor that answered: `person:<email>`, `device:<id>`, `mcp:<lane>`, or `hub` for a closed question |
+| answered_by | string or null | The actor that answered: `person:<email>` (also a service token forwarding the owner's JWT, v3.29), `service:<name>`, `device:<id>`, `mcp:<lane>`, or `hub` for a closed question |
 
 ### v3.3 Claims and leases
 `POST /d/v1/queue/claim` takes an optional body `{stage: "qualifying" | "approved"}`.
@@ -1150,3 +1152,20 @@ Migration 0019 adds `usage_state.hit_emailed_at`.
 
 Client: `FlagKind` includes `usage` and `UsageInput` has `hit?` (types only, in the next client release; 0.13.0
 works unchanged).
+
+### v3.29 Owner actor from a forwarded Access JWT
+
+A website that calls /v1 with an Access service token (the personal-planner Work Mode dashboard) may forward the
+signed-in owner's own Access JWT for that website in the header `X-Owner-Access-Jwt`. The hub then records the
+caller's actor as `person:<email>` (in events, `answered_by`, `created_by`, `cleared_by` and chat messages), the
+same as a direct user token, only when all of these hold:
+
+1. the outer `Cf-Access-Jwt-Assertion` is a valid service token (as before) whose `common_name` is listed in the
+   Worker secret `OWNER_FORWARD_CLIENT_IDS` (comma-separated client ids);
+2. the forwarded JWT verifies against the same Access team's keys: RS256, issuer `https://<ACCESS_TEAM_DOMAIN>`,
+   audience the Worker secret `OWNER_FORWARD_AUD` (the website's Access application AUD), `exp` required;
+3. its `email`, lowercased, is listed in the Worker secret `OWNER_EMAILS` (comma-separated).
+
+Otherwise the actor stays `service:<common_name>` and the request is served as before (never refused for the
+header); the hub logs one warning naming the reason, never the token. The header is ignored on a user token. With
+any of the three secrets unset the feature is off. The header changes only the actor, never what the caller may do.

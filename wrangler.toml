@@ -21,6 +21,8 @@ EMAIL_FROM = "hub@milovonklis.cc"
 # skips (and says so in the event log) until its secret is set.
 # ACCESS_AUD (the main Access application's audience tag) is a Worker secret, not a var: `wrangler secret put
 # ACCESS_AUD` (docs/deploy.md). A secret survives deploys from this file; a var here would overwrite it.
+# Optional owner-forwarding secrets (contract v3.29, docs/deploy.md): OWNER_FORWARD_CLIENT_IDS, OWNER_FORWARD_AUD,
+# OWNER_EMAILS. With any unset, a service token's X-Owner-Access-Jwt is ignored.
 
 [[d1_databases]]
 binding = "DB"
