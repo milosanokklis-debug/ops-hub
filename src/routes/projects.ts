@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { badState, DRIVES, forbidden, JOB_COLS, meta, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, DRIVES, estimateOf, forbidden, JOB_COLS, meta, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -41,7 +41,7 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 async function full(db: D1Database, p: ProjectRow) {
   const sections = await loadSections(db, [p.id]);
   const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string }>();
+  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
   const { results: changes } = await db.prepare(
     "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
   ).bind(p.id).all();
@@ -56,7 +56,9 @@ async function full(db: D1Database, p: ProjectRow) {
   return {
     ...p, repos: JSON.parse(p.repos) as string[],
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
-    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[] })),
+    // v3.30: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
+    estimate: estimateOf(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
+    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: estimateOf(j.estimate) })),
     changes,
     usage: usage(0),
     usage_manual: usage(1),

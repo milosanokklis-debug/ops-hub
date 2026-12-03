@@ -2,7 +2,7 @@ import { iso } from "../../time";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
+import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
@@ -109,7 +109,7 @@ export function complete(c: Ctx): Promise<Response> {
 
 export async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "related_repos"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "related_repos", "estimate"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
@@ -118,6 +118,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   const mode = b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
+  // v3.30: optional, so an older controller still qualifies; stored as JSON text, null when not given.
+  const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);
   // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
@@ -133,10 +135,29 @@ export async function qualify(c: Ctx): Promise<Response> {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
       guard: `NOT ${PLAN_UNREAD}`,
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, mode, reasoning, related],
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, mode, reasoning, related, estimate],
     };
   });
+}
+
+const BUCKETS = ["S", "M", "L", "XL"] as const;
+
+/** v3.30: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}. */
+function estimateBody(v: unknown) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("estimate must be an object");
+  const e = v as Record<string, unknown>;
+  onlyKeys(e, ["bucket", "reason", "basis_job_ids", "low_confidence"]);
+  const reason = reqStr(e.reason, "estimate.reason", 300);
+  if (/[\r\n]/.test(reason)) throw badBody("estimate.reason must be one line");
+  const ids = e.basis_job_ids;
+  if (!Array.isArray(ids) || ids.length > 10) throw badBody("estimate.basis_job_ids must be an array of at most 10 job ids");
+  return {
+    bucket: oneOf(e.bucket, "estimate.bucket", BUCKETS),
+    reason,
+    basis_job_ids: ids.map((id) => reqStr(id, "estimate.basis_job_ids", 100)),
+    low_confidence: bool(e.low_confidence, "estimate.low_confidence"),
+  };
 }
 
 export function progress(c: Ctx): Promise<Response> {

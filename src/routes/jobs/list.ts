@@ -1,10 +1,10 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { onlyKeys, oneOf } from "../../validate";
-import { FLAG_KINDS, JOB_COLS, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
+import { estimateOf, FLAG_KINDS, JOB_COLS, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
-export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at,
+export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 
@@ -55,7 +55,7 @@ export async function list(c: Ctx): Promise<Response> {
   const last = page[page.length - 1];
   const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
-    ? (rows as unknown as { flags: string }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[] }))
+    ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
     : await withQuestions(c.env.DB, rows);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }
