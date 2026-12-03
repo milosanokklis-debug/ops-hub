@@ -37,14 +37,18 @@ export async function list(c: Ctx): Promise<Response> {
   }
   const [cAt, cId] = q.cursor === undefined ? [null, null] : decodeCursor(q.cursor);
   const take = paging ? limit + 1 : 1000;
+  // open=1 spells out the lane and the jobs_open index predicate (migration 0020): SQLite uses a partial index only
+  // for a literal match, never through a bound-parameter OR: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes
+  const lane = openOnly && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
+  const open = openOnly ? " AND state NOT IN ('done', 'failed', 'dead')" : "";
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR ${READ_STATE} = ?2) AND (?7 = 0 OR state NOT IN ('done', 'failed', 'dead'))
+      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
          AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))
        ORDER BY created_at, id LIMIT ?6`,
     )
-    .bind(c.caller.lane, state, flag, cAt, cId, take, openOnly ? 1 : 0)
+    .bind(c.caller.lane, state, flag, cAt, cId, take)
     .all<JobRow & { created_at: string }>();
   const more = paging && results.length > limit;
   const page = more ? results.slice(0, limit) : results;
