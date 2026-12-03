@@ -26,4 +26,14 @@ describe("v3.31 estimate and job history calls", () => {
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /d/v1/jobs/history?repo=o%2Fr&limit=20", "GET /v1/jobs/history", "POST /d/v1/queue/J1/qualify"]);
     expect((seen[2].body as { estimate: unknown }).estimate).toEqual(estimate);
   });
+
+  it("setProjectSections sends the project's estimate only when given", async () => {
+    const { f, seen } = fakeFetch();
+    const p = personClient({ baseUrl: "https://hub.example", fetch: f });
+    const estimate = { bucket: "XL" as const, reason: "like a", basis_job_ids: [], low_confidence: true };
+    const sections = [{ key: "a", title: "A", summary: "s", repo: "o/r" }];
+    await p.setProjectSections("P1", sections, estimate);
+    await p.setProjectSections("P1", sections);
+    expect(seen.map((s) => s.body)).toEqual([{ sections, estimate }, { sections }]);
+  });
 });
