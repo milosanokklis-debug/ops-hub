@@ -118,7 +118,7 @@ export async function qualify(c: Ctx): Promise<Response> {
   const mode = b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
-  // v3.30: optional, so an older controller still qualifies; stored as JSON text, null when not given.
+  // v3.31: optional, so an older controller still qualifies; stored as JSON text, null when not given.
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);
@@ -143,7 +143,7 @@ export async function qualify(c: Ctx): Promise<Response> {
 
 const BUCKETS = ["S", "M", "L", "XL"] as const;
 
-/** v3.30: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}. */
+/** v3.31: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}. */
 function estimateBody(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("estimate must be an object");
   const e = v as Record<string, unknown>;

@@ -63,7 +63,7 @@ function taskCalls(send: Send) {
       (f: JobPageFilter & { fields: "summary" }): Promise<JobPage<JobSummary>>;
       (f?: JobPageFilter): Promise<JobPage<Job>>;
     },
-    /** v3.30: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
+    /** v3.31: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),

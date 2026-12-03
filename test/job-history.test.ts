@@ -53,7 +53,7 @@ const history = async (d: TestDevice, q = "") => {
   return (await r.json()) as Item[];
 };
 
-describe("GET /jobs/history (v3.30)", () => {
+describe("GET /jobs/history (v3.31)", () => {
   it("returns the lane's done jobs newest first with minutes, rejects, retries, steps and estimate", async () => {
     const got = (await history(dev)).filter((j) => Object.values(ids).includes(j.id));
     expect(got.map((j) => j.id)).toEqual([ids.recent, ids.old]);

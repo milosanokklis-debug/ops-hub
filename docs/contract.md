@@ -28,8 +28,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/ask | A lane device that does not hold the job (Devops) also asks on a v3 job in any state but draft, qualifying and needs_answers; the job's state, holder and lease do not change | v3.23 |
 | POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
 | PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
+| POST /projects/:id/state | `planning` to `active` also closes the project's open `plan` job as `done` (note "project started", holder and lease cleared, open questions closed) in the same batch | v3.30 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
-| POST /queue/:id/qualify, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.30 |
+| POST /queue/:id/qualify, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.31 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1100,7 +1101,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
 | PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}]}` replaces the plan. 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
-| POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state` |
+| POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state`. From `planning` to `active` it also closes the open `plan` job (v3.30) |
 | POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
 | POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
@@ -1171,7 +1172,18 @@ Otherwise the actor stays `service:<common_name>` and the request is served as b
 header); the hub logs one warning naming the reason, never the token. The header is ignored on a user token. With
 any of the three secrets unset the feature is off. The header changes only the actor, never what the caller may do.
 
-### v3.30 Job estimate and job history
+### v3.30 Starting a project closes its plan job
+
+`POST /projects/:id/state {state: "active"}` on a `planning` project (by a person, or a device) also moves the
+project's `plan` job, when it is not already `done`, `failed` or `dead`, to `done` with the note `project started`,
+clears its holder and lease and closes its open questions, in the same batch as the project write (events
+`job.done` and `question.closed`). It is never `cancelled`. This is the one way a job goes from `qualifying` (or any
+other open state) straight to `done`; every other job transition is unchanged. A project that fails the state
+guard changes nothing, the plan job included.
+
+Client 0.14.0: no new calls (`setProjectState` already exists); the release also carries the v3.28 types.
+
+### v3.31 Job estimate and job history
 
 `POST /queue/:id/qualify` takes an optional `estimate`, the Qualifier's size of the job measured against past done
 jobs: `{"bucket": "S" | "M" | "L" | "XL", "reason": string (one line, at most 300 characters), "basis_job_ids":
@@ -1199,5 +1211,5 @@ for the whole project.
 | estimate | object or null | As above |
 | project_role | string or null | `plan`, `section` or `change` |
 
-Client 0.14.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
+Client 0.15.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
 and `JobHistoryItem` types, and `jobHistory()` (both clients).

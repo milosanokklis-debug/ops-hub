@@ -13,7 +13,7 @@ function fakeFetch() {
   return { f, seen };
 }
 
-describe("v3.30 estimate and job history calls", () => {
+describe("v3.31 estimate and job history calls", () => {
   it("jobHistory uses GET /jobs/history on both bases; qualify sends the estimate", async () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch();
