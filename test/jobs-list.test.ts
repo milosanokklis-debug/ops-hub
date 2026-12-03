@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
 let n = 0;
@@ -100,5 +100,59 @@ describe("GET /jobs params", () => {
     expect(open).toContain(a.id);
     expect(open).not.toContain(b.id);
     expect(await ids("?open=1&fields=summary")).not.toContain(b.id);
+  });
+
+  it("AC-2.1 open=1 returns the same jobs, order and fields as the full list with closed jobs left out", async () => {
+    const d = await makeDevice("work");
+    const repo = uniq();
+    const made: string[] = [];
+    for (let i = 0; i < 8; i++) made.push((await mk(d, repo)).id);
+    for (const [i, s] of [[0, "done"], [2, "done"], [4, "failed"], [5, "dead"], [7, "done"]] as const)
+      await env.DB.prepare("UPDATE jobs SET state = ? WHERE id = ?").bind(s, made[i]).run();
+    const closed = new Set(["done", "failed", "cancelled", "dead"]);
+    const keep = <T extends { state: string }>(xs: T[]) => xs.filter((x) => !closed.has(x.state));
+    const walk = async <T>(q: string) => {
+      const out: T[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Page<T> = await get(d, `${q}${cursor ? `&cursor=${cursor}` : ""}`);
+        out.push(...page.jobs);
+        cursor = page.next_cursor;
+      } while (cursor);
+      return out;
+    };
+    type S = { state: string; id: string };
+    const open = await get<S[]>(d, "?open=1");
+    expect(open.filter((x) => made.includes(x.id))).toHaveLength(3);
+    expect(open).toEqual(keep(await get<S[]>(d, "")));
+    expect(await get<S[]>(d, "?open=1&fields=summary")).toEqual(keep(await get<S[]>(d, "?fields=summary")));
+    expect(await walk<S>("?open=1&limit=2")).toEqual(open);
+    expect(await walk<S>("?open=1&fields=summary&limit=2")).toEqual(await get<S[]>(d, "?open=1&fields=summary"));
+    expect(await get<S[]>(d, "?open=1&state=draft")).toEqual(keep(await get<S[]>(d, "?state=draft")));
+    const person = async (q: string) => (await personCall("GET", `/jobs${q}`)).json() as Promise<S[]>;
+    const pOpen = await person("?open=1");
+    expect(pOpen.filter((x) => made.includes(x.id))).toHaveLength(3);
+    expect(pOpen).toEqual(keep(await person("")));
+  });
+
+  it("AC-2.2 the open=1 query of a device reads only open jobs through jobs_open", async () => {
+    const d = await makeDevice("work");
+    const spy = vi.spyOn(env.DB, "prepare");
+    try {
+      for (const q of ["?open=1", "?open=1&fields=summary"]) {
+        spy.mockClear();
+        expect((await deviceCall(d, "GET", `/jobs${q}`)).status).toBe(200);
+        const sql = spy.mock.calls.map(([s]) => s).find((s) => s.includes("FROM jobs WHERE") && s.includes("ORDER BY created_at, id"))!;
+        expect(sql, q).toBeDefined();
+        const params = Math.max(...[...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1])));
+        const binds = ["work", null, null, null, null, 1000, 1].slice(0, params);
+        const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...binds).all<{ detail: string }>();
+        const plan = results.map((r) => r.detail).join("\n");
+        expect(plan, q).toMatch(/USING (COVERING )?INDEX jobs_open\b/);
+        expect(plan, q).not.toMatch(/SCAN jobs\b/);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
