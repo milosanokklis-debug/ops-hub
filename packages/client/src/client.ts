@@ -158,7 +158,7 @@ export function deviceClient(o: DeviceClientOptions) {
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
-    claim: (q?: { stage: "qualifying" | "approved" }) => send<Job | null>("POST", "/queue/claim", q),
+    claim: (q?: { stage: "qualifying" | "approved"; exclude_projects?: boolean }) => send<Job | null>("POST", "/queue/claim", q),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
     /** v3.5: audience owner or steven (default: owner for v1 and qualifying jobs, steven while building). */
     ask: (id: string, text: string, audience?: "owner" | "steven") => send<Job>("POST", `/queue/${seg(id)}/ask`, audience ? { text, audience } : { text }),

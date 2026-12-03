@@ -13,6 +13,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/claim `{stage: approved}` | No longer one build per repo and path: skips only a job whose branch another running job on the same repo uses. The per-repo cap is the device's (opsctl) | v3.20 |
 | POST /jobs | Optional `flow` (default `v3`; `v1` only when sent); `flow: "v3"` creates a draft job, and a device may create one in its own lane | v3.1 |
 | POST /queue/claim | Optional body `{stage}`. With no stage only v1 `ready` jobs are claimed, as before | v3.3 |
+| POST /queue/claim | Optional `exclude_projects: true` skips project `plan` and `section` jobs (`change` jobs stay claimable); a non-boolean is 422. Without it the claim is unchanged | v3.31 |
 | POST /questions/:id/answer | Also a device route, for `steven` questions of its own lane (and owner questions of its lane's jobs when the owner allows it for that lane) | v3.5, v3.11, v3.13 |
 | POST /jobs/:id/approve, /reject | Also a device route, for a device's own jobs of its lane when the owner allows it for that lane | v3.11, v3.13 |
 | POST /commands, GET /commands, GET /updates | New person routes: ask devices to update, list commands and update runs | v3.12 |
@@ -1188,3 +1189,8 @@ Client 0.14.0: no new calls (`setProjectState` already exists); the release also
 Each lane has its own project usage cap. The Setting `project_usage_cap_pct` stays the personal lane's cap;
 `project_usage_cap_pct_work` (integer 0 to 100, default 50, person `PUT /settings`, else 422) is the work lane's. A
 device of either lane reads both. The hub stores them; each PC enforces its lane's cap.
+
+`POST /d/v1/queue/claim` takes an optional `exclude_projects` (boolean; anything else 422). With `true` the claim
+skips jobs whose `project_role` is `plan` or `section` and returns the next oldest job of the stage; a project's
+`change` jobs and jobs of no project are claimed as usual. It is part of the one atomic claim statement. Without it,
+or with `false`, the claim is unchanged. A PC sends it while its lane is over its project usage cap.
