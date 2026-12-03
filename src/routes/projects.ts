@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { badState, DRIVES, forbidden, JOB_COLS, meta, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, DRIVES, forbidden, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -218,6 +218,21 @@ async function putSections(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
+/** v3.30: starting the project closes its open plan job as done ("project started"), in the batch of the project's write. */
+function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] {
+  const db = c.env.DB;
+  const jtoken = newToken();
+  const m = meta(c, "job.done");
+  return [
+    db.prepare(
+      `UPDATE jobs SET state = 'done', note = 'project started', claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?
+       WHERE project_id = ? AND project_role = 'plan' AND state NOT IN ('done', 'failed', 'dead') AND ${PROJECT_TOKEN}`,
+    ).bind(m.at, jtoken, id, token),
+    eventFor(db, "jobs", jtoken, m, JOB_DATA),
+    ...closeQuestions(db, jtoken, { ...m, type: "question.closed" }),
+  ];
+}
+
 /** POST /projects/:id/state: going active needs a section; a device may only start, pause and resume. */
 async function setState(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -226,7 +241,7 @@ async function setState(c: Ctx): Promise<Response> {
   const p = await head(c, c.params[0]);
   if (c.caller.kind !== "person" && !DEVICE_MOVES.includes(`${p.state}>${state}`)) throw forbidden(`a device may not move a project from ${p.state} to ${state}`);
   const ok = await write(c, p.id, "state = ?", [state], "state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id))",
-    [p.state, state], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` });
+    [p.state, state], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` }, (token) => (p.state === "planning" && state === "active" ? closePlanJob(c, p.id, token) : []));
   if (!ok) throw badState(state === "active" ? "a project goes active only with at least one section" : `the project is no longer ${p.state}`);
   return json(await full(c.env.DB, await head(c, p.id)));
 }

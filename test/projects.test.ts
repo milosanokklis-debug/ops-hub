@@ -134,6 +134,20 @@ describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () 
     expect((await getProject(p.id)).changes.filter((c) => c.kind === "scope")).toHaveLength(3);
   });
 
+  it("v3.30: a person starting the project closes its plan job as done (not cancelled), lease cleared", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const plan = p.jobs.find((j) => j.project_role === "plan")!;
+    await env.DB.prepare("UPDATE jobs SET claimed_by = 'dev-x', lease_expires_at = '2099-01-01T00:00:00.000Z' WHERE id = ?").bind(plan.id).run();
+    const r = await post(p.id, "/state", { state: "active" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Project).state).toBe("active");
+    const job = (await (await personCall("GET", `/jobs/${plan.id}`)).json()) as Job & { note: string; lease_expires_at: string | null };
+    expect(job).toMatchObject({ state: "done", note: "project started", lease_expires_at: null });
+    const row = await env.DB.prepare("SELECT claimed_by FROM jobs WHERE id = ?").bind(plan.id).first<{ claimed_by: string | null }>();
+    expect(row!.claimed_by).toBeNull();
+  });
+
   it("step 4: only a person changes the drive", async () => {
     const w = await makeDevice("work");
     const p = await newProject();
