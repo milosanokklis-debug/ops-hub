@@ -33,6 +33,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /runs/summary | Optional `since=<ISO time>` (at most 30 days back) instead of `days` (then `days` is null); the response adds `projects`, the sums of project `plan` and `section` runs. Without `since` unchanged | v3.31 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
+| GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1240,3 +1241,25 @@ the sections, so the Project-Planner sizes the whole project there; without it t
 
 Client 0.16.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
 and `JobHistoryItem` types, `jobHistory()` (both clients) and an optional `estimate` on `setProjectSections()`.
+
+### v3.33 Incremental progress reads
+
+`GET /jobs` and `GET /jobs/:id` take an optional `progress_since=<n>`: a decimal integer, 0 or more, at most 15
+digits (anything else: 422 `bad_body`). Without it the response is exactly as before: no `seq`, no
+`progress_cursor`. An older hub answers 422 to the parameter; a client then repeats the request without it.
+
+With it, the hub reads `M`, the newest progress row number (the `job_progress` rowid; 0 when the table is empty).
+Each v3 job's `progress` then holds only the entries with `n < seq <= M`, ordered `at, seq` as before. Each entry
+adds `seq` (its row number) and each v3 job adds `progress_cursor: M`: the client now has every progress entry of
+that job up to `M`. `M` is hub-wide, so jobs with no new entries return `progress: []` and the same cursor. v1 jobs
+are unchanged. With `fields=summary` the parameter is accepted and ignored (summary rows carry no progress).
+
+`seq` is the only cursor: entries that share an `at` are never skipped or repeated. Compare and merge by `seq`, never
+by `at`. The hub reads the range `n < rowid <= M` on the table itself, so a poll reads only the new rows.
+
+Client rule: keep the last `progress_cursor` for each job, send the smallest stored cursor of the jobs you will list,
+merge the returned entries by `seq` (dropping ones you have) and keep them sorted by `(at, seq)`. A job with no
+stored cursor gets one full read, `GET /jobs/:id?progress_since=0`.
+
+The cursor survives a backup and restore because `job_progress` is append-only (no update or delete): its rowids
+are dense and `wrangler d1 export` writes the rows in rowid order, so a re-import assigns the same numbers.

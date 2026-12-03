@@ -78,7 +78,7 @@ export const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), acto
 export const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
 
 /** The JSON of a job: the v1 shape for v1 jobs, plus the v3 fields, flags and progress for v3 jobs. */
-export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[]) {
+export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: unknown[], cursor: number | null = null) {
   const v1 = Object.fromEntries(V1_COLS.map((k) => [k, r[k]]));
   if (r.flow !== "v3") return { ...v1, questions: qs.map(({ audience: _a, answered_by: _b, ...q }) => q) };
   const list = (v: unknown): string[] => {
@@ -86,7 +86,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -98,15 +98,54 @@ export async function byJob<T extends { job_id: string }>(db: D1Database, ids: s
   return out;
 }
 
-/** Jobs with their questions (oldest question first) and, for v3 jobs, their flags and progress, in the order given. */
-export async function withQuestions(db: D1Database, rows: JobRow[]) {
+const PROGRESS_COLS = "id, job_id, at, actor, text, issue_url, pr_url, step, of";
+/**
+ * v3.33: the progress rows of the jobs in JSON array ?3 with since ?1 < rowid <= ?2. A rowid range on the table
+ * itself: SQLite cannot index rowid, and the unary + keeps the planner off the (job_id, at) index, which would
+ * read every row of each job.
+ */
+export const SINCE_SQL = `SELECT rowid AS seq, ${PROGRESS_COLS} FROM job_progress
+  WHERE rowid > ?1 AND rowid <= ?2 AND +job_id IN (SELECT value FROM json_each(?3)) ORDER BY at, rowid`;
+/**
+ * v3.33: SINCE_SQL for progress_since=0 (a full read), on the (job_id, at) index: a rowid range from 0 is the whole
+ * table. The unary + keeps the planner off the rowid range.
+ */
+export const FULL_SEQ_SQL = `SELECT rowid AS seq, ${PROGRESS_COLS} FROM job_progress
+  WHERE +rowid > ?1 AND +rowid <= ?2 AND job_id IN (SELECT value FROM json_each(?3)) ORDER BY at, rowid`;
+
+/** v3.33: the optional progress_since query param: a decimal integer of at most 15 digits, or null when absent. */
+export function progressSince(q: Record<string, string>): number | null {
+  if (q.progress_since === undefined) return null;
+  if (!/^\d{1,15}$/.test(q.progress_since)) throw new HttpError(422, "bad_body", "progress_since must be an integer from 0 with at most 15 digits");
+  return Number(q.progress_since);
+}
+
+/** v3.33: the progress rows after `since`, grouped by job, and the cursor M (the newest rowid, 0 when none). */
+async function progressAfter(db: D1Database, ids: string[], since: number) {
+  const top = await db.prepare("SELECT COALESCE(MAX(rowid), 0) AS m FROM job_progress").first<{ m: number }>();
+  const cursor = top!.m;
+  const out = new Map<string, { job_id: string }[]>(ids.map((id) => [id, []]));
+  const { results } = await db.prepare(since === 0 ? FULL_SEQ_SQL : SINCE_SQL).bind(since, cursor, JSON.stringify(ids)).all<{ job_id: string }>();
+  for (const r of results) out.get(r.job_id)!.push(r);
+  return { cursor, progress: out };
+}
+
+/**
+ * Jobs with their questions (oldest question first) and, for v3 jobs, their flags and progress, in the order given.
+ * With `since` (v3.33), each v3 job's progress holds only the entries after it, each with its seq, plus progress_cursor.
+ */
+export async function withQuestions(db: D1Database, rows: JobRow[], since: number | null = null) {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
   const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
   const none = new Map<string, never[]>();
   const flags = v3.length ? await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid") : none;
-  const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, "id, job_id, at, actor, text, issue_url, pr_url, step, of", "job_progress", "at, rowid") : none;
+  if (since !== null && v3.length) {
+    const after = await progressAfter(db, v3, since);
+    return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], after.progress.get(r.id) ?? [], after.cursor));
+  }
+  const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, PROGRESS_COLS, "job_progress", "at, rowid") : none;
   return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
 }
 

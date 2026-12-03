@@ -4,7 +4,7 @@ import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../validate";
 import { wrongLane } from "../tasks";
-import { activity, DRIVES, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./shared";
+import { activity, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -43,13 +43,16 @@ export async function create(c: Ctx): Promise<Response> {
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
+/** GET /jobs/:id; progress_since (v3.33) returns only newer progress. */
 export async function get(c: Ctx): Promise<Response> {
-  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const q = Object.fromEntries(c.url.searchParams);
+  onlyKeys(q, ["progress_since"]);
+  const since = progressSince(q);
   const [id] = c.params;
   const row = await c.env.DB
     .prepare(`SELECT ${JOB_COLS} FROM jobs WHERE id = ?1 AND (?2 IS NULL OR lane = ?2)`)
     .bind(id, c.caller.lane)
     .first<JobRow>();
   if (!row) throw notFound("no such job");
-  return json((await withQuestions(c.env.DB, [row]))[0]);
+  return json((await withQuestions(c.env.DB, [row], since))[0]);
 }

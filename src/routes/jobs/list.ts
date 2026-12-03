@@ -1,7 +1,7 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { onlyKeys, oneOf } from "../../validate";
-import { estimateOf, FLAG_KINDS, JOB_COLS, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
+import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
 export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
@@ -18,10 +18,14 @@ function decodeCursor(s: string): [string, string] {
   throw bad("cursor is not a valid cursor");
 }
 
-/** GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs. */
+/**
+ * GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs;
+ * progress_since (v3.33) returns only newer progress (ignored with fields=summary).
+ */
 export async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
-  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open"]);
+  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open", "progress_since"]);
+  const since = progressSince(q);
   // v3.6: filter by an active flag and by state.
   const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
   const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
@@ -56,6 +60,6 @@ export async function list(c: Ctx): Promise<Response> {
   const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
     ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
-    : await withQuestions(c.env.DB, rows);
+    : await withQuestions(c.env.DB, rows, since);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }
