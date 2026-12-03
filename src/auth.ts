@@ -91,11 +91,6 @@ export async function authenticatePerson(request: Request, env: Env): Promise<Ca
 
 const csv = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
-/**
- * The owner's email from X-Owner-Access-Jwt, the owner's own Access JWT that an allowlisted service token
- * (OWNER_FORWARD_CLIENT_IDS) forwards, valid for OWNER_FORWARD_AUD on the same team, with an email in OWNER_EMAILS.
- * Null on any failure: the caller stays service:<common_name>. It changes only the actor, never the rights.
- */
 async function forwardedOwner(request: Request, env: Env, team: string, clientId: string): Promise<string | null> {
   const token = request.headers.get("X-Owner-Access-Jwt");
   if (token === null) return null;
