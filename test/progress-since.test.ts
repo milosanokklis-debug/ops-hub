@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { SINCE_SQL } from "../src/routes/jobs/shared";
 import { deviceCall, makeDevice, type TestDevice } from "./helpers";
 
 interface Entry { id: string; seq?: number; text: string; at: string }
@@ -84,5 +85,32 @@ describe("v3.32 progress_since", () => {
       }
     }
     expect((await deviceCall(d, "GET", `/jobs/${a.id}?progress_since=123456789012345`)).status).toBe(200);
+  });
+});
+
+describe("v3.32 since query reads only new rows", () => {
+  const maxRowid = async () => (await env.DB.prepare("SELECT COALESCE(MAX(rowid), 0) AS m FROM job_progress").first<{ m: number }>())!.m;
+
+  it("AC-2 the plan is a rowid range on job_progress, not the (job_id, at) index", async () => {
+    const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${SINCE_SQL}`).bind(0, 1, "[]").all<{ detail: string }>();
+    const plan = results.map((r) => r.detail).join("\n");
+    expect(plan).toContain("INTEGER PRIMARY KEY (rowid>? AND rowid<?)");
+    expect(plan).not.toContain("job_progress_job");
+  });
+
+  it("AC-2 with 200 old rows and 2 new ones the since query reads at most 10 rows", async () => {
+    const d = await makeDevice("personal");
+    const a = await mk(d);
+    await env.DB.batch(Array.from({ length: 200 }, (_, i) =>
+      env.DB.prepare("INSERT INTO job_progress (id, job_id, at, actor, text) VALUES (?, ?, ?, 'test', ?)").bind(crypto.randomUUID(), a.id, AT, `old${i}`)));
+    const since = await maxRowid();
+    await addRow(a.id, "new1");
+    await addRow(a.id, "new2");
+    const ids = JSON.stringify([a.id]);
+    const delta = await env.DB.prepare(SINCE_SQL).bind(since, await maxRowid(), ids).all<{ text: string }>();
+    expect(delta.results.map((r) => r.text)).toEqual(["new1", "new2"]);
+    expect(delta.meta.rows_read).toBeLessThanOrEqual(10);
+    const full = await env.DB.prepare("SELECT id FROM job_progress WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY at, rowid").bind(ids).all();
+    expect(full.meta.rows_read).toBeGreaterThanOrEqual(200);
   });
 });

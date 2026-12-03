@@ -1204,3 +1204,25 @@ of its weekly window as the lane's project share.
 
 Client 0.15.0: `Settings.project_usage_cap_pct_work`, `claim({stage, exclude_projects})`, `runSummary({since})` and
 `RunSummary.projects` (`days` may be null).
+
+### v3.32 Incremental progress reads
+
+`GET /jobs` and `GET /jobs/:id` take an optional `progress_since=<n>`: a decimal integer, 0 or more, at most 15
+digits (anything else: 422 `bad_body`). Without it the response is exactly as before: no `seq`, no
+`progress_cursor`. An older hub answers 422 to the parameter; a client then repeats the request without it.
+
+With it, the hub reads `M`, the newest progress row number (the `job_progress` rowid; 0 when the table is empty).
+Each v3 job's `progress` then holds only the entries with `n < seq <= M`, ordered `at, seq` as before. Each entry
+adds `seq` (its row number) and each v3 job adds `progress_cursor: M`: the client now has every progress entry of
+that job up to `M`. `M` is hub-wide, so jobs with no new entries return `progress: []` and the same cursor. v1 jobs
+are unchanged. With `fields=summary` the parameter is accepted and ignored (summary rows carry no progress).
+
+`seq` is the only cursor: entries that share an `at` are never skipped or repeated. Compare and merge by `seq`, never
+by `at`. The hub reads the range `n < rowid <= M` on the table itself, so a poll reads only the new rows.
+
+Client rule: keep the last `progress_cursor` for each job, send the smallest stored cursor of the jobs you will list,
+merge the returned entries by `seq` (dropping ones you have) and keep them sorted by `(at, seq)`. A job with no
+stored cursor gets one full read, `GET /jobs/:id?progress_since=0`.
+
+The cursor survives a backup and restore because `job_progress` is append-only (no update or delete): its rowids
+are dense and `wrangler d1 export` writes the rows in rowid order, so a re-import assigns the same numbers.
