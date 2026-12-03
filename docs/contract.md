@@ -144,7 +144,8 @@ One object for the whole hub. Times are local `HH:MM` (24 h) in `timezone`.
 | device_self_approve | boolean | false | "Let my PC approve and reject its own personal jobs" (v3.11) |
 | device_answer_work | boolean | false | "Let my work PC answer questions on my work jobs" (v3.13) |
 | device_self_approve_work | boolean | false | "Let my work PC approve and reject its own work jobs" (v3.13) |
-| project_usage_cap_pct | integer | 50 | 0 to 100: the share of the account's weekly (seven_day) Claude usage that counted project jobs may use (v3.27). The hub stores it; the PC enforces it |
+| project_usage_cap_pct | integer | 50 | 0 to 100: the share of the account's weekly (seven_day) Claude usage that counted project jobs may use (v3.27); the personal lane's since v3.31. The hub stores it; the PC enforces it |
+| project_usage_cap_pct_work | integer | 50 | 0 to 100: the same cap for the work lane (v3.31) |
 
 A device reads every field except the other lane's two permission switches (v3.13).
 
@@ -1181,3 +1182,9 @@ other open state) straight to `done`; every other job transition is unchanged. A
 guard changes nothing, the plan job included.
 
 Client 0.14.0: no new calls (`setProjectState` already exists); the release also carries the v3.28 types.
+
+### v3.31 Per-lane project usage cap
+
+Each lane has its own project usage cap. The Setting `project_usage_cap_pct` stays the personal lane's cap;
+`project_usage_cap_pct_work` (integer 0 to 100, default 50, person `PUT /settings`, else 422) is the work lane's. A
+device of either lane reads both. The hub stores them; each PC enforces its lane's cap.
