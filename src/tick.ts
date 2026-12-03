@@ -7,7 +7,7 @@ import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
-import { deadlineWarnings } from "./loops/warn";
+import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
 import { deliver } from "./notify";
 import { projectsLoop } from "./projects";
 
@@ -26,7 +26,7 @@ export async function runLoops(loops: Loop[]): Promise<void> {
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   await runLoops([
     ["progress", () => progressCheck(env, nowMs)],
-    ["warn", () => deadlineWarnings(env, nowMs)],
+    ["warn", async () => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
     ["summary", () => morningSummary(env, nowMs)],
     ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
     ["ops", () => opsAlerts(env, nowMs)],
