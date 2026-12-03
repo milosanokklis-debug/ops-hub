@@ -82,8 +82,42 @@ export async function authenticatePerson(request: Request, env: Env): Promise<Ca
   }
   // User tokens carry email; service tokens carry an empty sub and the client id in common_name.
   if (typeof payload.email === "string" && payload.email) return { kind: "person", actor: `person:${payload.email.toLowerCase()}`, lane: null };
-  if (typeof payload.common_name === "string" && payload.common_name) return { kind: "person", actor: `service:${payload.common_name}`, lane: null };
+  if (typeof payload.common_name === "string" && payload.common_name) {
+    const owner = await forwardedOwner(request, env, team, payload.common_name);
+    return { kind: "person", actor: owner ? `person:${owner}` : `service:${payload.common_name}`, lane: null };
+  }
   throw badProof("Access token has neither email nor common_name");
+}
+
+const csv = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/**
+ * The owner's email from X-Owner-Access-Jwt, the owner's own Access JWT that an allowlisted service token
+ * (OWNER_FORWARD_CLIENT_IDS) forwards, valid for OWNER_FORWARD_AUD on the same team, with an email in OWNER_EMAILS.
+ * Null on any failure: the caller stays service:<common_name>. It changes only the actor, never the rights.
+ */
+async function forwardedOwner(request: Request, env: Env, team: string, clientId: string): Promise<string | null> {
+  const token = request.headers.get("X-Owner-Access-Jwt");
+  if (token === null) return null;
+  const skip = (why: string) => {
+    console.warn(`X-Owner-Access-Jwt ignored for service:${clientId}: ${why}`);
+    return null;
+  };
+  const aud = env.OWNER_FORWARD_AUD;
+  const ids = csv(env.OWNER_FORWARD_CLIENT_IDS);
+  const emails = csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
+  if (!aud || !ids.length || !emails.length) return skip("owner forwarding is not configured");
+  if (!ids.includes(clientId)) return skip("client id not in OWNER_FORWARD_CLIENT_IDS");
+  let payload: Record<string, unknown>;
+  try {
+    ({ payload } = await jwtVerify(token, keyGetter!, { issuer: `https://${team}`, audience: aud, algorithms: ["RS256"], requiredClaims: ["exp"] }));
+  } catch (e) {
+    return skip(`invalid token (${(e as { code?: string }).code ?? "error"})`);
+  }
+  const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
+  if (!email) return skip("token has no email");
+  if (!emails.includes(email)) return skip("email not in OWNER_EMAILS");
+  return email;
 }
 
 // ---- Contract v3.16: console turn tokens ----
