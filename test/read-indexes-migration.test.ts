@@ -6,8 +6,7 @@ const plan = async (sql: string, ...binds: unknown[]) => {
   return results.map((r) => r.detail).join("\n");
 };
 
-// The SQL text of each query, as the hub runs it (src/events.ts, src/routes/jobs/shared.ts, src/routes/runs.ts,
-// src/loops/ops.ts, src/lease.ts).
+// shortcut: WHERE clauses copied from src/events.ts, jobs/shared.ts, runs.ts, loops/ops.ts and lease.ts; export the SQL if they drift.
 const QUERIES: [name: string, sql: string, binds: unknown[]][] = [
   ["eventFor jobs", "INSERT INTO events (at, actor, type, subject_id, data) SELECT ?, ?, ?, id, '{}' FROM jobs WHERE wtoken = ?", ["a", "b", "c", "t"]],
   ["closeQuestions", `UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ?

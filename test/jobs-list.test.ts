@@ -107,7 +107,6 @@ describe("GET /jobs params", () => {
     const repo = uniq();
     const made: string[] = [];
     for (let i = 0; i < 8; i++) made.push((await mk(d, repo)).id);
-    // Five closed jobs between the three open ones (1, 3, 6), so order and paging cross closed rows.
     for (const [i, s] of [[0, "done"], [2, "done"], [4, "failed"], [5, "dead"], [7, "done"]] as const)
       await env.DB.prepare("UPDATE jobs SET state = ? WHERE id = ?").bind(s, made[i]).run();
     const closed = new Set(["done", "failed", "cancelled", "dead"]);
