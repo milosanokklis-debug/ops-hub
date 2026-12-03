@@ -247,3 +247,42 @@ describe("v3.27 usage cap setting and counted project usage", () => {
     expect(empty.usage).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
   });
 });
+
+describe("v3.31 claim with exclude_projects", () => {
+  let n = 0;
+  /** An old (oldest-first) work-lane v3 job of `state` with `role`, claimable by a builder or Qualifier. */
+  async function oldJob(pid: string, state: string, role: string | null) {
+    const id = crypto.randomUUID();
+    const at = `2000-01-01T00:00:${String(++n).padStart(2, "0")}.000Z`;
+    await env.DB.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, project_id, project_role, agent, tier, mode, branch)
+       VALUES (?, 'work', 'o/main', '.', 't', 'p', ?, ?, 0, ?, ?, 'v3', ?, ?, 'ops-builder', 'opus', 'light', ?)`,
+    ).bind(id, `x-${id}`, state, at, at, role ? pid : null, role, `b-${id}`).run();
+    return id;
+  }
+  const claim = async (d: Awaited<ReturnType<typeof makeDevice>>, b: unknown) => {
+    const r = await deviceCall(d, "POST", "/queue/claim", b);
+    return r.status === 200 ? ((await r.json()) as Job).id : r.status;
+  };
+
+  it("v3.31 step 2: approved: skips section jobs with the flag, still claims change jobs; a non-boolean flag is 422", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    const section = await oldJob(p.id, "approved", "section");
+    const plain = await oldJob(p.id, "approved", null);
+    const change = await oldJob(p.id, "approved", "change");
+    expect(await claim(w, { stage: "approved", exclude_projects: "yes" })).toBe(422);
+    expect(await claim(w, { stage: "approved", exclude_projects: true })).toBe(plain);
+    expect(await claim(w, { stage: "approved", exclude_projects: true })).toBe(change);
+    expect(await claim(w, { stage: "approved" })).toBe(section);
+  });
+
+  it("v3.31 step 2: qualifying: skips plan jobs with the flag", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    const plan = await oldJob(p.id, "qualifying", "plan");
+    const plain = await oldJob(p.id, "qualifying", null);
+    expect(await claim(w, { stage: "qualifying", exclude_projects: true })).toBe(plain);
+    expect(await claim(w, { stage: "qualifying", exclude_projects: false })).toBe(plan);
+  });
+});
