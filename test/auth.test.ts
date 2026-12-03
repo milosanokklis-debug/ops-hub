@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { accessToken, BASE, call, deviceCall, deviceReq, makeDevice, nowSec, personCall } from "./helpers";
+import { accessToken, BASE, call, deviceCall, deviceReq, makeDevice, nowSec, personCall, personReq } from "./helpers";
 import { generateDeviceKeys, importPrivateKey } from "../packages/client/src/sign";
 
 async function expect401(res: Response) {
@@ -101,5 +101,84 @@ describe("Cloudflare Access", () => {
 
   it("AC-3.7 /health needs neither proof", async () => {
     expect((await call(new Request(`${BASE}/health`))).status).toBe(200);
+  });
+});
+
+describe("forwarded owner Access JWT (X-Owner-Access-Jwt)", () => {
+  // vitest.config.ts: OWNER_FORWARD_CLIENT_IDS planner.access, OWNER_FORWARD_AUD planner-aud, OWNER_EMAILS owner@example.edu.
+  const PLANNER = { sub: "", common_name: "planner.access" };
+  const OTHER = { sub: "", common_name: "other.access" };
+  const ownerJwt = (claims: Record<string, unknown> = { email: "Owner@Example.edu" }, o: Parameters<typeof accessToken>[1] = {}) =>
+    accessToken(claims, { aud: "planner-aud", ...o });
+  const saved = { ids: env.OWNER_FORWARD_CLIENT_IDS, aud: env.OWNER_FORWARD_AUD, emails: env.OWNER_EMAILS };
+  afterEach(() => {
+    env.OWNER_FORWARD_CLIENT_IDS = saved.ids;
+    env.OWNER_FORWARD_AUD = saved.aud;
+    env.OWNER_EMAILS = saved.emails;
+  });
+
+  async function send(method: string, path: string, body: unknown, outer: string, forwarded?: string): Promise<Response> {
+    const req = await personReq(method, path, body, outer);
+    if (forwarded !== undefined) req.headers.set("X-Owner-Access-Jwt", forwarded);
+    return call(req);
+  }
+  let n = 0;
+  async function createdBy(outer: string, forwarded?: string): Promise<string> {
+    const k = `fw-${++n}-${crypto.randomUUID().slice(0, 8)}`;
+    const r = await send("POST", "/jobs", { lane: "work", repo: "owner/fw", path: `src/${k}`, title: "T", prompt: "P", idempotency_key: k }, outer, forwarded);
+    expect(r.status).toBe(201);
+    return ((await r.json()) as { created_by: string }).created_by;
+  }
+
+  it("AC-1.i an allowlisted service token with a valid forwarded owner JWT answers as person:<email>", async () => {
+    const d = await makeDevice("personal");
+    const k = `fwq-${crypto.randomUUID().slice(0, 8)}`;
+    const job = (await (await personCall("POST", "/jobs", { lane: "personal", repo: "owner/fw", path: `src/${k}`, title: "T", prompt: "P", idempotency_key: k, flow: "v3" })).json()) as { id: string };
+    expect((await personCall("POST", `/jobs/${job.id}/submit`)).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    const asked = (await (await deviceCall(d, "POST", `/queue/${job.id}/ask`, { text: "Option A or B?" })).json()) as { questions: { id: string }[] };
+    const r = await send("POST", `/questions/${asked.questions[0].id}/answer`, { answer: "Option A." }, await accessToken(PLANNER), await ownerJwt());
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { questions: { answered_by: string }[] }).questions[0].answered_by).toBe("person:owner@example.edu");
+  });
+
+  it("AC-1.i created_by is the owner too", async () => {
+    expect(await createdBy(await accessToken(PLANNER), await ownerJwt())).toBe("person:owner@example.edu");
+  });
+
+  it("AC-1.ii a non-allowlisted service token with the same valid forwarded JWT stays service", async () => {
+    expect(await createdBy(await accessToken(OTHER), await ownerJwt())).toBe("service:other.access");
+  });
+
+  it("AC-1.iii a bad forwarded JWT leaves the allowlisted service token as service, and the request succeeds", async () => {
+    const outer = await accessToken(PLANNER);
+    const bad = [
+      await ownerJwt(undefined, { aud: "test-aud" }),
+      await ownerJwt(undefined, { wrongKey: true }),
+      await ownerJwt(undefined, { expSec: -60 }),
+      await ownerJwt(undefined, { iss: "https://evil.cloudflareaccess.com" }),
+      await ownerJwt({ email: "someone@example.edu" }),
+      await ownerJwt({ sub: "x" }),
+      "not-a-jwt",
+      "",
+    ];
+    for (const fw of bad) expect(await createdBy(outer, fw)).toBe("service:planner.access");
+    expect(await createdBy(outer)).toBe("service:planner.access");
+  });
+
+  it("AC-1.iii with the settings unset the feature is off", async () => {
+    const outer = await accessToken(PLANNER);
+    env.OWNER_FORWARD_CLIENT_IDS = "";
+    expect(await createdBy(outer, await ownerJwt())).toBe("service:planner.access");
+    env.OWNER_FORWARD_CLIENT_IDS = saved.ids;
+    env.OWNER_FORWARD_AUD = "";
+    expect(await createdBy(outer, await ownerJwt(undefined, { aud: "" }))).toBe("service:planner.access");
+    env.OWNER_FORWARD_AUD = saved.aud;
+    env.OWNER_EMAILS = "";
+    expect(await createdBy(outer, await ownerJwt())).toBe("service:planner.access");
+  });
+
+  it("AC-1.iv a user token ignores the header and stays its own email", async () => {
+    expect(await createdBy(await accessToken({ email: "other@example.edu", sub: "u2" }), await ownerJwt())).toBe("person:other@example.edu");
   });
 });

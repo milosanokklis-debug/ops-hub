@@ -14,6 +14,12 @@ interface Env {
   /** Per-lane MCP tokens (/p/mcp). */
   MCP_TOKEN_PERSONAL?: string;
   MCP_TOKEN_WORK?: string;
+  /** Owner forwarding (X-Owner-Access-Jwt): comma-separated service-token client ids allowed to forward the owner's Access JWT. */
+  OWNER_FORWARD_CLIENT_IDS?: string;
+  /** Owner forwarding: the AUD of the app whose Access JWT is forwarded (the planner's). */
+  OWNER_FORWARD_AUD?: string;
+  /** Owner forwarding: comma-separated owner emails a forwarded JWT may map to. */
+  OWNER_EMAILS?: string;
   /** Firebase service account JSON for FCM HTTP v1. */
   FCM_SERVICE_ACCOUNT?: string;
   /** Public base URL for links (var), e.g. https://hub.example.com */
