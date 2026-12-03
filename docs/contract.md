@@ -32,6 +32,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /projects/:id/state | `planning` to `active` also closes the project's open `plan` job as `done` (note "project started", holder and lease cleared, open questions closed) in the same batch | v3.30 |
 | GET /runs/summary | Optional `since=<ISO time>` (at most 30 days back) instead of `days` (then `days` is null); the response adds `projects`, the sums of project `plan` and `section` runs. Without `since` unchanged | v3.31 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
+| POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
+| GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1102,7 +1104,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
 | GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
-| PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}]}` replaces the plan. 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
+| PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}], estimate?}` replaces the plan (v3.32: `estimate` goes to the planning job). 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
 | POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state`. From `planning` to `active` it also closes the open `plan` job (v3.30) |
 | POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
@@ -1205,7 +1207,42 @@ of its weekly window as the lane's project share.
 Client 0.15.0: `Settings.project_usage_cap_pct_work`, `claim({stage, exclude_projects})`, `runSummary({since})` and
 `RunSummary.projects` (`days` may be null).
 
-### v3.32 Incremental progress reads
+### v3.32 Job estimate and job history
+
+`POST /queue/:id/qualify` takes an optional `estimate`, the Qualifier's size of the job measured against past done
+jobs: `{"bucket": "S" | "M" | "L" | "XL", "reason": string (one line, at most 300 characters), "basis_job_ids":
+string[] (0 to 10 job ids it compared with), "low_confidence": boolean}`. Every key is required inside the object;
+anything else is 422 `bad_body`. A qualify without `estimate` works as before and stores null (a re-qualify replaces
+the old one). Nothing in the hub gates on it. Migration 0021 adds `jobs.estimate` (JSON text) and an index on
+`events (subject_id, type)`.
+
+Every v3 job in `GET /jobs`, `GET /jobs/:id` and `GET /console/jobs` carries `estimate` (that object or null); the
+`fields=summary` items carry it too. `GET /projects/:id`: each `jobs[]` item carries `estimate`, and the project a
+top-level `estimate`, its planning job's (`project_role` `plan`; the newest when there are several), which stands
+for the whole project.
+
+`PUT /projects/:id/sections` takes the same optional `estimate` object (same rules, 422 `bad_body` when invalid,
+nothing written then). When it is sent, the hub stores it on the project's newest planning job in the same batch as
+the sections, so the Project-Planner sizes the whole project there; without it the stored estimate stays.
+
+`GET /jobs/history` (both bases, lane-scoped like `GET /jobs`, read-only): `done` jobs, newest first (by
+`updated_at`). Optional `repo` (owner/name) and `limit` (1 to 200, default 50); any other param is 422. Each item:
+
+| Field | Type | Meaning |
+|---|---|---|
+| id, repo, title, agent, tier, mode | as on the job | |
+| steps | integer or null | The highest `of` in the job's progress log |
+| builder_minutes | number or null | Sum of the job's `builder` agent run durations, in minutes (one decimal); null once the runs are pruned (30 days) |
+| wall_minutes | number or null | From the first build claim (`job.claimed` into `building`; v1: `claimed`) to the last `job.done` event, in minutes (one decimal); null without both |
+| rejects | integer | `job.rejected` events |
+| retries | integer | `job.failed` and `job.lease_expired` events |
+| estimate | object or null | As above |
+| project_role | string or null | `plan`, `section` or `change` |
+
+Client 0.16.0: `Job.estimate`, `JobSummary.estimate`, `Project.estimate`, `QualifyInput.estimate`, the `Estimate`
+and `JobHistoryItem` types, `jobHistory()` (both clients) and an optional `estimate` on `setProjectSections()`.
+
+### v3.33 Incremental progress reads
 
 `GET /jobs` and `GET /jobs/:id` take an optional `progress_since=<n>`: a decimal integer, 0 or more, at most 15
 digits (anything else: 422 `bad_body`). Without it the response is exactly as before: no `seq`, no

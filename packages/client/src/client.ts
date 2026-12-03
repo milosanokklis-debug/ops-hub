@@ -1,5 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
+  Estimate, JobHistoryFilter,
+  JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
   Command, CommandInput, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
@@ -61,6 +63,8 @@ function taskCalls(send: Send) {
       (f: JobPageFilter & { fields: "summary" }): Promise<JobPage<JobSummary>>;
       (f?: JobPageFilter): Promise<JobPage<Job>>;
     },
+    /** v3.32: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
+    jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
     // v3: jobs (both bases)
@@ -117,7 +121,7 @@ function taskCalls(send: Send) {
     getProject: (id: string) => send<Project>("GET", `/projects/${seg(id)}`),
     putProjectDoc: (id: string, d: ProjectDocInput) => send<Project>("PUT", `/projects/${seg(id)}/doc`, d),
     /** Replaces the plan; a started section stays, with only its title and summary changeable. */
-    setProjectSections: (id: string, sections: ProjectSectionInput[]) => send<Project>("PUT", `/projects/${seg(id)}/sections`, { sections }),
+    setProjectSections: (id: string, sections: ProjectSectionInput[], estimate?: Estimate) => send<Project>("PUT", `/projects/${seg(id)}/sections`, estimate ? { sections, estimate } : { sections }),
     /** A device may only start (planning to active), pause and resume. */
     setProjectState: (id: string, state: ProjectState) => send<Project>("POST", `/projects/${seg(id)}/state`, { state }),
     /** A failed section drops its job; the hub starts it again. */

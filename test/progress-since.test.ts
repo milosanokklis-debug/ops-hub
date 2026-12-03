@@ -14,7 +14,7 @@ const addRow = (jobId: string, text: string, at = AT) =>
   env.DB.prepare("INSERT INTO job_progress (id, job_id, at, actor, text) VALUES (?, ?, ?, 'test', ?)").bind(crypto.randomUUID(), jobId, at, text).run();
 const getJob = async (d: TestDevice, path: string) => (await (await deviceCall(d, "GET", path)).json()) as Job;
 
-describe("v3.32 progress_since", () => {
+describe("v3.33 progress_since", () => {
   it("AC-1 equal timestamps: since=0 returns all with increasing seq, then exactly the new row; other jobs never leak", async () => {
     const d = await makeDevice("personal");
     const a = await mk(d);
@@ -88,7 +88,7 @@ describe("v3.32 progress_since", () => {
   });
 });
 
-describe("v3.32 since query reads only new rows", () => {
+describe("v3.33 since query reads only new rows", () => {
   const maxRowid = async () => (await env.DB.prepare("SELECT COALESCE(MAX(rowid), 0) AS m FROM job_progress").first<{ m: number }>())!.m;
 
   it("AC-2 the plan is a rowid range on job_progress, not the (job_id, at) index", async () => {

@@ -1,10 +1,10 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { onlyKeys, oneOf } from "../../validate";
-import { FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
+import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
-export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at,
+export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 
@@ -20,7 +20,7 @@ function decodeCursor(s: string): [string, string] {
 
 /**
  * GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs;
- * progress_since (v3.32) returns only newer progress (ignored with fields=summary).
+ * progress_since (v3.33) returns only newer progress (ignored with fields=summary).
  */
 export async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
@@ -59,7 +59,7 @@ export async function list(c: Ctx): Promise<Response> {
   const last = page[page.length - 1];
   const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
-    ? (rows as unknown as { flags: string }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[] }))
+    ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
     : await withQuestions(c.env.DB, rows, since);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }

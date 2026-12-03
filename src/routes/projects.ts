@@ -6,7 +6,8 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { badState, closeQuestions, DRIVES, forbidden, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./jobs/shared";
+import { estimateBody } from "./jobs/queue";
+import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -41,7 +42,7 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 async function full(db: D1Database, p: ProjectRow) {
   const sections = await loadSections(db, [p.id]);
   const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string }>();
+  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
   const { results: changes } = await db.prepare(
     "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
   ).bind(p.id).all();
@@ -56,7 +57,9 @@ async function full(db: D1Database, p: ProjectRow) {
   return {
     ...p, repos: JSON.parse(p.repos) as string[],
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
-    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[] })),
+    // v3.32: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
+    estimate: estimateOf(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
+    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: estimateOf(j.estimate) })),
     changes,
     usage: usage(0),
     usage_manual: usage(1),
@@ -190,8 +193,9 @@ const sameSet = (a: string[], stored: string) => JSON.stringify([...a].sort()) =
 /** PUT /projects/:id/sections: replaces the plan; a started section stays, with only its title and summary changeable. */
 async function putSections(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["sections"]);
+  onlyKeys(b, ["sections", "estimate"]);
   const sections = parseSections(b.sections);
+  const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   const p = await head(c, c.params[0]);
   const db = c.env.DB;
   for (const s of await loadSections(db, [p.id])) {
@@ -214,6 +218,10 @@ async function putSections(c: Ctx): Promise<Response> {
          depends_on = CASE WHEN ${LOCKED} THEN project_sections.depends_on ELSE excluded.depends_on END,
          updated_at = excluded.updated_at`,
     ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), at, at, token)),
+    // v3.32: the whole project's estimate lives on its latest planning job, the one GET /projects/:id reads it from.
+    ...(estimate === null ? [] : [db.prepare(
+      `UPDATE jobs SET estimate = ? WHERE id = (SELECT id FROM jobs WHERE project_id = ? AND project_role = 'plan' ORDER BY created_at DESC, id DESC LIMIT 1) AND ${PROJECT_TOKEN}`,
+    ).bind(estimate, p.id, token)]),
   ]);
   return json(await full(db, await head(c, p.id)));
 }

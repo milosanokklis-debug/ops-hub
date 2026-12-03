@@ -95,9 +95,9 @@ describe("console calls (v3.16)", () => {
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
   });
 
-  it("AC-6.3 the client package is version 0.15.0", () => {
+  it("AC-6.3 the client package is version 0.16.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.15.0");
+    expect(pkg.version).toBe("0.16.0");
   });
 });
 

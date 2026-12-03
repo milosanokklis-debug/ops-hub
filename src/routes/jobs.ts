@@ -1,5 +1,6 @@
 import type { Route } from "../router";
 import { create, get } from "./jobs/create";
+import { history } from "./jobs/history";
 import { list } from "./jobs/list";
 import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
@@ -10,6 +11,7 @@ export { LEASE_MS, MAX_ATTEMPTS, JOB_DATA, FLAG_KINDS, STATES, setFlag, clearFla
 export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
+  { method: "GET", pattern: /^\/jobs\/history$/, bases: ["device", "person"], handler: history },
   { method: "GET", pattern: /^\/jobs\/([^/]+)$/, bases: ["device", "person"], handler: get },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/submit$/, bases: ["device", "person"], handler: submit },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["device", "person"], handler: approve },

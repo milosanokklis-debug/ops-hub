@@ -43,7 +43,7 @@ export async function create(c: Ctx): Promise<Response> {
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
-/** GET /jobs/:id; progress_since (v3.32) returns only newer progress. */
+/** GET /jobs/:id; progress_since (v3.33) returns only newer progress. */
 export async function get(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["progress_since"]);
