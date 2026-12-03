@@ -1,0 +1,90 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { newProject } from "./project-helpers";
+
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
+const ESTIMATE = { bucket: "M", reason: "like #x", basis_job_ids: ["x"], low_confidence: false };
+let seq = 0;
+
+beforeEach(() => env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run());
+
+const qualify = (d: TestDevice, id: string, b: unknown) => deviceCall(d, "POST", `/queue/${id}/qualify`, b);
+
+/** A v3 job held in qualifying by device d. */
+async function held(d: TestDevice): Promise<string> {
+  const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
+  const r = await personCall("POST", "/jobs", { lane: "work", repo: "owner/est", path: `src/${n}`, title: "t", prompt: "p", idempotency_key: `est-${n}`, flow: "v3" });
+  const { id } = (await r.json()) as { id: string };
+  expect((await personCall("POST", `/jobs/${id}/submit`)).status).toBe(200);
+  expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+  return id;
+}
+
+async function listed(d: TestDevice, id: string, query = "") {
+  const r = await deviceCall(d, "GET", `/jobs${query}`);
+  expect(r.status).toBe(200);
+  return ((await r.json()) as { id: string; estimate: unknown }[]).find((j) => j.id === id)!;
+}
+
+describe("job estimate (v3.30)", () => {
+  it("a qualify with an estimate stores it; GET /jobs (full and summary) and GET /jobs/:id return the object", async () => {
+    const d = await makeDevice("work");
+    const id = await held(d);
+    const r = await qualify(d, id, { ...QUALIFY, estimate: ESTIMATE });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { estimate: unknown }).estimate).toEqual(ESTIMATE);
+    expect((await listed(d, id)).estimate).toEqual(ESTIMATE);
+    expect((await listed(d, id, "?fields=summary")).estimate).toEqual(ESTIMATE);
+    expect(((await (await deviceCall(d, "GET", `/jobs/${id}`)).json()) as { estimate: unknown }).estimate).toEqual(ESTIMATE);
+  });
+
+  it("a qualify without an estimate still works and stores null", async () => {
+    const d = await makeDevice("work");
+    const id = await held(d);
+    expect((await qualify(d, id, QUALIFY)).status).toBe(200);
+    expect((await listed(d, id)).estimate).toBeNull();
+    expect((await listed(d, id, "?fields=summary")).estimate).toBeNull();
+  });
+
+  it("an invalid estimate is 422 bad_body and leaves the job qualifying", async () => {
+    const d = await makeDevice("work");
+    const id = await held(d);
+    const bad = [
+      { ...ESTIMATE, bucket: "XXL" },
+      { ...ESTIMATE, reason: "" },
+      { ...ESTIMATE, reason: "two\nlines" },
+      { ...ESTIMATE, reason: "x".repeat(301) },
+      { ...ESTIMATE, basis_job_ids: "x" },
+      { ...ESTIMATE, basis_job_ids: Array.from({ length: 11 }, (_, i) => `j${i}`) },
+      { ...ESTIMATE, basis_job_ids: [1] },
+      { ...ESTIMATE, low_confidence: "no" },
+      { ...ESTIMATE, extra: 1 },
+      { bucket: "M" },
+      "M",
+      null,
+    ];
+    for (const estimate of bad) {
+      const r = await qualify(d, id, { ...QUALIFY, estimate });
+      expect(r.status, JSON.stringify(estimate)).toBe(422);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_body");
+    }
+    expect((await env.DB.prepare("SELECT state FROM jobs WHERE id = ?").bind(id).first<{ state: string }>())!.state).toBe("qualifying");
+  });
+
+  it("a project's estimate is its planning job's; each jobs[] item carries its own", async () => {
+    const d = await makeDevice("work");
+    const p = await newProject();
+    const plan = p.jobs[0].id;
+    const got = (await (await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).json()) as { id: string };
+    expect(got.id).toBe(plan);
+    const before = (await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown; jobs: { estimate: unknown }[] };
+    expect(before.estimate).toBeNull();
+    expect(before.jobs[0].estimate).toBeNull();
+    const est = { ...ESTIMATE, bucket: "XL", low_confidence: true };
+    expect((await qualify(d, plan, { ...QUALIFY, estimate: est })).status).toBe(200);
+    const after = (await (await personCall("GET", `/projects/${p.id}`)).json()) as { estimate: unknown; jobs: { id: string; estimate: unknown }[] };
+    expect(after.estimate).toEqual(est);
+    expect(after.jobs.find((j) => j.id === plan)!.estimate).toEqual(est);
+  });
+});
