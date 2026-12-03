@@ -151,6 +151,37 @@ describe("v3.18 GET /runs/summary", () => {
     expect(own.lane).toBe("personal");
   });
 
+  it("v3.31 step 3: since= sums runs that ended after it, with project (plan and section) sums", async () => {
+    const w = await makeDevice("work");
+    const other = await makeDevice("personal");
+    const withRole = async (role: string | null) => {
+      const id = await job("work");
+      await env.DB.prepare("UPDATE jobs SET project_role = ? WHERE id = ?").bind(role, id).run();
+      return id;
+    };
+    const section = await withRole("section");
+    const change = await withRole("change");
+    const plain = await withRole(null);
+    const since = ago(40);
+    type S = { since: string; totals: { cost_usd: number; runs: number }; projects: { cost_usd: number; runs: number } };
+    const get = async () => (await (await deviceCall(w, "GET", `/runs/summary?since=${encodeURIComponent(since)}`)).json()) as S;
+    const before = await get();
+    await post(w, { run_key: "p1", role: "builder", job_id: section, started_at: ago(35), ...end({ ended_at: ago(30), cost_usd: 2 }) });
+    await post(w, { run_key: "p2", role: "builder", job_id: change, started_at: ago(35), ...end({ ended_at: ago(30), cost_usd: 1 }) });
+    await post(w, { run_key: "p3", role: "builder", job_id: plain, started_at: ago(35), ...end({ ended_at: ago(30), cost_usd: 1 }) });
+    await post(w, { run_key: "p4", role: "builder", job_id: section, started_at: ago(60), ...end({ ended_at: ago(50), cost_usd: 8 }) }); // before since
+    await post(other, { run_key: "p5", role: "builder", started_at: ago(35), ...end({ ended_at: ago(30), cost_usd: 16 }) }); // other lane
+    const after = await get();
+    expect(after.since).toBe(since);
+    expect(after.totals.cost_usd - before.totals.cost_usd).toBe(4);
+    expect(after.projects.cost_usd - before.projects.cost_usd).toBe(2);
+    expect(after.projects.runs - before.projects.runs).toBe(1);
+    for (const bad of [ago(31 * 1440), "yesterday", "2026-13-01T00:00:00Z"])
+      expect((await deviceCall(w, "GET", `/runs/summary?since=${encodeURIComponent(bad)}`)).status, bad).toBe(422);
+    const days = (await (await deviceCall(w, "GET", "/runs/summary?days=7")).json()) as Record<string, unknown>;
+    expect(days).toMatchObject({ lane: "work", days: 7 });
+  });
+
   it("AC-3 the timer prunes runs that started more than 30 days ago, only at minute 0 of the hour", async () => {
     const w = await makeDevice("work");
     await post(w, { run_key: "ancient", role: "builder", started_at: ago(31 * 1440) });
