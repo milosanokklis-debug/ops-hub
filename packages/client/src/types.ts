@@ -241,9 +241,12 @@ export interface RunFilter { lane?: Lane; since?: string; running?: boolean; lim
 export interface RunTotals { runs: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; num_turns: number }
 export interface RunSummary {
   lane: Lane | null;
-  days: 1 | 7;
+  /** null when the window was given as `since` (v3.31) */
+  days: 1 | 7 | null;
   since: string;
   totals: RunTotals;
+  /** v3.31: runs of project `plan` and `section` jobs (the usage counted toward the project cap) */
+  projects: RunTotals;
   by_role: (RunTotals & { role: RunRole })[];
   by_job: (RunTotals & { job_id: string; title: string | null; repo: string | null })[];
   by_repo: (RunTotals & { repo: string })[];

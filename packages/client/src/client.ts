@@ -106,7 +106,7 @@ function taskCalls(send: Send) {
     /** Agent runs, newest first; running only with `running: true`. */
     listRuns: (q?: RunFilter) => send<AgentRun[]>("GET", withQuery("/runs", q && { ...q, running: q.running === undefined ? undefined : q.running ? 1 : 0 })),
     /** Token and cost totals by role, job and repo for runs that ended in the last 1 or 7 days. */
-    runSummary: (q: { lane?: Lane; days: 1 | 7 }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
+    runSummary: (q: { lane?: Lane; days: 1 | 7 } | { lane?: Lane; since: string }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
     /** The PR record: PRs that opened, merged or closed since `since` (all when not given). */
     listPrs: (q?: { lane?: Lane; since?: string }) => send<JobPr[]>("GET", withQuery("/prs", q)),
     // v3.27 projects (a device reads and writes only its own lane's)

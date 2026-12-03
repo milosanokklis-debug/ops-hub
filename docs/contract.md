@@ -30,6 +30,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/flags, GET /jobs?flag= | New flag kind `usage`: the job is paused for the Claude usage limit. Migration 0018 | v3.28 |
 | PUT /usage | Optional `hit: true` (with `near_limit` only): the first hit of a lane's limit period emails the owner. Migration 0019 | v3.28 |
 | POST /projects/:id/state | `planning` to `active` also closes the project's open `plan` job as `done` (note "project started", holder and lease cleared, open questions closed) in the same batch | v3.30 |
+| GET /runs/summary | Optional `since=<ISO time>` (at most 30 days back) instead of `days` (then `days` is null); the response adds `projects`, the sums of project `plan` and `section` runs. Without `since` unchanged | v3.31 |
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -1194,3 +1195,12 @@ device of either lane reads both. The hub stores them; each PC enforces its lane
 skips jobs whose `project_role` is `plan` or `section` and returns the next oldest job of the stage; a project's
 `change` jobs and jobs of no project are claimed as usual. It is part of the one atomic claim statement. Without it,
 or with `false`, the claim is unchanged. A PC sends it while its lane is over its project usage cap.
+
+`GET /runs/summary` takes an optional `since=<ISO 8601 time with a zone>` instead of `days` (both given, a malformed
+time or one more than 30 days back: 422). The window is then runs that ended at or after `since`, and `days` is
+`null`. Every response (with `days` too) adds `projects`: the same totals for runs of jobs whose `project_role` is
+`plan` or `section`, the usage a project cap counts. A PC reads `projects.cost_usd / totals.cost_usd` since the start
+of its weekly window as the lane's project share.
+
+Client 0.15.0: `Settings.project_usage_cap_pct_work`, `claim({stage, exclude_projects})`, `runSummary({since})` and
+`RunSummary.projects` (`days` may be null).
