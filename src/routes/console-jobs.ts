@@ -8,6 +8,7 @@ import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
+import { createProject, listProjects } from "./projects";
 import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { jobHead } from "./jobs/shared";
@@ -57,4 +58,6 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },
+  { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },
+  { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(createProject) },
 ];
