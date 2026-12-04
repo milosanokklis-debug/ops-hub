@@ -100,6 +100,7 @@ const HUB = "service:hub";
  * The minute loop (v3.27): for each active project, logs each section's finish once, then either sets the project done
  * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
  * v3.39: when ready sections are marked to start (start_requested_at), it starts all of them instead, active or not.
+ * v3.40: it also auto-approves the waiting jobs of AUTO projects (autoApprove).
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<void> {
