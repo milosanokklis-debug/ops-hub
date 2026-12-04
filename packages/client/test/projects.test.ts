@@ -65,3 +65,11 @@ describe("v3.27 project calls", () => {
     ]);
   });
 });
+
+describe("v3.38 start sections", () => {
+  it("step 3: startSections posts the keys to /projects/:id/sections/start", async () => {
+    const { f, seen } = fakeFetch();
+    await personClient({ baseUrl: BASE, fetch: f }).startSections("p1", ["a", "b"]);
+    expect(seen.map(call)).toEqual([["POST /v1/projects/p1/sections/start", { keys: ["a", "b"] }]]);
+  });
+});
