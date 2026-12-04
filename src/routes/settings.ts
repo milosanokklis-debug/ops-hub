@@ -4,7 +4,8 @@ import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
-import { badBody, bool, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
+import { badBody, bool, int, LANES, oneOf, onlyKeys, repoName, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
@@ -32,6 +33,25 @@ async function putSettings(c: Ctx): Promise<Response> {
     eventDirect(db, "settings", { at, actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
   ]);
   return json(next);
+}
+
+/** v3.38: PATCH /settings/hub-repos replaces the whole list: 1..50 owner/name entries, deduped case-insensitively. */
+async function patchHubRepos(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["repos"]);
+  const v = b.repos;
+  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_HUB_REPOS) throw badBody(`repos must be an array of 1 to ${MAX_HUB_REPOS} owner/name`);
+  const repos: string[] = [];
+  for (const item of v) {
+    const r = repoName(item, "repos");
+    if (!repos.some((o) => o.toLowerCase() === r.toLowerCase())) repos.push(r);
+  }
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("INSERT INTO kv (key, value) VALUES ('hub_repos', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(repos)),
+    eventDirect(db, "settings", { at: iso(c.now), actor: c.caller.actor, type: "settings.hub_repos" }, { repos }),
+  ]);
+  return json({ repos });
 }
 
 async function putUsage(c: Ctx): Promise<Response> {
@@ -119,6 +139,8 @@ export const settingsRoutes: Route[] = [
     return json(c.caller.lane ? laneView(s, c.caller.lane) : s);
   } },
   { method: "PUT", pattern: /^\/settings$/, bases: ["person"], handler: putSettings },
+  { method: "GET", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: async (c) => json({ repos: await loadHubRepos(c.env.DB) }) },
+  { method: "PATCH", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: patchHubRepos },
   { method: "PUT", pattern: /^\/usage$/, bases: ["device", "person"], handler: putUsage },
   { method: "GET", pattern: /^\/usage$/, bases: ["device", "person"], handler: getUsage },
   { method: "POST", pattern: /^\/push\/register$/, bases: ["device", "person"], handler: registerPush },
