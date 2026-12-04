@@ -53,4 +53,14 @@ describe("v3.41 usage_daily rollup", () => {
     expect(days).toEqual([iso(D + 31 * DAY - 364 * DAY).slice(0, 10)]);
     expect(await env.DB.prepare("SELECT value FROM kv WHERE key = 'cron_last_run'").first()).toEqual({ value: iso(D + 31 * DAY) });
   });
+
+  it("counts a group whose runs are all still open (outcome null) with failures 0", async () => {
+    const d = await makeDevice("hub");
+    const start = D + 60 * DAY + 3_600_000;
+    await env.DB.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, agent, started_at, updated_at) VALUES (?, 'hub', 'open-1', 'qa', 'qa-kevin', ?, ?)")
+      .bind(d.id, iso(start), iso(start)).run();
+    await tick(start + 4 * 3_600_000);
+    expect(await env.DB.prepare("SELECT runs, failures, tokens, cost_usd FROM usage_daily WHERE agent = 'qa-kevin'").first())
+      .toEqual({ runs: 1, failures: 0, tokens: 0, cost_usd: 0 });
+  });
 });
