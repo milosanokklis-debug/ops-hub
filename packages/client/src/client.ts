@@ -128,6 +128,8 @@ function taskCalls(send: Send) {
     retrySection: (id: string, key: string) => send<Project>("POST", `/projects/${seg(id)}/sections/${seg(key)}/retry`, {}),
     /** A ready, blocked or failed section counts as finished for its dependents. */
     skipSection: (id: string, key: string) => send<Project>("POST", `/projects/${seg(id)}/sections/${seg(key)}/skip`, {}),
+    /** v3.38: marks ready sections to start together; on an active project they start at once (build limits queue them). */
+    startSections: (id: string, keys: string[]) => send<Project>("POST", `/projects/${seg(id)}/sections/start`, { keys }),
     /** A job started by hand in the project (project_role change): not limited, not counted toward the usage cap. */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),

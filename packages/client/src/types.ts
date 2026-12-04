@@ -345,6 +345,8 @@ export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: nu
 export interface ProjectSection {
   key: string; position: number; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[];
   tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
+  /** v3.38: set while the section is marked to start together with others; cleared when its job is made. Absent from an older hub. */
+  start_requested_at?: string | null;
   job: { id: string; state: JobState; title: string; pr_url: string | null; pr_urls: string[] } | null;
 }
 export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_key: string | null; job_id: string | null; text: string; actor: string; created_at: string }

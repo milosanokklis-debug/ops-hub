@@ -1297,3 +1297,21 @@ Each GET /projects row adds two keys, so a list can show a project's time left w
   `min_minutes`/`max_minutes` (v3.35); the minutes are the sums over those. All 0 when there is no open job.
 The hub reads them in one grouped query for the listed projects. Nothing else changes. A client must treat both keys as
 optional (an older hub sends neither). Client: optional `ProjectSummary.estimate` and `ProjectSummary.remaining`.
+
+### v3.38 Start several sections at once
+
+`POST /projects/:id/sections/start` with `{"keys": [...]}` (device or person) marks sections to start together. `keys`
+is 1 to 50 distinct section keys (else 422 `bad_body`); the project must be `planning`, `active` or `paused` (else 409
+`bad_state`); every key must exist (404 naming it) and be `ready` (409 `bad_state` naming the key and its state).
+Nothing is written on any refusal. It sets each section's `start_requested_at`, logs one change (`kind: "section"`,
+`sections a, b marked to start together`) and returns the full project. On an active project the hub runs the ordering
+step for it right away, so the jobs are in the response; on a planning or paused project they start on the first tick
+after it goes active.
+
+The ordering loop (v3.27) changes only for marked sections: every section that is `ready` and has `start_requested_at`
+starts as its own ordinary section job, even while another section is active, and the mark is cleared when its job is
+set. With no section marked, it still starts one ready section at a time in position order. The hub never checks build
+limits here: `max_builds`, `max_builds_per_repo` and one Builder per branch queue the extra jobs in the listener.
+
+Every section in GET /projects/:id adds `start_requested_at` (ISO time or null). Additive: an older client ignores it; an
+older hub answers the route 404. Client 0.18.0: `startSections(id, keys)` and the optional `ProjectSection.start_requested_at`.
