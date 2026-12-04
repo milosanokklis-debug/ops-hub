@@ -76,6 +76,27 @@ describe("lane-sweep (v3.42)", () => {
     expect(await r.json()).toMatchObject([{ kind: "sweep", device_id: d.id, state: "pending" }]);
   });
 
+  it("refuses the owner's sweep command with 409 while lane-sweep is disabled, its self-test failed or the kill switch is on", async () => {
+    const d = await makeDevice("work");
+    const arrange: [string, () => Promise<unknown>][] = [
+      ["disabled", () => laneSweep("enabled = 0")],
+      ["self-test failed", () => laneSweep("selftest_state = 'failed'")],
+      ["kill switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
+    ];
+    for (const [name, a] of arrange) {
+      await laneSweep("enabled = 1, selftest_state = NULL");
+      await db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'").run();
+      await a();
+      const r = await personCall("POST", "/commands", { kind: "sweep", devices: [d.id] });
+      expect(r.status, name).toBe(409);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_state");
+    }
+    expect(await countRows("commands")).toBe(0);
+    await db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'").run();
+    await laneSweep("enabled = 0, selftest_state = NULL");
+    expect((await personCall("POST", "/commands", { kind: "update", devices: [d.id] })).status).toBe(200);
+  });
+
   it("stores sweep reports from any lane's device, finishes its command, lists them newest first, refuses a console turn", async () => {
     const p = await makeDevice("personal");
     const cmd = await (await personCall("POST", "/commands", { kind: "sweep", devices: [p.id] })).json() as { id: string }[];
