@@ -1,0 +1,102 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { auditorsLoop } from "../src/loops/auditors";
+import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { consoleCall, consoleTurn } from "./console-helpers";
+
+const T = Date.parse("2026-12-01T10:00:00.000Z");
+const MIN = 60_000;
+const db = env.DB;
+const sweeps = (d: TestDevice) => countRows("commands", "device_id = ? AND kind = 'sweep'", d.id);
+const pending = (d: TestDevice) => countRows("commands", "device_id = ? AND kind = 'sweep' AND state = 'pending'", d.id);
+const laneSweep = (sets: string) => db.prepare(`UPDATE improvement_agents SET ${sets} WHERE key = 'lane-sweep'`).run();
+const beat = (d: TestDevice, at: number, disk: number | null, swap: number | null) =>
+  db.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, swap_pct) VALUES (?, ?, '[]', ?, ?)").bind(d.id, new Date(at).toISOString(), disk, swap).run();
+
+describe("lane-sweep (v3.42)", () => {
+  beforeEach(async () => {
+    await db.batch([
+      db.prepare("DELETE FROM commands"),
+      db.prepare("DELETE FROM heartbeats"),
+      db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+      db.prepare("UPDATE improvement_agents SET enabled = 0, next_run_at = NULL, last_run_at = NULL, selftest_state = NULL"),
+    ]);
+    await laneSweep(`enabled = 1, next_run_at = '${new Date(T + 365 * 86_400_000).toISOString()}'`);
+  });
+
+  it("sends one pending sweep to every device of every lane when due, then advances next_run_at by a day", async () => {
+    const devs = [await makeDevice("personal"), await makeDevice("work"), await makeDevice("hub")];
+    await laneSweep(`next_run_at = '${new Date(T - MIN).toISOString()}'`);
+    await auditorsLoop(db, T);
+    await auditorsLoop(db, T + MIN);
+    for (const d of devs) expect(await pending(d), d.lane).toBe(1);
+    expect(await db.prepare("SELECT next_run_at FROM improvement_agents WHERE key = 'lane-sweep'").first()).toEqual({ next_run_at: new Date(T + 86_400_000).toISOString() });
+    expect(await countRows("jobs", "auditor = 'lane-sweep'")).toBe(0);
+  });
+
+  it("sends an early sweep on low disk or high swap at most once an hour", async () => {
+    const low = await makeDevice("work");
+    const swap = await makeDevice("personal");
+    const fine = await makeDevice("hub");
+    await beat(low, T - 2 * MIN, 50, 0);
+    await beat(low, T - MIN, 10, 0);
+    await beat(swap, T - MIN, 100, 60);
+    await beat(fine, T - 2 * MIN, 5, 90);
+    await beat(fine, T - MIN, 100, 10);
+    await auditorsLoop(db, T);
+    expect([await sweeps(low), await sweeps(swap), await sweeps(fine)]).toEqual([1, 1, 0]);
+    await db.prepare("UPDATE commands SET state = 'done' WHERE device_id = ?").bind(low.id).run();
+    await auditorsLoop(db, T + 30 * MIN);
+    expect(await sweeps(low)).toBe(1);
+    await auditorsLoop(db, T + 61 * MIN);
+    expect(await sweeps(low)).toBe(2);
+  });
+
+  it("sends nothing while lane-sweep is disabled, its self-test failed or the kill switch is on", async () => {
+    const low = await makeDevice("work");
+    await beat(low, T - MIN, 10, 0);
+    const arrange: [string, () => Promise<unknown>][] = [
+      ["disabled", () => laneSweep("enabled = 0")],
+      ["self-test failed", () => laneSweep("selftest_state = 'failed'")],
+      ["kill switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
+    ];
+    for (const [name, a] of arrange) {
+      await laneSweep(`enabled = 1, selftest_state = NULL, next_run_at = '${new Date(T - MIN).toISOString()}'`);
+      await db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'").run();
+      await a();
+      await auditorsLoop(db, T);
+      expect(await countRows("commands"), name).toBe(0);
+    }
+  });
+
+  it("lets the owner POST a sweep command", async () => {
+    const d = await makeDevice("work");
+    const r = await personCall("POST", "/commands", { kind: "sweep", devices: [d.id] });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject([{ kind: "sweep", device_id: d.id, state: "pending" }]);
+  });
+
+  it("stores sweep reports from any lane's device, finishes its command, lists them newest first, refuses a console turn", async () => {
+    const p = await makeDevice("personal");
+    const cmd = await (await personCall("POST", "/commands", { kind: "sweep", devices: [p.id] })).json() as { id: string }[];
+    await deviceCall(p, "POST", "/commands/claim");
+    const report = { command_id: cmd[0].id, dry_run: false, freed_count: 3, freed_mb: 812.5, mem_before: 80, mem_after: 60, swap_before: 55, swap_after: 20, details: { killed: ["node"] } };
+    const r = await deviceCall(p, "POST", "/admin/sweeps", report);
+    expect(r.status).toBe(201);
+    expect(await db.prepare("SELECT state FROM commands WHERE id = ?").bind(cmd[0].id).first()).toEqual({ state: "done" });
+    expect((await deviceCall(p, "POST", "/admin/sweeps", { dry_run: true })).status).toBe(201);
+    expect((await deviceCall(p, "POST", "/admin/sweeps", { dry_run: "no" })).status).toBe(422);
+
+    const hub = await makeDevice("hub");
+    const turn = await consoleTurn(hub);
+    expect((await consoleCall(hub, "POST", "/admin/sweeps", { dry_run: true }, turn)).status).toBe(403);
+
+    const list = await deviceCall(hub, "GET", `/admin/sweeps?device=${p.id}&limit=5`);
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as { sweeps: Record<string, unknown>[] };
+    expect(body.sweeps.map((s) => s.dry_run)).toEqual([true, false]);
+    expect(body.sweeps[1]).toMatchObject({ ...report, device_id: p.id });
+    expect((await deviceCall(p, "GET", "/admin/sweeps")).status).toBe(403);
+    expect((await personCall("GET", "/admin/sweeps?limit=1")).status).toBe(200);
+  });
+});
