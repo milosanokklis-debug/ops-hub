@@ -3,5 +3,6 @@ Description=Nightly local backup of the ops-hub D1 database
 
 [Service]
 Type=oneshot
-# @HUB_DIR@ is replaced with the repo path by the install step in docs/owner-steps.md.
+# scripts/install-backup-timer.sh fills @HUB_DIR@ (the repo path) and @PATH@ (the dir of npx, plus /usr/bin:/bin).
+Environment=PATH=@PATH@
 ExecStart=/usr/bin/env bash @HUB_DIR@/scripts/backup-local.sh

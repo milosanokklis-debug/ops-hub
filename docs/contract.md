@@ -66,7 +66,7 @@ body is sent as given; the next client release types it)
 `npm install ./ops-hub-client-0.2.0.tgz`).
 
 ## Rules for every builder
-- Never call the Claude API. Any model work goes through the Claude apps, the way new_ai_setup does it today. No model API keys anywhere.
+- Never call the Claude API. Any model work goes through the Claude apps, the way the PC's opsctl roles do it (Claude Code sessions, no API keys). No model API keys anywhere.
 - Only ops-hub touches the database. Everything else calls the API.
 - Each part works alone. It writes results to a local outbox before delivering, has a status command that does not need the hub, and has a run-by-hand command with a print-only mode.
 - No secrets in repos. Keys and tokens live in the OS keychain or the platform's secret store.
