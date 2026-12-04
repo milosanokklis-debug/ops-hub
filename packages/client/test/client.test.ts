@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Estimate } from "../src/index.js";
 import { deviceClient, generateDeviceKeys, HubError, personClient, verifySignature, canonicalString } from "../src/index.js";
 
 interface Seen { method: string; url: string; headers: Headers; body: string }
@@ -97,5 +98,13 @@ describe("typed calls", () => {
     const err = await c.renew("j1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HubError);
     expect(err).toMatchObject({ status: 409, error: "lease_lost", detail: "gone" });
+  });
+
+  it("v3.35 an Estimate with min_minutes/max_minutes typechecks and round-trips through listJobs", async () => {
+    const estimate: Estimate = { bucket: "M", reason: "like #x", basis_job_ids: [], low_confidence: false, min_minutes: 15, max_minutes: 30 };
+    const { f } = fakeFetch(() => Response.json([{ id: "j1", estimate }]));
+    const jobs = await personClient({ baseUrl: BASE, fetch: f }).listJobs();
+    expect(jobs[0].estimate).toEqual(estimate);
+    expect(jobs[0].estimate?.max_minutes).toBe(30);
   });
 });

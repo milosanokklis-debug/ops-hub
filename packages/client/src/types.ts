@@ -97,7 +97,7 @@ export interface Job {
   estimate?: Estimate | null;
 }
 /** v3.32: a job's size against past done jobs. */
-export interface Estimate { bucket: "S" | "M" | "L" | "XL"; /** one line */ reason: string; /** at most 10 */ basis_job_ids: string[]; low_confidence: boolean }
+export interface Estimate { bucket: "S" | "M" | "L" | "XL"; /** one line */ reason: string; /** at most 10 */ basis_job_ids: string[]; low_confidence: boolean; /** v3.35: both or neither, whole minutes 1 to 2880, min <= max */ min_minutes?: number; max_minutes?: number }
 /** v3.32: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null once the runs are pruned. */
 export interface JobHistoryItem {
   id: string; repo: string; title: string; agent: string | null; tier: Tier | null; mode: Mode | null; steps: number | null;

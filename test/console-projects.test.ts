@@ -12,7 +12,7 @@ beforeEach(async () => {
   p = await makeDevice("personal");
 });
 
-describe("console projects (v3.35)", () => {
+describe("console projects (v3.36)", () => {
   it("a personal console turn starts a PLAN project with its qualifying planning job, as console:personal", async () => {
     const t = await consoleTurn(p);
     const b = body({ lane: "personal", repos: ["a/b"] });
