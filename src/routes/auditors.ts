@@ -1,10 +1,10 @@
 /** v3.42: the auditors' backend: registry and kill switch, self-tests, findings, fix jobs and sweep reports. */
 import { iso } from "../time";
 import { eventFor } from "../events";
-import { json, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys, reqStr } from "../validate";
-import { forbidden, JOB_DATA } from "./jobs/shared";
+import { forbidden, JOB_DATA, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
 export const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
@@ -177,6 +177,116 @@ async function listSweeps(c: Ctx): Promise<Response> {
   return json({ sweeps: results.map(sweepOf) });
 }
 
+export const METRICS = ["cost_usd", "num_turns", "duration_ms", "tokens", "failure_rate"] as const;
+/** SQL on findings `f`: its fix job is open or merged (any state but dead or failed). */
+const FIX_HELD = "EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state NOT IN ('dead', 'failed'))";
+const LIST_CAP = 200;
+
+export const duplicate = (detail: string) => new HttpError(409, "duplicate", detail);
+
+function metricBody(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw badBody("metric must be an object");
+  const m = v as Record<string, unknown>;
+  onlyKeys(m, ["name", "agent", "repo", "role"]);
+  const out: Record<string, string> = { name: oneOf(m.name, "metric.name", METRICS) };
+  for (const k of ["agent", "repo", "role"]) if (m[k] !== undefined) out[k] = reqStr(m[k], `metric.${k}`, 500);
+  return JSON.stringify(out);
+}
+
+async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
+  const key = reqStr(v, "auditor", 100);
+  if (!(await db.prepare("SELECT 1 FROM improvement_agents WHERE key = ?").bind(key).first())) throw badBody(`auditor must be one of ${AUDITOR_KEYS.join(", ")}`);
+  return key;
+}
+
+interface FindingRow { id: string; metric: string | null; fix_job_id: string | null }
+const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric) });
+
+async function postFinding(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline"]);
+  const db = c.env.DB;
+  const f = {
+    auditor: await knownAuditor(db, b.auditor),
+    target: reqStr(b.target, "target", 500),
+    kind: reqStr(b.kind, "kind", 100),
+    fingerprint: reqStr(b.fingerprint, "fingerprint", 500),
+    summary: reqStr(b.summary, "summary", 10_000),
+    metric: metricBody(b.metric),
+    baseline: b.baseline === undefined || b.baseline === null ? null : finite(b.baseline, "baseline"),
+  };
+  const held = await db.prepare(`SELECT f.id, f.fix_job_id FROM findings f WHERE f.fingerprint = ? AND ${FIX_HELD} LIMIT 1`).bind(f.fingerprint).first<FindingRow>();
+  if (held) throw duplicate(`finding ${held.id} already has fix job ${held.fix_job_id}`);
+  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
+  if (open) return json(findingOf(open));
+  const now = iso(c.now);
+  const row = await db.prepare(
+    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, c.caller.actor, now, now).first<FindingRow>();
+  return json(findingOf(row!), 201);
+}
+
+function finite(v: unknown, name: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw badBody(`${name} must be a number`);
+  return v;
+}
+
+async function listFindings(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const q = c.url.searchParams;
+  const target = q.get("target");
+  const auditor = q.get("auditor");
+  const state = q.get("state");
+  const db = c.env.DB;
+  const [rows, tnotes] = await db.batch([
+    db.prepare(
+      `SELECT f.*, j.id AS j_id, (SELECT ${READ_STATE} FROM jobs WHERE id = f.fix_job_id) AS j_state, j.pr_url AS j_pr_url, j.pr_urls AS j_pr_urls
+       FROM findings f LEFT JOIN jobs j ON j.id = f.fix_job_id
+       WHERE (?1 IS NULL OR f.target = ?1) AND (?2 IS NULL OR f.auditor = ?2) AND (?3 IS NULL OR f.state = ?3)
+       ORDER BY f.created_at DESC, f.rowid DESC LIMIT ${LIST_CAP}`,
+    ).bind(target, auditor, state),
+    db.prepare(`SELECT * FROM target_notes WHERE (?1 IS NULL OR target = ?1) AND (?2 IS NULL OR auditor = ?2) ORDER BY created_at DESC, id DESC LIMIT ${LIST_CAP}`)
+      .bind(target, auditor),
+  ]);
+  type Joined = FindingRow & { j_id: string | null; j_state: string; j_pr_url: string | null; j_pr_urls: string | null };
+  const list = rows.results as unknown as Joined[];
+  const { results: notes } = await db.prepare("SELECT * FROM finding_notes WHERE finding_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id")
+    .bind(JSON.stringify(list.map((r) => r.id))).all<{ finding_id: string }>();
+  return json({
+    findings: list.map(({ j_id, j_state, j_pr_url, j_pr_urls, ...f }) => ({
+      ...findingOf(f),
+      notes: notes.filter((x) => x.finding_id === f.id),
+      fix_job: j_id === null ? null : { id: j_id, state: j_state, pr_url: j_pr_url, pr_urls: j_pr_urls === null ? [] : JSON.parse(j_pr_urls) },
+    })),
+    target_notes: tnotes.results,
+  });
+}
+
+async function postNote(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["text"]);
+  const text = reqStr(b.text, "text", 10_000);
+  const row = await c.env.DB.prepare("INSERT INTO finding_notes (finding_id, text, actor, created_at) SELECT id, ?, ?, ? FROM findings WHERE id = ? RETURNING *")
+    .bind(text, c.caller.actor, iso(c.now), c.params[0]).first();
+  if (!row) throw notFound("no such finding");
+  return json(row, 201);
+}
+
+async function postTargetNote(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["auditor", "target", "text"]);
+  const db = c.env.DB;
+  const auditor = await knownAuditor(db, b.auditor);
+  const row = await db.prepare("INSERT INTO target_notes (auditor, target, text, actor, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *")
+    .bind(auditor, reqStr(b.target, "target", 500), reqStr(b.text, "text", 10_000), c.caller.actor, iso(c.now)).first();
+  return json(row, 201);
+}
+
 const BOTH = ["device", "person"] as const;
 
 export const auditorRoutes: Route[] = [
@@ -186,4 +296,8 @@ export const auditorRoutes: Route[] = [
   { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/selftest$/, bases: [...BOTH], handler: selftest },
   { method: "POST", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: postSweep },
   { method: "GET", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: listSweeps },
+  { method: "POST", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: postFinding },
+  { method: "GET", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: listFindings },
+  { method: "POST", pattern: /^\/admin\/findings\/([^/]+)\/notes$/, bases: [...BOTH], handler: postNote },
+  { method: "POST", pattern: /^\/admin\/target-notes$/, bases: [...BOTH], handler: postTargetNote },
 ];
