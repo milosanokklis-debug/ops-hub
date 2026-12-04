@@ -40,8 +40,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /projects | Each row also carries `estimate` (the latest planning job's, or null) and `remaining: {open_jobs, sized_jobs, min_minutes, max_minutes}`; see v3.37 | v3.37 |
 | all lane fields and `lane` params | New lane value `hub` next to `personal` and `work`; `/consoles/hub` and a hub console; hub permission settings. Migration 0024. Personal and work unchanged; see v3.38 | v3.38 |
 | GET, PATCH /settings/hub-repos; hub-lane POST /jobs, /console/jobs, /queue/:id/qualify, /projects, /console/projects, /projects/:id/jobs, /proposals, PUT /projects/:id/sections | New person-only hub repo allowlist; on the hub lane a repo outside it is 403 `not_hub_repo`; see v3.38 | v3.38 |
-| POST /runs, GET /runs; POST /heartbeat; POST /feeds/health | Optional run `agent` and roles `qa`, `planner`, `scribe`, `auditor`, `qol`; optional heartbeat `metrics`, `units`, `timers`; new device feed health. Migration 0026. Old bodies unchanged; see v3.40 | v3.40 |
-| GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.40 | v3.40 |
+| job states (no route) | The hub's minute loop moves a waiting `section` or `change` job of an active AUTO project to `approved` by itself (auto-approved, actor `service:hub`); see v3.40 | v3.40 |
+| POST /runs, GET /runs; POST /heartbeat; POST /feeds/health | Optional run `agent` and roles `qa`, `planner`, `scribe`, `auditor`, `qol`; optional heartbeat `metrics`, `units`, `timers`; new device feed health. Migration 0026. Old bodies unchanged; see v3.41 | v3.41 |
+| GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.41 | v3.41 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -528,6 +529,7 @@ qualifying), reasoning 1 to 500 on one line, note 1 to
 `stage: "approved"` skips such a job (204 when nothing else is ready; the same holds for a job without a mode). Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 403 unless v3.11 allows
 the device.
 Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
+v3.40: a job of an active AUTO project can also be auto-approved by the hub, with no approve call (see v3.40).
 
 ### Job repo format and cancel (hub-repo-validate)
 
@@ -1346,7 +1348,19 @@ limits here: `max_builds`, `max_builds_per_repo` and one Builder per branch queu
 Every section in GET /projects/:id adds `start_requested_at` (ISO time or null). Additive: an older client ignores it; an
 older hub answers the route 404. Client 0.18.0: `startSections(id, keys)` and the optional `ProjectSection.start_requested_at`.
 
-### v3.40 Telemetry
+### v3.40 Auto-approval of AUTO project jobs
+
+The minute loop (v3.27) approves a job by itself when all hold: flow v3, state `awaiting_approval`, `project_role`
+`section` or `change`, job `drive` `auto`, a valid agent, tier and mode (as for POST /jobs/:id/approve), and its project
+is `active` with drive `auto` now (so setting a project to AUTO approves its waiting `auto`-drive jobs on the next tick;
+the flip does not change the drive of existing jobs). It sets
+`approved`, attempts 0 and `decision_note` `auto-approved: project <project id> runs in AUTO drive`, writes a
+`job.approved` event (actor `service:hub`, the usual data) and one change log entry (`kind: "job"`,
+`job <id> auto-approved (project AUTO)`). The write is guarded on the same conditions, so a manual approve or reject
+in between wins and nothing is logged twice. PLAN projects, paused or planning projects, `plan` jobs, a change job
+created with `drive: "plan"` and standalone jobs keep manual approval. No route, field or state changes.
+
+### v3.41 Telemetry
 
 Which agent ran each run, daily usage totals for a year, PC metrics, feed health, red CI and two admin reads. Every new
 request field is optional: a current controller or PC agent keeps working unchanged. Migration 0026 rebuilds
