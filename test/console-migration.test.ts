@@ -35,7 +35,7 @@ describe("migration 0009 (lane console)", () => {
     expect(tables).toContain("consoles");
     expect(tables).toContain("console_messages");
     const rows = (await db().prepare("SELECT lane, state FROM consoles ORDER BY lane").all<{ lane: string; state: string }>()).results;
-    expect(rows).toEqual([{ lane: "personal", state: "idle" }, { lane: "work", state: "idle" }]);
+    expect(rows).toEqual([{ lane: "hub", state: "idle" }, { lane: "personal", state: "idle" }, { lane: "work", state: "idle" }]);
     await expect(db().prepare("INSERT INTO consoles (lane, state) VALUES ('other', 'idle')").run()).rejects.toThrow();
     await expect(db().prepare("UPDATE consoles SET state = 'sleeping' WHERE lane = 'work'").run()).rejects.toThrow();
     const at = new Date().toISOString();
