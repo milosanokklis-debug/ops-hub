@@ -125,12 +125,12 @@ async function selftest(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["passed", "details"]);
   const passed = bool(b.passed, "passed");
-  if (b.details !== undefined && (!b.details || typeof b.details !== "object" || Array.isArray(b.details))) throw badBody("details must be an object");
+  const details = optObject(b.details, "details");
   const db = c.env.DB;
   await auditorRow(db, key);
   const now = iso(c.now);
   await db.prepare("UPDATE improvement_agents SET selftest_state = ?, selftest_at = ?, selftest_details = ?, updated_at = ? WHERE key = ?")
-    .bind(passed ? "passed" : "failed", now, b.details === undefined ? null : JSON.stringify(b.details), now, key).run();
+    .bind(passed ? "passed" : "failed", now, details, now, key).run();
   return oneAuditor(db, key);
 }
 
