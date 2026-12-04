@@ -303,3 +303,41 @@ describe("v3.34 change_seq on GET /projects rows", () => {
     expect(after.change_seq).toBe(max!.m);
   });
 });
+
+describe("v3.37 estimate and remaining on GET /projects rows", () => {
+  type Row = { id: string; estimate: unknown; remaining: { open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number } };
+  const listRow = async (id: string) => ((await (await personCall("GET", "/projects?lane=work")).json()) as Row[]).find((x) => x.id === id)!;
+  const setEstimate = (id: string, e: unknown) => env.DB.prepare("UPDATE jobs SET estimate = ? WHERE id = ?").bind(JSON.stringify(e), id).run();
+  const est = (min?: number, max?: number) => ({ bucket: "M", reason: "like x", basis_job_ids: [], low_confidence: false, ...(min ? { min_minutes: min, max_minutes: max } : {}) });
+
+  it("AC-1.1 the row has the plan estimate and the sum over open jobs only", async () => {
+    const p = await newProject();
+    const plan = { ...est(120, 240), bucket: "L" };
+    await putSections(p.id, [sec("a"), sec("b"), sec("c"), sec("d")]);
+    await setEstimate(p.jobs[0].id, plan);
+    await setJobState(p.jobs[0].id, "done");
+    await setEstimate(await startSection(p.id, "a", "building"), est(20, 40));
+    await setEstimate(await startSection(p.id, "b", "approved"), est());
+    await setEstimate(await startSection(p.id, "c", "done"), est(100, 200));
+    await setEstimate(await startSection(p.id, "d", "failed", "cancelled by owner"), est(100, 200));
+    const row = await listRow(p.id);
+    expect(row.estimate).toEqual(plan);
+    expect(row.remaining).toEqual({ open_jobs: 2, sized_jobs: 1, min_minutes: 20, max_minutes: 40 });
+  });
+
+  it("AC-1.3 an open planning job is not counted: its estimate stands for the whole project", async () => {
+    const p = await newProject();
+    await setEstimate(p.jobs[0].id, est(120, 240));
+    const row = await listRow(p.id);
+    expect(row.estimate).toEqual(est(120, 240));
+    expect(row.remaining).toEqual({ open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 });
+  });
+
+  it("AC-1.2 a project with no open jobs has a zero remaining and a null estimate", async () => {
+    const p = await newProject();
+    await setJobState(p.jobs[0].id, "done");
+    const row = await listRow(p.id);
+    expect(row.estimate).toBeNull();
+    expect(row.remaining).toEqual({ open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 });
+  });
+});
