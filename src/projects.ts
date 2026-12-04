@@ -117,7 +117,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<void>
   }
 }
 
-function projectStep(db: D1Database, p: { id: string; lane: string; title: string; drive: string }, rows: SectionRow[], at: string): D1PreparedStatement[] {
+export function projectStep(db: D1Database, p: { id: string; lane: string; title: string; drive: string }, rows: SectionRow[], at: string): D1PreparedStatement[] {
   const states = sectionStates(rows);
   const out: D1PreparedStatement[] = [];
   for (const s of rows) {

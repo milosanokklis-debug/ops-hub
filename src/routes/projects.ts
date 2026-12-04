@@ -3,7 +3,7 @@ import { iso } from "../time";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
@@ -34,7 +34,7 @@ async function head(c: Ctx, id: string): Promise<ProjectRow> {
 
 const sectionView = (s: SectionRow, state: SectionState) => ({
   key: s.key, position: s.position, title: s.title, summary: s.summary, repo: s.repo, related_repos: JSON.parse(s.related_repos) as string[],
-  depends_on: JSON.parse(s.depends_on) as string[], tries: s.tries, skipped_at: s.skipped_at, created_at: s.created_at, updated_at: s.updated_at, state,
+  depends_on: JSON.parse(s.depends_on) as string[], tries: s.tries, skipped_at: s.skipped_at, start_requested_at: s.start_requested_at, created_at: s.created_at, updated_at: s.updated_at, state,
   job: s.job_id ? { id: s.job_id, state: s.job_state, title: s.job_title, pr_url: s.job_pr_url, pr_urls: JSON.parse(s.job_pr_urls ?? "[]") as string[] } : null,
 });
 
@@ -317,6 +317,40 @@ async function skip(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
+/**
+ * POST /projects/:id/sections/start (v3.38): marks ready sections to start together; the tick starts each as an
+ * ordinary job, so the listener's build limits queue the extra ones. On an active project they start at once.
+ */
+async function startSections(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["keys"]);
+  const keys = b.keys;
+  if (!Array.isArray(keys) || keys.length < 1 || keys.length > MAX_SECTIONS || new Set(keys).size !== keys.length || keys.some((k) => typeof k !== "string" || !SECTION_KEY.test(k)))
+    throw badBody(`keys must be an array of 1 to ${MAX_SECTIONS} distinct section keys`);
+  const p = await head(c, c.params[0]);
+  if (!["planning", "active", "paused"].includes(p.state)) throw badState(`sections start only on a planning, active or paused project; this one is ${p.state}`);
+  const db = c.env.DB;
+  const rows = await loadSections(db, [p.id]);
+  const states = sectionStates(rows);
+  for (const k of keys as string[]) {
+    const st = states.get(k);
+    if (!st) throw notFound(`no such section: ${k}`);
+    if (st !== "ready") throw badState(`only ready sections start; ${k} is ${st}`);
+  }
+  const at = iso(c.now);
+  const ok = await write(c, p.id, "", [], "state IN ('planning', 'active', 'paused')", [], "project.change", { kind: "section", text: `sections ${keys.join(", ")} marked to start together` }, (token) => [
+    db.prepare(`UPDATE project_sections SET start_requested_at = ?, updated_at = ? WHERE project_id = ? AND key IN (SELECT value FROM json_each(?)) AND job_id IS NULL AND skipped_at IS NULL AND ${PROJECT_TOKEN}`)
+      .bind(at, at, p.id, JSON.stringify(keys), token),
+  ]);
+  if (!ok) throw badState("the project changed state; read it again");
+  const now = await head(c, p.id);
+  if (now.state === "active") {
+    const stmts = projectStep(db, now, await loadSections(db, [p.id]), at);
+    if (stmts.length) await db.batch(stmts);
+  }
+  return json(await full(db, await head(c, p.id)));
+}
+
 /** POST /projects/:id/jobs: a job the owner starts by hand (project_role change), not limited and not counted. */
 async function createJob(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -373,6 +407,7 @@ export const projectRoutes: Route[] = [
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/state$/, bases: ["device", "person"], handler: setState },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/drive$/, bases: ["device", "person"], handler: setDrive },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/start$/, bases: ["device", "person"], handler: startSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/retry$/, bases: ["device", "person"], handler: retry },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/jobs$/, bases: ["device", "person"], handler: createJob },
