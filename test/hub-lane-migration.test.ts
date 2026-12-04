@@ -77,7 +77,7 @@ describe("migration 0024 (hub lane)", () => {
     const schemaBefore = await schema();
     const seqBefore = await seqs();
 
-    await applyD1Migrations(db, all);
+    await applyD1Migrations(db, all.filter((m) => m.name < "0025"));
 
     for (const t of tables) {
       const after = await rows(t);
