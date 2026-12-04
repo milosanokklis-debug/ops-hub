@@ -108,7 +108,7 @@ async function create(c: Ctx): Promise<Response> {
   return json(await full(db, row), wtoken === token ? 201 : 200);
 }
 
-/** GET /projects: summaries with section counts by derived state, newest update first. */
+/** GET /projects: summaries with section counts by derived state, newest update first; v3.34 `change_seq` is the last change log seq (0 when none). */
 async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["lane", "state"]);
@@ -116,7 +116,9 @@ async function list(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    "SELECT id, lane, title, state, drive, doc_version, updated_at FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000",
+    `SELECT id, lane, title, state, drive, doc_version, updated_at,
+       COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq
+     FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
   ).bind(lane, state).all<{ id: string }>();
   const sections = await loadSections(db, results.map((p) => p.id));
   return json(results.map((p) => {

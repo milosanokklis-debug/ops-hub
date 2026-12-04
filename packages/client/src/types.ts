@@ -366,4 +366,6 @@ export interface Project {
 export interface ProjectSummary {
   id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
   sections: { total: number } & Record<SectionState, number>;
+  /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
+  change_seq: number;
 }

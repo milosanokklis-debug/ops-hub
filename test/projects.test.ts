@@ -286,3 +286,20 @@ describe("v3.31 claim with exclude_projects", () => {
     expect(await claim(w, { stage: "qualifying", exclude_projects: false })).toBe(plan);
   });
 });
+
+describe("v3.34 change_seq on GET /projects rows", () => {
+  const listRow = async (id: string) =>
+    ((await (await personCall("GET", "/projects?lane=work")).json()) as { id: string; change_seq: number }[]).find((x) => x.id === id)!;
+
+  it("AC-3.1 a logged change raises change_seq; with no write it stays the same", async () => {
+    const p = await newProject();
+    const first = await listRow(p.id);
+    expect(first.change_seq).toBeGreaterThan(0);
+    expect((await listRow(p.id)).change_seq).toBe(first.change_seq);
+    expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
+    const after = await listRow(p.id);
+    expect(after.change_seq).toBeGreaterThan(first.change_seq);
+    const max = await env.DB.prepare("SELECT MAX(seq) AS m FROM project_changes WHERE project_id = ?").bind(p.id).first<{ m: number }>();
+    expect(after.change_seq).toBe(max!.m);
+  });
+});

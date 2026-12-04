@@ -28,6 +28,11 @@ Deploy only through `npm run deploy` (`scripts/deploy.sh`): it refuses to deploy
 migrations, so a deploy can't ship code that needs a column the database lacks (2026-12-01: 0012/0013 were unapplied
 and `GET /jobs` returned 500). Apply the migrations (back up first), then rerun it.
 
+Fewer reads and pruning (contract v3.34) need `migrations/0022_more_read_indexes.sql` (indexes only) and
+`migrations/0023_prune_renew_events.sql` (lets the hourly prune delete `job.renewed` events older than 7 days):
+apply 0022 and 0023, then deploy. Building the indexes reads each indexed table once. Without 0023 the prune loop
+logs `events are append-only` every hour and deletes nothing; everything else works.
+
 Lane isolation (contract v3.13) needs `migrations/0008_proposal_lane.sql`: apply the migration first, then deploy;
 the new Worker fails on proposals without the `lane` column. Steps: [owner-steps.md](owner-steps.md).
 

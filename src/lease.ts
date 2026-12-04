@@ -1,6 +1,7 @@
 import { eventFor, newToken } from "./events";
 import { closeQuestions, JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs";
 
+const EXPIRED = "state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?";
 const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FROM questions q WHERE q.job_id = jobs.id AND q.audience = 'owner' AND q.answer IS NULL))`;
 
 /**
@@ -14,13 +15,14 @@ const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FRO
  */
 export async function expireLeases(db: D1Database, nowMs: number): Promise<void> {
   const now = new Date(nowMs).toISOString();
+  if (!(await db.prepare(`SELECT 1 FROM jobs WHERE ${EXPIRED} LIMIT 1`).bind(now).first())) return;
   const token = newToken();
   await db.batch([
     db.prepare(
       `UPDATE jobs SET attempts = attempts + CASE WHEN ${OWNER_WAIT} THEN 0 ELSE 1 END,
          state = CASE WHEN ${OWNER_WAIT} THEN 'approved' WHEN attempts + 1 >= ? THEN 'dead' WHEN state = 'building' THEN 'approved' WHEN state = 'qualifying' THEN 'qualifying' ELSE 'ready' END,
          lease_expires_at = NULL, claimed_by = NULL, updated_at = ?, wtoken = ?
-       WHERE state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?`,
+       WHERE ${EXPIRED}`,
     ).bind(MAX_ATTEMPTS, now, token, now),
     eventFor(db, "jobs", token, { at: now, actor: "hub", type: "job.lease_expired" }, JOB_DATA),
     ...closeQuestions(db, token, { at: now, actor: "hub", type: "question.closed" }),

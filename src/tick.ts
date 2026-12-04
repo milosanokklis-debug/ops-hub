@@ -2,12 +2,13 @@
 import { processDeliveries } from "./github";
 import { sweepCommands } from "./routes/commands";
 import { expireLeases } from "./lease";
+import { pruneHistory } from "./prune";
 import { pruneRuns } from "./routes/runs";
 import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
-import { deadlineWarnings } from "./loops/warn";
+import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
 import { deliver } from "./notify";
 import { projectsLoop } from "./projects";
 
@@ -26,7 +27,7 @@ export async function runLoops(loops: Loop[]): Promise<void> {
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
   await runLoops([
     ["progress", () => progressCheck(env, nowMs)],
-    ["warn", () => deadlineWarnings(env, nowMs)],
+    ["warn", async () => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
     ["summary", () => morningSummary(env, nowMs)],
     ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
     ["ops", () => opsAlerts(env, nowMs)],
@@ -34,6 +35,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
+    ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
     ["projects", () => projectsLoop(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],

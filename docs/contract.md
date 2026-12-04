@@ -34,6 +34,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
 | GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
+| GET /projects | Each row also carries `change_seq`, the seq of the project's last change log entry (0 when none): a poller fetches GET /projects/:id only when it (or `updated_at`, `doc_version` or the section counts) changed. Migration 0022 adds read indexes; hourly, `job.renewed` events and heartbeats older than 7 days are pruned (each device keeps its latest heartbeat; migration 0023 allows only that event delete) | v3.34 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -125,7 +126,8 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 
 Question: id, job_id, text, answer (null until answered), asked_at, answered_at.
 
-Event: id (integer, increasing), at, actor, type, subject_id, data. Append-only. Every write to a task, job, question,
+Event: id (integer, increasing), at, actor, type, subject_id, data. Append-only, except `job.renewed` rows older than
+7 days, pruned hourly (v3.34, migration 0023; the database refuses every other delete). Every write to a task, job, question,
 proposal, setting or notification adds one. Actors: `device:<id>`, `person:<email>`, `service:<name>`, `hub`,
 `github`, `link`, `mcp:<lane>`. A service token that forwards the owner's verified Access JWT in
 `X-Owner-Access-Jwt` acts as `person:<email>` (v3.29).
@@ -1101,7 +1103,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | Route | Notes |
 |---|---|
 | POST /projects | `{lane, title, proposal, repos, idempotency_key}` (no `drive`: 422). 201 with the project; a replay of the key 200 with the same project. In the same batch it creates the planning job: repo `repos[0]`, related_repos the next ones (at most 5), title `Plan project: <title>`, prompt the proposal plus a line `Project: <id>`, drive `plan`, project_role `plan`, idempotency_key `project:<id>:plan`. Events `project.created` and `job.created`; change `plan` "project created" |
-| GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
+| GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, change_seq (v3.34), sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
 | GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
 | PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}], estimate?}` replaces the plan (v3.32: `estimate` goes to the planning job). 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |

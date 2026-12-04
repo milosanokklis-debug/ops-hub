@@ -6,6 +6,8 @@ import { fakeFcm, serviceAccount, tick } from "./loop-helpers";
 const iso = (ms: number) => new Date(ms).toISOString();
 const M = 60_000;
 const H = 60 * M;
+/** The warning loop runs on 5-minute marks: the next one from now. */
+const mark = () => Math.ceil(Date.now() / (5 * M)) * 5 * M;
 const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms);
 
 beforeEach(async () => {
@@ -34,7 +36,7 @@ describe("missed-deadline warning", () => {
   it("AC-9.1 homework due in 20 h with no progress warns with the deadline and next free slot; an email task does not", async () => {
     const token = await phone();
     const fcm = fakeFcm();
-    const now = Date.now();
+    const now = mark();
     const due = now + 20 * H;
     await upsert({ title: "Lab 5 writeup", due_at: iso(due) });
     await upsert({ title: "Reply to advisor", kind: "email", source: "gmail", due_at: iso(due) });
@@ -58,7 +60,7 @@ describe("missed-deadline warning", () => {
   it("AC-9.2 too little time left for the estimate warns; enough time with progress does not", async () => {
     const token = await phone();
     const fcm = fakeFcm();
-    const now = Date.now();
+    const now = mark();
     await upsert({ title: "Big project", due_at: iso(now + 3 * H), estimate_min: 240 });
     const ok = await upsert({ title: "Small quiz", due_at: iso(now + 3 * H), estimate_min: 60 });
     expect((await personCall("POST", `/tasks/${ok.id}/progress`, { answer: "partly", minutes_left: 30 })).status).toBe(200);
@@ -71,15 +73,29 @@ describe("missed-deadline warning", () => {
   it("AC-9.3 a warning is sent once per task and deadline", async () => {
     const token = await phone();
     const fcm = fakeFcm();
-    const now = Date.now();
+    const now = mark();
     const t = await upsert({ title: "Once only", due_at: iso(now + 10 * H) });
     const sa = await serviceAccount();
     await tick(now, { FCM_SERVICE_ACCOUNT: sa });
-    await tick(now + M, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(now + 5 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(warnings(fcm, token).length).toBe(1);
     // A moved deadline is a new deadline.
     await personCall("PATCH", `/tasks/${t.id}`, { due_at: iso(now + 9 * H) });
-    await tick(now + 2 * M, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(now + 10 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(warnings(fcm, token).length).toBe(2);
+  });
+
+  it("AC-2.2 the loop runs every 5 minutes; a task due between two runs still warns once", async () => {
+    const token = await phone();
+    const fcm = fakeFcm();
+    const sa = await serviceAccount();
+    const t0 = mark();
+    await tick(t0, { FCM_SERVICE_ACCOUNT: sa });
+    await upsert({ title: "Due in the gap", due_at: iso(t0 + 3 * M) });
+    await tick(t0 + 2 * M, { FCM_SERVICE_ACCOUNT: sa });
+    expect(warnings(fcm, token).length).toBe(0);
+    await tick(t0 + 5 * M, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(t0 + 10 * M, { FCM_SERVICE_ACCOUNT: sa });
+    expect(warnings(fcm, token).map((m) => m.data.title)).toEqual(["Deadline at risk: Due in the gap"]);
   });
 });

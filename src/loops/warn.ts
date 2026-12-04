@@ -8,6 +8,8 @@ const H = 60 * M;
 const SLOT_MS = 30 * M;
 const STEP_MS = 15 * M;
 const HORIZON_MS = 7 * 24 * H;
+/** The tick runs this loop every WARN_EVERY_MIN minutes; each run also takes deadlines that passed since the last. */
+export const WARN_EVERY_MIN = 5;
 
 const hours = (ms: number) => (ms < H ? "less than an hour" : `about ${Math.round(ms / H)} hour${Math.round(ms / H) === 1 ? "" : "s"}`);
 
@@ -47,7 +49,7 @@ export async function deadlineWarnings(env: Env, nowMs: number): Promise<void> {
      WHERE t.status IN ('open', 'in_progress') AND t.kind != 'email' AND t.due_at IS NOT NULL AND t.due_at > ? AND t.due_at < ?
        AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedupe_key = 'warn:' || t.id || ':' || t.due_at)
      ORDER BY t.due_at LIMIT 200`,
-  ).bind(iso(nowMs), iso(nowMs + HORIZON_MS)).all<{ id: string; title: string; due_at: string; estimate_min: number | null; status: string; has_progress: number }>();
+  ).bind(iso(nowMs - WARN_EVERY_MIN * M), iso(nowMs + HORIZON_MS)).all<{ id: string; title: string; due_at: string; estimate_min: number | null; status: string; has_progress: number }>();
   let slot: number | null | undefined;
   for (const t of results) {
     const left = Date.parse(t.due_at) - nowMs;

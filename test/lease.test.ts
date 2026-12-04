@@ -1,5 +1,5 @@
 import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { expireLeases } from "../src/lease";
 import wranglerToml from "../wrangler.toml?raw";
@@ -151,5 +151,36 @@ describe("v3.26 a building job waiting on the owner keeps its attempts on lease 
     const { id } = await waiting(d, "steven");
     await expireLeases(env.DB, Date.now());
     expect(await row(id)).toMatchObject({ state: "dead", attempts: 3 });
+  });
+});
+
+describe("the lease loop skips its batch when nothing expired", () => {
+  const spyDb = () => {
+    const batch = vi.fn((s: D1PreparedStatement[]) => env.DB.batch(s));
+    return { db: { prepare: (q: string) => env.DB.prepare(q), batch } as unknown as D1Database, batch };
+  };
+  const allEvents = () => countRows("events", "1");
+
+  it("AC-2.1 no expired lease: no batch is sent and no event is written", async () => {
+    const now = Date.now();
+    await expireLeases(env.DB, now);
+    const id = await seedJob("claimed", now + 5 * MIN);
+    const before = await allEvents();
+    const { db, batch } = spyDb();
+    await expireLeases(db, now);
+    expect(batch).not.toHaveBeenCalled();
+    expect(await allEvents()).toBe(before);
+    expect(await row(id)).toMatchObject({ state: "claimed", attempts: 0 });
+  });
+
+  it("AC-2.1 one expired lease: one batch, the job moves as before", async () => {
+    const now = Date.now();
+    const id = await seedJob("claimed", now - MIN);
+    const before = await events(id);
+    const { db, batch } = spyDb();
+    await expireLeases(db, now);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(await row(id)).toEqual({ state: "ready", attempts: 1, lease_expires_at: null, claimed_by: null });
+    expect(await events(id)).toBe(before + 1);
   });
 });
