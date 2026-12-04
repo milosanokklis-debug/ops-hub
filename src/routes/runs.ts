@@ -6,10 +6,11 @@ import { badBody, int, isoTime, oneOf, onlyKeys, str } from "../validate";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console"] as const;
+/** v3.41: qa, planner, scribe, auditor and qol join the roles. */
+export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol"] as const;
 const OUTCOMES = ["done", "error", "killed", "unknown"] as const;
 const COUNTS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "num_turns", "duration_ms"] as const;
-const RUN_KEYS = ["run_key", "role", "job_id", "started_at", "ended_at", "outcome", "model", ...COUNTS, "cost_usd"];
+const RUN_KEYS = ["run_key", "role", "agent", "job_id", "started_at", "ended_at", "outcome", "model", ...COUNTS, "cost_usd"];
 /** An open run counts as running while its row or its device's last heartbeat is newer than this. */
 export const RUN_STALE_MS = 10 * 60_000;
 /** Runs are kept this long (the timer prunes by started_at). */
@@ -30,6 +31,8 @@ async function postRun(c: Ctx): Promise<Response> {
   const key = str(b.run_key, "run_key", { max: 100 }) as string;
   if (!/^[A-Za-z0-9._:-]+$/.test(key)) throw badBody("run_key may hold only letters, digits and . _ : -");
   const role = oneOf(b.role, "role", RUN_ROLES);
+  const agent = (str(b.agent, "agent", { optional: true, nullable: true, max: 64 }) ?? null) as string | null;
+  if (agent !== null && !/^[a-z0-9][a-z0-9._:-]*$/.test(agent)) throw badBody("agent may hold only a-z, 0-9 and . _ : - (starting with a letter or digit)");
   const jobId = (str(b.job_id, "job_id", { optional: true, nullable: true, max: 100 }) ?? null) as string | null;
   const started = isoTime(b.started_at, "started_at");
   const ended = optTime(b.ended_at, "ended_at");
@@ -54,17 +57,17 @@ async function postRun(c: Ctx): Promise<Response> {
   // so a late start post cannot reopen an ended run.
   await db.prepare(
     `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, repo, started_at, ended_at, outcome, model,
-       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at, agent)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
      ON CONFLICT (device_id, run_key) DO UPDATE SET
-       role = excluded.role, job_id = COALESCE(excluded.job_id, job_id), repo = COALESCE(excluded.repo, repo),
+       role = excluded.role, agent = COALESCE(excluded.agent, agent), job_id = COALESCE(excluded.job_id, job_id), repo = COALESCE(excluded.repo, repo),
        started_at = min(started_at, excluded.started_at), ended_at = COALESCE(excluded.ended_at, ended_at),
        outcome = COALESCE(excluded.outcome, outcome), model = COALESCE(excluded.model, model),
        input_tokens = COALESCE(excluded.input_tokens, input_tokens), output_tokens = COALESCE(excluded.output_tokens, output_tokens),
        cache_read_tokens = COALESCE(excluded.cache_read_tokens, cache_read_tokens), cache_write_tokens = COALESCE(excluded.cache_write_tokens, cache_write_tokens),
        num_turns = COALESCE(excluded.num_turns, num_turns), duration_ms = COALESCE(excluded.duration_ms, duration_ms),
        cost_usd = COALESCE(excluded.cost_usd, cost_usd), updated_at = excluded.updated_at`,
-  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now)).run();
+  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent).run();
   const [row] = await listRuns(c, { deviceId: c.caller.deviceId!, runKey: key });
   return json(row);
 }
@@ -75,7 +78,7 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
   const stale = iso(c.now - RUN_STALE_MS);
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM (
-       SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.job_id, j.title AS job_title, r.repo,
+       SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.agent, r.job_id, j.title AS job_title, r.repo,
          r.started_at, r.ended_at, r.outcome, r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens,
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
          (r.ended_at IS NULL AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running

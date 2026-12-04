@@ -11,6 +11,8 @@ import { morningSummary } from "./loops/summary";
 import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
 import { deliver } from "./notify";
 import { projectsLoop } from "./projects";
+import { iso } from "./time";
+import { pruneUsage, rollupUsage } from "./usage";
 
 export type Loop = [name: string, run: () => Promise<unknown>];
 
@@ -34,10 +36,17 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["github", () => processDeliveries(env, nowMs)],
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
+    // Before "runs": a day's totals are final before its raw runs are pruned.
+    ["usage", async () => {
+      const min = new Date(nowMs).getUTCMinutes();
+      if (min % 5 === 0) await rollupUsage(env.DB, nowMs);
+      if (min === 0) await pruneUsage(env.DB, nowMs);
+    }],
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
     ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
     ["projects", () => projectsLoop(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
+    ["cron", () => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],
   ]);
 }

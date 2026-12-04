@@ -41,6 +41,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | all lane fields and `lane` params | New lane value `hub` next to `personal` and `work`; `/consoles/hub` and a hub console; hub permission settings. Migration 0024. Personal and work unchanged; see v3.38 | v3.38 |
 | GET, PATCH /settings/hub-repos; hub-lane POST /jobs, /console/jobs, /queue/:id/qualify, /projects, /console/projects, /projects/:id/jobs, /proposals, PUT /projects/:id/sections | New person-only hub repo allowlist; on the hub lane a repo outside it is 403 `not_hub_repo`; see v3.38 | v3.38 |
 | job states (no route) | The hub's minute loop moves a waiting `section` or `change` job of an active AUTO project to `approved` by itself (auto-approved, actor `service:hub`); see v3.40 | v3.40 |
+| POST /runs, GET /runs; POST /heartbeat; POST /feeds/health | Optional run `agent` and roles `qa`, `planner`, `scribe`, `auditor`, `qol`; optional heartbeat `metrics`, `units`, `timers`; new device feed health. Migration 0026. Old bodies unchanged; see v3.41 | v3.41 |
+| GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.41 | v3.41 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1357,3 +1359,54 @@ the flip does not change the drive of existing jobs). It sets
 `job <id> auto-approved (project AUTO)`). The write is guarded on the same conditions, so a manual approve or reject
 in between wins and nothing is logged twice. PLAN projects, paused or planning projects, `plan` jobs, a change job
 created with `drive: "plan"` and standalone jobs keep manual approval. No route, field or state changes.
+
+### v3.41 Telemetry
+
+Which agent ran each run, daily usage totals for a year, PC metrics, feed health, red CI and two admin reads. Every new
+request field is optional: a current controller or PC agent keeps working unchanged. Migration 0026 rebuilds
+`agent_runs` (rows, ids and the AUTOINCREMENT counter kept) and only adds everything else.
+
+- **POST /runs** (device, any lane) takes optional `agent` (null or 1 to 64 chars of `^[a-z0-9][a-z0-9._:-]*$`, e.g.
+  `ops-builder`, `qa-kevin`, `qol:scholarships`; else 422). A later post for the same `run_key` without `agent` keeps
+  the stored one. `role` also takes `qa`, `planner`, `scribe`, `auditor` and `qol`. Run rows (POST /runs, GET /runs)
+  carry `agent` (string or null). `/runs/summary` is unchanged.
+- **usage_daily**: per UTC day, `agent`, `role`, `lane`, `repo`, `model` and `project` (the run's job's project; '' for
+  none), the sums `runs`, `failures` (outcome `error` or `killed`), the four token counts, `tokens` (their sum),
+  `cost_usd`, `num_turns`, `duration_ms`. Every 5 minutes the cron recomputes each day from the first UTC day whose
+  start is within the last 30 days (that day and later still have all their raw runs); earlier days are frozen, since
+  raw runs go after 30 days. The rollup runs before the hourly run prune. Rows more than 365 days back are deleted at
+  minute 0. A run posted after its day is frozen is not counted.
+- **cron_last_run**: after every minute's loops the cron writes kv `cron_last_run` (ISO time).
+- **POST /heartbeat** also takes optional `metrics: {cpu_pct, mem_pct, swap_pct (each 0..100), disk_free_gb (>= 0),
+  load1 (>= 0)}` (only those keys, each optional), `units` (object of up to 50 unit name (1 to 100 chars) -> state
+  (1 to 32 chars)) and `timers` (keys only `clean`, `watchdog`, `update`, `sweep`, each an ISO time). `disk_free_gb` or
+  `metrics.disk_free_gb` is required (the top-level one wins). Retention: heartbeats older than 7 days go, each device
+  keeps its latest; past 10 minutes, only the newest heartbeat of each device's 5-minute bucket stays. GET /devices is
+  unchanged.
+- **POST /feeds/health** (device, any lane): `{feed, last_success_at?, last_error_at?, last_error?, items?}`, `feed`
+  matching `^[a-z0-9._-]{1,64}$`, times ISO, `items` an integer >= 0, `last_error` cut to 300 chars. Upserts one row
+  per device and feed (a post replaces the whole row) and returns it:
+  `{device_id, feed, last_success_at, last_error_at, last_error, items, updated_at}`. A person gets 404.
+- **GitHub webhook**: `workflow_run` deliveries are stored too. A `completed` run whose `head_branch` is the repo's
+  `default_branch` sets `ci_status (repo = repository.full_name, workflow = workflow_run.name, branch, conclusion,
+  run_url = workflow_run.html_url)`; other workflow runs are marked ignored. The repo (or org/app) webhook must send
+  `workflow_run` events, configured outside the hub; until then `ci` below is empty. The Worker never calls the GitHub API.
+- **Admin routes** (`/v1` and `/d/v1`): allowed for a person (not a console turn) and a hub-lane device. A personal- or
+  work-lane device, or a request with `X-Console-Token`, gets 403 `forbidden`.
+- **GET /admin/usage?by=agent|role|lane|repo|model|project&range=1d|7d|30d|1y[&lane=personal|work|hub]** (`by` and
+  `range` required, else 422). The window is the last 1, 7, 30 or 365 UTC days including today; it reads usage_daily
+  only. Response: `{by, range, since_day, totals: {runs, failures, tokens, input_tokens, output_tokens,
+  cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms}, rows: [{key, ...same sums}] (by cost_usd
+  desc), days: [{day, key, runs, tokens, cost_usd, failures}] (by day, key)}`. A key of none reads as null.
+- **GET /admin/health**: `{at, cron: {last_run_at}, devices: [{id, name, lane, last_heartbeat_at, metrics: {cpu_pct,
+  mem_pct, swap_pct, disk_free_gb, load1} | null, units: {} | null, timers: {clean, watchdog, update, sweep} | null,
+  metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first)}], outbox:
+  {pending, oldest_at} (notifications queued or held for a retry), feeds: [{device_id, device_name, feed,
+  last_success_at, last_error_at, last_error, items, updated_at}], ci: [{repo, workflow, conclusion, run_url, updated_at,
+  red}] (only repos in hub_repos; red = conclusion failure, timed_out or startup_failure), auditors: [{agent,
+  last_run_at, last_outcome}] (the latest role `auditor` run per agent)}`. `metrics`, `units` and `timers` come from the
+  device's latest heartbeat.
+
+Client: `RunRole` has the five roles; `RunInput.agent` and `AgentRun.agent`; `HeartbeatInput` takes `metrics`, `units`,
+`timers` (and `disk_free_gb` becomes optional); new types `HeartbeatMetrics`, `FeedHealthInput`, `FeedHealth`,
+`AdminUsage`, `AdminHealth`. No new client calls in this version.
