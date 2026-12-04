@@ -1350,7 +1350,8 @@ older hub answers the route 404. Client 0.18.0: `startSections(id, keys)` and th
 
 The minute loop (v3.27) approves a job by itself when all hold: flow v3, state `awaiting_approval`, `project_role`
 `section` or `change`, job `drive` `auto`, a valid agent, tier and mode (as for POST /jobs/:id/approve), and its project
-is `active` with drive `auto` now (so setting a project to AUTO approves its waiting jobs on the next tick). It sets
+is `active` with drive `auto` now (so setting a project to AUTO approves its waiting `auto`-drive jobs on the next tick;
+the flip does not change the drive of existing jobs). It sets
 `approved`, attempts 0 and `decision_note` `auto-approved: project <project id> runs in AUTO drive`, writes a
 `job.approved` event (actor `service:hub`, the usual data) and one change log entry (`kind: "job"`,
 `job <id> auto-approved (project AUTO)`). The write is guarded on the same conditions, so a manual approve or reject
