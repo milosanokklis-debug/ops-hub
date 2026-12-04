@@ -1458,8 +1458,8 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   pending or running command is skipped, as `commands_one_active` says), then advances `next_run_at`. Early trigger
   (done here, every minute): a device whose latest heartbeat has `disk_free_gb < 15` or `swap_pct > 50` and that got no
   `sweep` command in the last hour gets one. No sweep, scheduled or early, is sent while lane-sweep is disabled, its
-  self-test failed or the kill switch is on. The owner's own `POST /commands {kind: "sweep"}` is not gated (a manual
-  override, like `update`). **An older controller** ignores an unknown kind and leaves the command
+  self-test failed or the kill switch is on. The owner's `POST /commands {kind: "sweep"}` gets 409 `bad_state` then
+  too. **An older controller** ignores an unknown kind and leaves the command
   `running` until the 6-hour command timeout, which blocks `update` commands for that device: enable lane-sweep only
   after lane-sweep-controller has landed.
 - **POST /admin/sweeps** `{command_id?, dry_run: bool, freed_count?, freed_mb?, mem_before?, mem_after?, swap_before?,
