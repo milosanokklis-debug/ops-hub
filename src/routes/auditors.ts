@@ -1,9 +1,10 @@
 /** v3.42: the auditors' backend: registry and kill switch, self-tests, findings, fix jobs and sweep reports. */
 import { iso } from "../time";
+import { eventFor } from "../events";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys } from "../validate";
-import { forbidden } from "./jobs/shared";
+import { forbidden, JOB_DATA } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
 export const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
@@ -27,6 +28,26 @@ function assertOwner(c: Ctx): void {
 
 export async function killSwitchOn(db: D1Database): Promise<boolean> {
   return (await db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`).first<{ value: string }>())?.value === "1";
+}
+
+export interface ApprovedJob {
+  id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
+  auditor: string | null; key: string; actor: string; at: string; token: string;
+}
+
+/**
+ * v3.42: an audit or fix job: a hub-lane v3 job in AUTO drive, inserted straight into `approved` (path `.`), with its
+ * job.created event. The insert happens only while `guard` (SQL with binds `gb`) holds and the idempotency key is new.
+ */
+export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
+         handoff, brief, agent, tier, mode, auditor)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor, ...gb),
+    eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
+  ];
 }
 
 const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
