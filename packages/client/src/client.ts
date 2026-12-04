@@ -220,7 +220,7 @@ export function deviceClient(o: DeviceClientOptions) {
         setDrive: (id: string, drive: Drive) => t<Job>("POST", `${job(id)}/drive`, { drive }),
         /** v3.25, owner turns only: lets a PLAN job merge. */
         allowMerge: (id: string, note?: string) => t<Job>("POST", `${job(id)}/allow-merge`, note === undefined ? {} : { note }),
-        /** v3.35: a project in PLAN drive in the console's lane, created_by console:<lane>. */
+        /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
         // v3.22 archives of the lane's console sessions
