@@ -4,13 +4,14 @@ import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
-import { badBody, bool, int, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
+import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
-/** Push tokens and notifications are personal: a work-lane device may not touch them. */
+/** Push tokens and notifications are personal: a work-lane or (v3.38) hub-lane device may not touch them. */
 export function personalOnly(c: Ctx): void {
-  if (c.caller.lane === "work") throw new HttpError(403, "wrong_lane", "push and notifications are personal-lane only");
+  if (c.caller.lane && c.caller.lane !== "personal") throw new HttpError(403, "wrong_lane", "push and notifications are personal-lane only");
 }
 
 /** True while `lane` is near_limit and the flag has not expired. */
@@ -32,6 +33,19 @@ async function putSettings(c: Ctx): Promise<Response> {
     eventDirect(db, "settings", { at, actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
   ]);
   return json(next);
+}
+
+/** v3.38: PATCH /settings/hub-repos replaces the whole list: 1..50 owner/name entries, deduped case-insensitively. */
+async function patchHubRepos(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["repos"]);
+  const repos = repoList(b.repos, MAX_HUB_REPOS);
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("INSERT INTO kv (key, value) VALUES ('hub_repos', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(repos)),
+    eventDirect(db, "settings", { at: iso(c.now), actor: c.caller.actor, type: "settings.hub_repos" }, { repos }),
+  ]);
+  return json({ repos });
 }
 
 async function putUsage(c: Ctx): Promise<Response> {
@@ -119,6 +133,8 @@ export const settingsRoutes: Route[] = [
     return json(c.caller.lane ? laneView(s, c.caller.lane) : s);
   } },
   { method: "PUT", pattern: /^\/settings$/, bases: ["person"], handler: putSettings },
+  { method: "GET", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: async (c) => json({ repos: await loadHubRepos(c.env.DB) }) },
+  { method: "PATCH", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: patchHubRepos },
   { method: "PUT", pattern: /^\/usage$/, bases: ["device", "person"], handler: putUsage },
   { method: "GET", pattern: /^\/usage$/, bases: ["device", "person"], handler: getUsage },
   { method: "POST", pattern: /^\/push\/register$/, bases: ["device", "person"], handler: registerPush },

@@ -1,4 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import type { Lane } from "../src/auth";
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet, type JWTPayload } from "jose";
 import worker from "../src/index";
 import { __setAccessKeyGetter } from "../src/auth";
@@ -16,11 +17,11 @@ export async function call(req: Request): Promise<Response> {
   return res;
 }
 
-export interface TestDevice { id: string; lane: "personal" | "work"; publicKey: string; key: CryptoKey }
+export interface TestDevice { id: string; lane: Lane; publicKey: string; key: CryptoKey }
 
 let n = 0;
 /** Inserts a device straight into D1 (registration through the API is tested in devices.test.ts). */
-export async function makeDevice(lane: "personal" | "work"): Promise<TestDevice> {
+export async function makeDevice(lane: Lane): Promise<TestDevice> {
   const keys = await generateDeviceKeys();
   const id = `dev-${lane}-${++n}-${crypto.randomUUID().slice(0, 8)}`;
   await env.DB.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES (?, ?, ?, ?, ?)")

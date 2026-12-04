@@ -2,7 +2,7 @@ import { HttpError } from "./http";
 
 export const badBody = (detail: string) => new HttpError(422, "bad_body", detail);
 
-export const LANES = ["personal", "work"] as const;
+export const LANES = ["personal", "work", "hub"] as const;
 
 export function str(v: unknown, name: string, o: { optional?: boolean; nullable?: boolean; max?: number } = {}): string | null | undefined {
   if (v === undefined && o.optional) return undefined;
@@ -58,6 +58,17 @@ export function repoName(v: unknown, name: string): string {
   if (rest.length || !owner || !repo || !OWNER.test(owner) || !REPO.test(repo) || repo === "." || repo === ".." || repo.endsWith(".git"))
     throw badBody(`${name} must be owner/name (or a https://github.com/owner/name URL), not "${s.slice(0, 100)}"`);
   return s;
+}
+
+/** `repos`: 1 to `max` owner/name (see repoName), deduped case-insensitively. */
+export function repoList(v: unknown, max: number): string[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > max) throw badBody(`repos must be an array of 1 to ${max} owner/name`);
+  const out: string[] = [];
+  for (const item of v) {
+    const r = repoName(item, "repos");
+    if (!out.some((o) => o.toLowerCase() === r.toLowerCase())) out.push(r);
+  }
+  return out;
 }
 
 export const MAX_RELATED_REPOS = 5;

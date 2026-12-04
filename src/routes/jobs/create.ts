@@ -3,6 +3,7 @@ import { eventFor, newToken } from "../../events";
 import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../validate";
+import { assertHubRepos } from "../../hub-repos";
 import { wrongLane } from "../tasks";
 import { activity, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
 
@@ -21,12 +22,14 @@ export async function create(c: Ctx): Promise<Response> {
   };
   if (b.drive !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "drive is for v3 jobs");
   if (b.related_repos !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "related_repos is for v3 jobs");
-  const related = b.related_repos === undefined ? null : JSON.stringify(relatedRepos(b.related_repos, j.repo));
+  const relatedList = b.related_repos === undefined ? null : relatedRepos(b.related_repos, j.repo);
+  const related = relatedList && JSON.stringify(relatedList);
   // v3.1: a device creates only v3 drafts, in its own lane (a person still approves before anything builds).
   if (c.caller.kind === "device") {
     if (flow !== "v3") throw notFound("a device creates only flow v3 jobs");
     if (j.lane !== c.caller.lane) throw wrongLane();
   }
+  await assertHubRepos(c.env.DB, j.lane, [j.repo, ...(relatedList ?? [])]);
   const db = c.env.DB;
   const at = iso(c.now);
   const token = newToken();
