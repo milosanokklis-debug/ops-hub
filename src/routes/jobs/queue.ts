@@ -1,4 +1,6 @@
+import type { Lane } from "../../auth";
 import { iso } from "../../time";
+import { assertHubRepos } from "../../hub-repos";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
@@ -128,8 +130,10 @@ export async function qualify(c: Ctx): Promise<Response> {
   // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
   let related: string | null = null;
   if (b.related_repos !== undefined) {
-    const row = await c.env.DB.prepare("SELECT repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ repo: string }>();
-    related = JSON.stringify(relatedRepos(b.related_repos, row!.repo));
+    const row = await c.env.DB.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ lane: Lane; repo: string }>();
+    const list = relatedRepos(b.related_repos, row!.repo);
+    await assertHubRepos(c.env.DB, row!.lane, list);
+    related = JSON.stringify(list);
   }
   const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
   if (open) throw badState("an owner question is still open");

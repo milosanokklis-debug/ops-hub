@@ -8,7 +8,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { canonicalString, verifySignature } from "../packages/client/src/sign";
 import { HttpError } from "./http";
 
-export type Lane = "personal" | "work";
+export type Lane = "personal" | "work" | "hub";
 
 export interface Caller {
   kind: "device" | "person";

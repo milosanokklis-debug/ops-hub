@@ -1,5 +1,5 @@
 /** Objects of the ops-hub Shared contract v1. */
-export type Lane = "personal" | "work";
+export type Lane = "personal" | "work" | "hub";
 export type TaskSource = "canvas" | "gmail" | "scholarship" | "manual";
 export type TaskKind = "homework" | "email" | "application" | "personal";
 export type TaskStatus = "open" | "in_progress" | "done" | "dropped";
@@ -188,7 +188,16 @@ export interface Settings {
   project_usage_cap_pct?: number;
   /** v3.31: the work lane's project usage cap (0..100 %, default 50); `project_usage_cap_pct` is the personal lane's. */
   project_usage_cap_pct_work?: number;
+  /** v3.38: a hub-lane device may answer owner questions on hub jobs (default false). Shown only to a hub device and a person. */
+  device_answer_hub?: boolean;
+  /** v3.38: a hub-lane device may approve or reject the hub jobs it created (default false). Shown only to a hub device and a person. */
+  device_self_approve_hub?: boolean;
+  /** v3.38: the hub lane's project usage cap (0..100 %, default 50). */
+  project_usage_cap_pct_hub?: number;
 }
+
+/** v3.38: GET and PATCH /settings/hub-repos (person only): the repos hub-lane work may use. */
+export interface HubRepos { repos: string[] }
 
 export type UsageStateValue = "ok" | "near_limit";
 export interface UsageInput { state: UsageStateValue; ttl_min?: number; lane?: Lane; hit?: boolean }
@@ -345,7 +354,7 @@ export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: nu
 export interface ProjectSection {
   key: string; position: number; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[];
   tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
-  /** v3.38: set while the section is marked to start together with others; cleared when its job is made. Absent from an older hub. */
+  /** v3.39: set while the section is marked to start together with others; cleared when its job is made. Absent from an older hub. */
   start_requested_at?: string | null;
   job: { id: string; state: JobState; title: string; pr_url: string | null; pr_urls: string[] } | null;
 }

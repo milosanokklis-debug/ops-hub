@@ -343,7 +343,7 @@ describe("v3.37 estimate and remaining on GET /projects rows", () => {
   });
 });
 
-describe("v3.38 POST /projects/:id/sections/start", () => {
+describe("v3.39 POST /projects/:id/sections/start", () => {
   const start = (id: string, b: unknown) => personCall("POST", `/projects/${id}/sections/start`, b);
   const planned = async (sections: unknown[]) => {
     const p = await newProject();

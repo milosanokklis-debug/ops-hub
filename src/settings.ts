@@ -24,6 +24,12 @@ export interface Settings {
   project_usage_cap_pct: number;
   /** v3.31: the work lane's project usage cap; `project_usage_cap_pct` stays the personal lane's. */
   project_usage_cap_pct_work: number;
+  /** v3.38: a hub-lane device may answer owner questions on hub jobs. */
+  device_answer_hub: boolean;
+  /** v3.38: a hub-lane device may approve or reject the hub jobs it created. */
+  device_self_approve_hub: boolean;
+  /** v3.38: the hub lane's project usage cap. */
+  project_usage_cap_pct_hub: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -42,12 +48,16 @@ export const DEFAULT_SETTINGS: Settings = {
   device_self_approve_work: false,
   project_usage_cap_pct: 50,
   project_usage_cap_pct_work: 50,
+  device_answer_hub: false,
+  device_self_approve_hub: false,
+  project_usage_cap_pct_hub: 50,
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
 export const LANE_PERMISSION_KEYS = {
   personal: { answer_owner: "device_answer_personal", self_approve: "device_self_approve" },
   work: { answer_owner: "device_answer_work", self_approve: "device_self_approve_work" },
+  hub: { answer_owner: "device_answer_hub", self_approve: "device_self_approve_hub" },
 } as const satisfies Record<Lane, Record<string, keyof Settings>>;
 
 /** The switch `perm` of `lane`: its setting name and whether it is on. */
@@ -56,9 +66,9 @@ export function lanePermission(s: Settings, lane: Lane, perm: "answer_owner" | "
   return { key, on: s[key] === true };
 }
 
-/** v3.13: what a device of `lane` reads: everything except the other lane's permission switches. */
+/** v3.13: what a device of `lane` reads: everything except the other lanes' permission switches. */
 export function laneView(s: Settings, lane: Lane): Partial<Settings> {
-  const other = Object.values(LANE_PERMISSION_KEYS[lane === "personal" ? "work" : "personal"]) as string[];
+  const other = Object.entries(LANE_PERMISSION_KEYS).flatMap(([l, keys]) => (l === lane ? [] : Object.values(keys))) as string[];
   return Object.fromEntries(Object.entries(s).filter(([k]) => !other.includes(k)));
 }
 
@@ -118,12 +128,12 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     if (e !== null && (typeof e !== "string" || e.length > 320 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e))) throw badBody("email_to must be an email address or null");
     out.email_to = e as string | null;
   }
-  for (const k of ["device_answer_personal", "device_self_approve", "device_answer_work", "device_self_approve_work"] as const) {
+  for (const k of ["device_answer_personal", "device_self_approve", "device_answer_work", "device_self_approve_work", "device_answer_hub", "device_self_approve_hub"] as const) {
     if (!(k in b)) continue;
     if (typeof b[k] !== "boolean") throw badBody(`${k} must be true or false`);
     out[k] = b[k];
   }
-  for (const k of ["project_usage_cap_pct", "project_usage_cap_pct_work"] as const) {
+  for (const k of ["project_usage_cap_pct", "project_usage_cap_pct_work", "project_usage_cap_pct_hub"] as const) {
     if (!(k in b)) continue;
     const n = int(b[k], k);
     if (n > 100) throw badBody(`${k} must be at most 100`);

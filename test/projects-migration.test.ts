@@ -14,7 +14,7 @@ describe("migration 0017 (projects)", () => {
   });
 });
 
-describe("migration 0024 (section start request)", () => {
+describe("migration 0025 (section start request)", () => {
   it("step 1: project_sections has a nullable start_requested_at", async () => {
     const { results } = await env.DB.prepare("SELECT name, \"notnull\" AS nn FROM pragma_table_info('project_sections') WHERE name = 'start_requested_at'").all<{ name: string; nn: number }>();
     expect(results).toEqual([{ name: "start_requested_at", nn: 0 }]);

@@ -1,10 +1,12 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
+import type { Lane } from "../auth";
 import { iso } from "../time";
+import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
-import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
 import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
@@ -22,7 +24,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -66,16 +68,6 @@ async function full(db: D1Database, p: ProjectRow) {
   };
 }
 
-function projectRepos(v: unknown): string[] {
-  if (!Array.isArray(v) || v.length < 1 || v.length > MAX_REPOS) throw badBody(`repos must be an array of 1 to ${MAX_REPOS} owner/name`);
-  const out: string[] = [];
-  for (const item of v) {
-    const r = repoName(item, "repos");
-    if (!out.some((o) => o.toLowerCase() === r.toLowerCase())) out.push(r);
-  }
-  return out;
-}
-
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -83,9 +75,10 @@ export async function createProject(c: Ctx): Promise<Response> {
   const lane = oneOf(b.lane, "lane", LANES);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
-  const repos = projectRepos(b.repos);
+  const repos = repoList(b.repos, MAX_REPOS);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
+  await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
   const id = crypto.randomUUID();
   const token = newToken();
@@ -212,6 +205,7 @@ async function putSections(c: Ctx): Promise<Response> {
   const sections = parseSections(b.sections);
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   const p = await head(c, c.params[0]);
+  await assertHubRepos(c.env.DB, p.lane, sections.flatMap((s) => [s.repo, ...s.related_repos]));
   const db = c.env.DB;
   for (const s of await loadSections(db, [p.id])) {
     if (!s.job_id && s.tries === 0) continue;
@@ -318,7 +312,7 @@ async function skip(c: Ctx): Promise<Response> {
 }
 
 /**
- * POST /projects/:id/sections/start (v3.38): marks ready sections to start together; the tick starts each as an
+ * POST /projects/:id/sections/start (v3.39): marks ready sections to start together; the tick starts each as an
  * ordinary job, so the listener's build limits queue the extra ones. On an active project they start at once.
  */
 async function startSections(c: Ctx): Promise<Response> {
@@ -363,6 +357,7 @@ async function createJob(c: Ctx): Promise<Response> {
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const drive = b.drive === undefined ? p.drive : oneOf(b.drive, "drive", DRIVES);
   if (p.state === "archived") throw badState("an archived project takes no new jobs");
+  await assertHubRepos(c.env.DB, p.lane, [repo, ...related]);
   const db = c.env.DB;
   const id = crypto.randomUUID();
   const token = newToken();

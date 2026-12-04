@@ -3,7 +3,8 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { enqueue } from "../notify";
 import { iso } from "../time";
-import { badBody, LANES, oneOf, onlyKeys, reqStr } from "../validate";
+import { assertHubRepos } from "../hub-repos";
+import { badBody, LANES, oneOf, onlyKeys, repoName, reqStr } from "../validate";
 
 const KINDS = ["add", "move", "delete", "other"] as const;
 const STATES = ["pending", "approved", "rejected"] as const;
@@ -29,6 +30,13 @@ export async function decideProposal(db: D1Database, id: string, decision: "appr
   return upd.results.length ? toProposal(row) : null;
 }
 
+/** v3.38: the repos a hub proposal names in detail.repo and detail.related_repos. */
+function detailRepos(d: Record<string, unknown>): string[] {
+  const related = d.related_repos ?? [];
+  if (!Array.isArray(related)) throw badBody("detail.related_repos must be an array of owner/name");
+  return [...(d.repo === undefined ? [] : [repoName(d.repo, "detail.repo")]), ...related.map((r) => repoName(r, "detail.related_repos"))];
+}
+
 async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   // v3.13: a device's (or MCP caller's) proposal is in its own lane; a person may pick one (default personal).
@@ -40,6 +48,7 @@ async function create(c: Ctx): Promise<Response> {
   if (!detail || typeof detail !== "object" || Array.isArray(detail)) throw badBody("detail must be an object");
   const text = JSON.stringify(detail);
   if (text.length > 20_000) throw badBody("detail is too long");
+  if (lane === "hub") await assertHubRepos(c.env.DB, lane, detailRepos(detail as Record<string, unknown>));
   const id = crypto.randomUUID();
   const at = iso(c.now);
   const db = c.env.DB;

@@ -109,7 +109,7 @@ describe("v3.27 project ordering loop, overlapping runs", () => {
   });
 });
 
-describe("v3.38 sections marked to start together", () => {
+describe("v3.39 sections marked to start together", () => {
   const mark = (pid: string, keys: string[]) =>
     env.DB.prepare("UPDATE project_sections SET start_requested_at = ? WHERE project_id = ? AND key IN (SELECT value FROM json_each(?))")
       .bind("2026-12-02T11:00:00.000Z", pid, JSON.stringify(keys)).run();
