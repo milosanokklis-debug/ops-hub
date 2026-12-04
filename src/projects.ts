@@ -11,7 +11,7 @@ export const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_ve
 
 export interface SectionRow {
   id: string; project_id: string; key: string; position: number; title: string; summary: string; repo: string; related_repos: string; depends_on: string;
-  job_id: string | null; tries: number; skipped_at: string | null; logged_state: string | null; created_at: string; updated_at: string;
+  job_id: string | null; tries: number; skipped_at: string | null; start_requested_at: string | null; logged_state: string | null; created_at: string; updated_at: string;
   job_state: string | null; job_title: string | null; job_pr_url: string | null; job_pr_urls: string | null;
 }
 
@@ -99,6 +99,7 @@ const HUB = "service:hub";
 /**
  * The minute loop (v3.27): for each active project, logs each section's finish once, then either sets the project done
  * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
+ * v3.38: when ready sections are marked to start (start_requested_at), it starts all of them instead, active or not.
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<void> {
@@ -141,20 +142,22 @@ function projectStep(db: D1Database, p: { id: string; lane: string; title: strin
     );
     return out;
   }
-  const next = finished.includes("active") ? undefined : rows.find((s) => states.get(s.key) === "ready");
-  if (!next) return out;
-  const id = crypto.randomUUID();
-  const token = newToken();
-  out.push(
-    ...jobInsert(db, {
-      id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
-      prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
-      drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
-    }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id]),
-    db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
-      .bind(token, at, next.id),
-    logChange(db, "jobs", token, { kind: "section", text: `section ${next.key} started as job ${id}`, sectionKey: next.key, jobId: id }, HUB, at),
-    db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(at, p.id, token),
-  );
+  const ready = rows.filter((s) => states.get(s.key) === "ready");
+  const marked = ready.filter((s) => s.start_requested_at);
+  for (const next of marked.length ? marked : finished.includes("active") ? [] : ready.slice(0, 1)) {
+    const id = crypto.randomUUID();
+    const token = newToken();
+    out.push(
+      ...jobInsert(db, {
+        id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
+        prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
+        drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
+      }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id]),
+      db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, start_requested_at = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
+        .bind(token, at, next.id),
+      logChange(db, "jobs", token, { kind: "section", text: `section ${next.key} started as job ${id}`, sectionKey: next.key, jobId: id }, HUB, at),
+      db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(at, p.id, token),
+    );
+  }
   return out;
 }
