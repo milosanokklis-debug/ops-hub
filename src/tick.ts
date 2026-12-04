@@ -4,6 +4,8 @@ import { sweepCommands } from "./routes/commands";
 import { expireLeases } from "./lease";
 import { pruneHistory } from "./prune";
 import { pruneRuns } from "./routes/runs";
+import { afterFixLoop } from "./loops/afterfix";
+import { auditorsLoop } from "./loops/auditors";
 import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
@@ -45,6 +47,8 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
     ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
     ["projects", () => projectsLoop(env.DB, nowMs)],
+    ["auditors", () => auditorsLoop(env.DB, nowMs)],
+    ["afterfix", () => afterFixLoop(env.DB, nowMs)],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
     ["cron", () => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],

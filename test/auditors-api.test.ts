@@ -1,0 +1,112 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { deviceCall, makeDevice, personCall } from "./helpers";
+import { consoleCall, consoleTurn } from "./console-helpers";
+
+interface Auditor {
+  key: string; enabled: boolean; cadence: string; targets: unknown; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
+  running_job_id: string | null; selftest: { state: string | null; at: string | null; details: unknown }; stats: Record<string, number>;
+}
+interface List { kill_switch: boolean; auditors: Auditor[] }
+
+const list = async () => (await (await personCall("GET", "/admin/auditors")).json()) as List;
+const one = async (key: string) => (await list()).auditors.find((a) => a.key === key)!;
+
+describe("auditor registry (v3.42)", () => {
+  it("lists the 3 seeded auditors, disabled, with the kill switch off and zero stats", async () => {
+    const l = await list();
+    expect(l.kill_switch).toBe(false);
+    expect(l.auditors.map((a) => [a.key, a.enabled, a.cadence])).toEqual([["agent-audit", false, "weekly"], ["hub-audit", false, "weekly"], ["lane-sweep", false, "daily"]]);
+    expect(l.auditors[0]).toMatchObject({ running_job_id: null, selftest: { state: null, at: null, details: null },
+      stats: { fix_jobs_started: 0, fix_jobs_merged: 0, cost_usd: 0, fix_cost_usd: 0, findings_open: 0 } });
+  });
+
+  it("lets the owner enable, set the cadence and run now; enabling sets next_run_at to now", async () => {
+    const t0 = Date.now();
+    const r = await personCall("PATCH", "/admin/auditors/hub-audit", { enabled: true, cadence: "daily" });
+    expect(r.status).toBe(200);
+    let a = await one("hub-audit");
+    expect(a).toMatchObject({ enabled: true, cadence: "daily" });
+    expect(Date.parse(a.next_run_at!)).toBeGreaterThanOrEqual(t0 - 1000);
+    expect(Date.parse(a.next_run_at!)).toBeLessThanOrEqual(Date.now());
+
+    const t1 = Date.now();
+    expect((await personCall("PATCH", "/admin/auditors/agent-audit", { run_now: true })).status).toBe(200);
+    a = await one("agent-audit");
+    expect(a.enabled).toBe(false);
+    expect(Date.parse(a.next_run_at!)).toBeGreaterThanOrEqual(t1 - 1000);
+  });
+
+  it("recomputes next_run_at from last_run_at when the cadence changes", async () => {
+    const last = "2026-12-01T10:00:00.000Z";
+    await env.DB.prepare("UPDATE improvement_agents SET last_run_at = ?, next_run_at = '2026-12-08T10:00:00.000Z' WHERE key = 'lane-sweep'").bind(last).run();
+    expect((await personCall("PATCH", "/admin/auditors/lane-sweep", { cadence: "hourly" })).status).toBe(200);
+    expect((await one("lane-sweep")).next_run_at).toBe("2026-12-01T11:00:00.000Z");
+    await env.DB.prepare("UPDATE improvement_agents SET last_run_at = NULL, next_run_at = NULL, cadence = 'daily' WHERE key = 'lane-sweep'").run();
+  });
+
+  it("flips the kill switch", async () => {
+    expect((await personCall("PATCH", "/admin/auditors", { kill_switch: true })).status).toBe(200);
+    expect((await list()).kill_switch).toBe(true);
+    await personCall("PATCH", "/admin/auditors", { kill_switch: false });
+    expect((await list()).kill_switch).toBe(false);
+  });
+
+  it("answers 404 for an unknown key and 422 for a bad body", async () => {
+    expect((await personCall("PATCH", "/admin/auditors/nope", { enabled: true })).status).toBe(404);
+    for (const body of [{ cadence: "yearly" }, { enabled: "yes" }, { run_now: false }, { other: 1 }])
+      expect((await personCall("PATCH", "/admin/auditors/hub-audit", body)).status, JSON.stringify(body)).toBe(422);
+    expect((await personCall("PATCH", "/admin/auditors", { kill_switch: "on" })).status).toBe(422);
+    expect((await personCall("POST", "/admin/auditors/nope/selftest", { passed: true })).status).toBe(404);
+  });
+
+  it("refuses a hub device PATCH, a personal device GET and a console turn with 403 forbidden", async () => {
+    const hub = await makeDevice("hub");
+    const forbidden = async (r: Response) => {
+      expect(r.status).toBe(403);
+      expect(((await r.json()) as { error: string }).error).toBe("forbidden");
+    };
+    await forbidden(await deviceCall(hub, "PATCH", "/admin/auditors/hub-audit", { enabled: true }));
+    await forbidden(await deviceCall(hub, "PATCH", "/admin/auditors", { kill_switch: true }));
+    await forbidden(await deviceCall(await makeDevice("personal"), "GET", "/admin/auditors"));
+    const turn = await consoleTurn(hub);
+    await forbidden(await consoleCall(hub, "GET", "/admin/auditors", undefined, turn));
+    await forbidden(await consoleCall(hub, "PATCH", "/admin/auditors/hub-audit", { enabled: true }, turn));
+    expect((await deviceCall(hub, "GET", "/admin/auditors")).status).toBe(200);
+  });
+
+  it("stores a self-test result from a hub device", async () => {
+    const hub = await makeDevice("hub");
+    const r = await deviceCall(hub, "POST", "/admin/auditors/lane-sweep/selftest", { passed: false, details: { step: "dry run", error: "boom" } });
+    expect(r.status).toBe(200);
+    const a = await one("lane-sweep");
+    expect(a.selftest.state).toBe("failed");
+    expect(a.selftest.details).toEqual({ step: "dry run", error: "boom" });
+    expect(a.selftest.at).not.toBeNull();
+    expect((await deviceCall(await makeDevice("work"), "POST", "/admin/auditors/lane-sweep/selftest", { passed: true })).status).toBe(403);
+  });
+
+  it("counts per-auditor stats: fix jobs started and merged, usage cost, fix-job cost and open findings", async () => {
+    const db = env.DB;
+    const at = "2026-12-01T10:00:00.000Z";
+    const d = await makeDevice("hub");
+    const job = (id: string, state: string) => db.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow)
+      VALUES (?, 'hub', 'milosanokklis-debug/ops-hub', '.', 't', 'p', ?, ?, ?, ?, 'v3')`).bind(id, id, state, at, at);
+    const finding = (id: string, auditor: string, state: string, fix: string | null) => db.prepare(`INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, state, fix_job_id, created_by, created_at, updated_at)
+      VALUES (?, ?, 't', 'k', ?, 's', ?, ?, 'person:o', ?, ?)`).bind(id, auditor, id, state, fix, at, at);
+    const usage = (day: string, agent: string, role: string, cost: number) =>
+      db.prepare("INSERT INTO usage_daily (day, agent, role, lane, cost_usd) VALUES (?, ?, ?, 'hub', ?)").bind(day, agent, role, cost);
+    const run = (key: string, jobId: string, cost: number) =>
+      db.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, agent, job_id, started_at, cost_usd, updated_at) VALUES (?, 'hub', ?, 'builder', 'ops-builder', ?, ?, ?, ?)")
+        .bind(d.id, key, jobId, at, cost, at);
+    await db.batch([
+      job("stat-j1", "done"), job("stat-j2", "building"), job("stat-j3", "done"),
+      finding("stat-f1", "agent-audit", "fixed", "stat-j1"), finding("stat-f2", "agent-audit", "fixing", "stat-j2"),
+      finding("stat-f3", "agent-audit", "open", null), finding("stat-f4", "hub-audit", "fixed", "stat-j3"),
+      usage("2026-11-01", "agent-audit", "auditor", 1.5), usage("2026-12-01", "agent-audit", "auditor", 2.0), usage("2026-12-01", "hub-audit", "auditor", 9),
+      run("s1", "stat-j1", 0.25), run("s2", "stat-j2", 0.5), run("s3", "stat-j3", 7),
+    ]);
+    expect((await one("agent-audit")).stats).toEqual({ fix_jobs_started: 2, fix_jobs_merged: 1, cost_usd: 3.5, fix_cost_usd: 0.75, findings_open: 1 });
+    expect((await one("hub-audit")).stats).toEqual({ fix_jobs_started: 1, fix_jobs_merged: 1, cost_usd: 9, fix_cost_usd: 7, findings_open: 0 });
+  });
+});

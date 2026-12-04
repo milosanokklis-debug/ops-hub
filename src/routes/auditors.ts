@@ -1,0 +1,359 @@
+/** v3.42: the auditors' backend: registry and kill switch, self-tests, findings, fix jobs and sweep reports. */
+import { iso } from "../time";
+import { eventFor, newToken } from "../events";
+import { assertHubRepos } from "../hub-repos";
+import { HttpError, json, notFound } from "../http";
+import { jsonBody, type Ctx, type Route } from "../router";
+import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
+import { assertAdmin } from "./admin";
+
+const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
+export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
+export type Cadence = keyof typeof CADENCE_MS;
+const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
+/** A job of an auditor is running while its state is not one of these. */
+export const FINISHED = "('done', 'dead', 'failed')";
+const KILL_SWITCH = "auditors_kill_switch";
+
+export interface AuditorRow {
+  key: string; enabled: number; cadence: Cadence; targets: string | null; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
+  selftest_state: string | null; selftest_at: string | null; selftest_details: string | null;
+}
+
+/** v3.42: a person only (no device, no console turn); 403 forbidden otherwise. */
+function assertOwner(c: Ctx): void {
+  const k = c.caller;
+  if (k.kind !== "person" || k.console || k.turnToken !== undefined) throw forbidden("only the owner changes the auditors");
+}
+
+export async function killSwitchOn(db: D1Database): Promise<boolean> {
+  return (await db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`).first<{ value: string }>())?.value === "1";
+}
+
+interface ApprovedJob {
+  id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
+  auditor: string | null; key: string; actor: string; at: string; token: string;
+}
+
+/**
+ * v3.42: an audit or fix job: a hub-lane v3 job in AUTO drive, inserted straight into `approved` (path `.`), with its
+ * job.created event. The insert happens only while `guard` (SQL with binds `gb`) holds and the idempotency key is new.
+ */
+export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
+         handoff, brief, agent, tier, mode, auditor)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor, ...gb),
+    eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
+  ];
+}
+
+const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
+
+interface Stats { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number }
+
+async function auditorList(db: D1Database) {
+  const [rows, running] = await db.batch([
+    db.prepare(
+      `SELECT a.*,
+         (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.fix_job_id IS NOT NULL) AS fix_jobs_started,
+         (SELECT count(*) FROM findings f JOIN jobs j ON j.id = f.fix_job_id WHERE f.auditor = a.key AND j.state = 'done') AS fix_jobs_merged,
+         (SELECT COALESCE(sum(cost_usd), 0) FROM usage_daily WHERE agent = a.key) AS cost_usd,
+         (SELECT COALESCE(sum(cost_usd), 0) FROM agent_runs WHERE job_id IN (SELECT fix_job_id FROM findings WHERE auditor = a.key)) AS fix_cost_usd,
+         (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.state = 'open') AS findings_open
+       FROM improvement_agents a ORDER BY key`,
+    ),
+    db.prepare(`SELECT auditor, min(id) AS id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
+  ]);
+  const runningBy = new Map((running.results as { auditor: string; id: string }[]).map((r) => [r.auditor, r.id]));
+  return {
+    kill_switch: await killSwitchOn(db),
+    auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
+      key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
+      current_target: a.current_target, running_job_id: runningBy.get(a.key) ?? null,
+      selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
+      stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open },
+    })),
+  };
+}
+
+async function oneAuditor(db: D1Database, key: string) {
+  return json((await auditorList(db)).auditors.find((a) => a.key === key));
+}
+
+async function auditorRow(db: D1Database, key: string): Promise<AuditorRow> {
+  const row = await db.prepare("SELECT * FROM improvement_agents WHERE key = ?").bind(key).first<AuditorRow>();
+  if (!row) throw notFound(`no auditor ${key}`);
+  return row;
+}
+
+async function patchAll(c: Ctx): Promise<Response> {
+  assertOwner(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["kill_switch"]);
+  const on = bool(b.kill_switch, "kill_switch");
+  await c.env.DB.prepare("INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2").bind(KILL_SWITCH, on ? "1" : "0").run();
+  return json(await auditorList(c.env.DB));
+}
+
+async function patchOne(c: Ctx): Promise<Response> {
+  assertOwner(c);
+  const [key] = c.params;
+  const b = jsonBody(c);
+  onlyKeys(b, ["enabled", "cadence", "run_now"]);
+  const enabled = b.enabled === undefined ? null : bool(b.enabled, "enabled");
+  const cadence = b.cadence === undefined ? null : oneOf(b.cadence, "cadence", CADENCES);
+  if (b.run_now !== undefined && b.run_now !== true) throw badBody("run_now must be true");
+  const db = c.env.DB;
+  const cur = await auditorRow(db, key);
+  const now = iso(c.now);
+  const cad = cadence ?? cur.cadence;
+  let next = cur.next_run_at;
+  if (cadence && cur.last_run_at) next = iso(Date.parse(cur.last_run_at) + CADENCE_MS[cad]);
+  if (b.run_now === true || (enabled && next === null)) next = now;
+  await db.prepare("UPDATE improvement_agents SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ?, updated_at = ? WHERE key = ?")
+    .bind(enabled === null ? null : Number(enabled), cad, next, now, key).run();
+  return oneAuditor(db, key);
+}
+
+async function selftest(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const [key] = c.params;
+  const b = jsonBody(c);
+  onlyKeys(b, ["passed", "details"]);
+  const passed = bool(b.passed, "passed");
+  const details = optObject(b.details, "details");
+  const db = c.env.DB;
+  await auditorRow(db, key);
+  const now = iso(c.now);
+  await db.prepare("UPDATE improvement_agents SET selftest_state = ?, selftest_at = ?, selftest_details = ?, updated_at = ? WHERE key = ?")
+    .bind(passed ? "passed" : "failed", now, details, now, key).run();
+  return oneAuditor(db, key);
+}
+
+const SWEEP_NUMS = ["freed_count", "freed_mb", "mem_before", "mem_after", "swap_before", "swap_after"] as const;
+
+function optNum(v: unknown, name: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw badBody(`${name} must be a number >= 0`);
+  return v;
+}
+
+function optObject(v: unknown, name: string): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw badBody(`${name} must be an object`);
+  return JSON.stringify(v);
+}
+
+/**
+ * v3.42: a sweep report from a device of any lane (its own) or the owner (naming device_id). A report naming its
+ * running sweep command also finishes that command, with the report as its result.
+ */
+async function postSweep(c: Ctx): Promise<Response> {
+  const k = c.caller;
+  if (k.console || k.turnToken !== undefined) throw forbidden("a console turn cannot report a sweep");
+  const b = jsonBody(c);
+  onlyKeys(b, ["command_id", "dry_run", ...SWEEP_NUMS, "details", ...(k.kind === "person" ? ["device_id"] : [])]);
+  const device = k.deviceId ?? reqStr(b.device_id, "device_id", 200);
+  const command = b.command_id === undefined || b.command_id === null ? null : reqStr(b.command_id, "command_id", 200);
+  const dry = bool(b.dry_run, "dry_run");
+  const nums = SWEEP_NUMS.map((n) => optNum(b[n], n));
+  const details = optObject(b.details, "details");
+  const db = c.env.DB;
+  if (!(await db.prepare("SELECT 1 FROM devices WHERE id = ?").bind(device).first())) throw notFound(`no device ${device}`);
+  const now = iso(c.now);
+  const row = await db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+    .bind(device, command, Number(dry), ...nums, details, now).first<SweepRow>();
+  const report = sweepOf(row!);
+  await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'sweep' AND state = 'running'")
+    .bind(now, JSON.stringify(report), command, device).run();
+  return json(report, 201);
+}
+
+interface SweepRow { dry_run: number; details: string | null }
+const sweepOf = (r: SweepRow) => ({ ...r, dry_run: r.dry_run === 1, details: parse(r.details) });
+
+async function listSweeps(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const q = c.url.searchParams;
+  const limit = q.has("limit") ? Number(q.get("limit")) : 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw badBody("limit must be an integer from 1 to 200");
+  const { results } = await c.env.DB.prepare("SELECT * FROM sweeps WHERE ?1 IS NULL OR device_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2")
+    .bind(q.get("device"), limit).all<SweepRow>();
+  return json({ sweeps: results.map(sweepOf) });
+}
+
+const METRICS = ["cost_usd", "num_turns", "duration_ms", "tokens", "failure_rate"] as const;
+/** SQL on findings `f`: its fix job is open or merged (any state but dead or failed). */
+const FIX_HELD = "EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state NOT IN ('dead', 'failed'))";
+const LIST_CAP = 200;
+
+const duplicate = (detail: string) => new HttpError(409, "duplicate", detail);
+
+function metricBody(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw badBody("metric must be an object");
+  const m = v as Record<string, unknown>;
+  onlyKeys(m, ["name", "agent", "repo", "role"]);
+  const out: Record<string, string> = { name: oneOf(m.name, "metric.name", METRICS) };
+  for (const k of ["agent", "repo", "role"]) if (m[k] !== undefined) out[k] = reqStr(m[k], `metric.${k}`, 500);
+  return JSON.stringify(out);
+}
+
+async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
+  const key = reqStr(v, "auditor", 100);
+  if (!(await db.prepare("SELECT 1 FROM improvement_agents WHERE key = ?").bind(key).first())) throw badBody(`auditor must be one of ${AUDITOR_KEYS.join(", ")}`);
+  return key;
+}
+
+interface FindingRow { id: string; metric: string | null; fix_job_id: string | null }
+const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric) });
+
+async function postFinding(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline"]);
+  const db = c.env.DB;
+  const f = {
+    auditor: await knownAuditor(db, b.auditor),
+    target: reqStr(b.target, "target", 500),
+    kind: reqStr(b.kind, "kind", 100),
+    fingerprint: reqStr(b.fingerprint, "fingerprint", 500),
+    summary: reqStr(b.summary, "summary", 10_000),
+    metric: metricBody(b.metric),
+    baseline: b.baseline === undefined || b.baseline === null ? null : finite(b.baseline, "baseline"),
+  };
+  const held = await db.prepare(`SELECT f.id, f.fix_job_id FROM findings f WHERE f.fingerprint = ? AND ${FIX_HELD} LIMIT 1`).bind(f.fingerprint).first<FindingRow>();
+  if (held) throw duplicate(`finding ${held.id} already has fix job ${held.fix_job_id}`);
+  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
+  if (open) return json(findingOf(open));
+  const now = iso(c.now);
+  const row = await db.prepare(
+    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, c.caller.actor, now, now).first<FindingRow>();
+  return json(findingOf(row!), 201);
+}
+
+function finite(v: unknown, name: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) throw badBody(`${name} must be a number`);
+  return v;
+}
+
+async function listFindings(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const q = c.url.searchParams;
+  const target = q.get("target");
+  const auditor = q.get("auditor");
+  const state = q.get("state");
+  const db = c.env.DB;
+  const [rows, tnotes] = await db.batch([
+    db.prepare(
+      `SELECT f.*, j.id AS j_id, (SELECT ${READ_STATE} FROM jobs WHERE id = f.fix_job_id) AS j_state, j.pr_url AS j_pr_url, j.pr_urls AS j_pr_urls
+       FROM findings f LEFT JOIN jobs j ON j.id = f.fix_job_id
+       WHERE (?1 IS NULL OR f.target = ?1) AND (?2 IS NULL OR f.auditor = ?2) AND (?3 IS NULL OR f.state = ?3)
+       ORDER BY f.created_at DESC, f.rowid DESC LIMIT ${LIST_CAP}`,
+    ).bind(target, auditor, state),
+    db.prepare(`SELECT * FROM target_notes WHERE (?1 IS NULL OR target = ?1) AND (?2 IS NULL OR auditor = ?2) ORDER BY created_at DESC, id DESC LIMIT ${LIST_CAP}`)
+      .bind(target, auditor),
+  ]);
+  type Joined = FindingRow & { j_id: string | null; j_state: string; j_pr_url: string | null; j_pr_urls: string | null };
+  const list = rows.results as unknown as Joined[];
+  const { results: notes } = await db.prepare("SELECT * FROM finding_notes WHERE finding_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id")
+    .bind(JSON.stringify(list.map((r) => r.id))).all<{ finding_id: string }>();
+  return json({
+    findings: list.map(({ j_id, j_state, j_pr_url, j_pr_urls, ...f }) => ({
+      ...findingOf(f),
+      notes: notes.filter((x) => x.finding_id === f.id),
+      fix_job: j_id === null ? null : { id: j_id, state: j_state, pr_url: j_pr_url, pr_urls: j_pr_urls === null ? [] : JSON.parse(j_pr_urls) },
+    })),
+    target_notes: tnotes.results,
+  });
+}
+
+async function postNote(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["text"]);
+  const text = reqStr(b.text, "text", 10_000);
+  const row = await c.env.DB.prepare("INSERT INTO finding_notes (finding_id, text, actor, created_at) SELECT id, ?, ?, ? FROM findings WHERE id = ? RETURNING *")
+    .bind(text, c.caller.actor, iso(c.now), c.params[0]).first();
+  if (!row) throw notFound("no such finding");
+  return json(row, 201);
+}
+
+async function postTargetNote(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["auditor", "target", "text"]);
+  const db = c.env.DB;
+  const auditor = await knownAuditor(db, b.auditor);
+  const row = await db.prepare("INSERT INTO target_notes (auditor, target, text, actor, created_at) VALUES (?, ?, ?, ?, ?) RETURNING *")
+    .bind(auditor, reqStr(b.target, "target", 500), reqStr(b.text, "text", 10_000), c.caller.actor, iso(c.now)).first();
+  return json(row, 201);
+}
+
+/** v3.42: a fix job for a finding: validated like qualify, then created approved in AUTO drive on the hub lane. */
+async function postFix(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["repo", "related_repos", "title", "prompt", "handoff", "brief", "agent", "tier", "mode", "dry_run"]);
+  const repo = repoName(b.repo, "repo");
+  const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
+  const title = reqStr(b.title, "title", 1000);
+  const j = {
+    repo, related, title,
+    prompt: reqStr(b.prompt, "prompt", 100_000),
+    handoff: reqStr(b.handoff, "handoff", 100_000),
+    brief: (str(b.brief, "brief", { optional: true, max: 2000 }) as string | undefined) ?? title.slice(0, 2000),
+    agent: oneOf(b.agent, "agent", AGENTS),
+    tier: oneOf(b.tier, "tier", ["opus", "sonnet"] as const),
+    mode: b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES),
+  };
+  const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
+  const db = c.env.DB;
+  const [id] = c.params;
+  const f = await db.prepare(`SELECT f.id, f.fix_job_id, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
+  if (!f) throw notFound("no such finding");
+  await assertHubRepos(db, "hub", [repo, ...related]);
+  if (f.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
+  const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();
+  const key = `finding:${id}:fix:${tries!.n + 1}`;
+  const now = iso(c.now);
+  if (dry) {
+    return json({ dry_run: true, job: {
+      lane: "hub", flow: "v3", state: "approved", drive: "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
+      created_by: c.caller.actor, idempotency_key: key, auditor: null,
+    } });
+  }
+  const token = newToken();
+  const jobId = crypto.randomUUID();
+  await db.batch([
+    ...approvedJobInsert(db, { id: jobId, ...j, auditor: null, key, actor: c.caller.actor, at: now, token },
+      `EXISTS (SELECT 1 FROM findings f WHERE f.id = ? AND NOT ${FIX_HELD})`, [id]),
+    db.prepare("UPDATE findings SET fix_job_id = ?, state = 'fixing', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)")
+      .bind(jobId, now, id, token),
+  ]);
+  const row = await db.prepare("SELECT * FROM findings WHERE id = ?").bind(id).first<FindingRow>();
+  if (row!.fix_job_id !== jobId) throw duplicate(`finding ${id} already has fix job ${row!.fix_job_id}`);
+  return json({ finding: findingOf(row!), job: await oneJob(db, jobId) }, 201);
+}
+
+const BOTH = ["device", "person"] as const;
+
+export const auditorRoutes: Route[] = [
+  { method: "GET", pattern: /^\/admin\/auditors$/, bases: [...BOTH], handler: async (c) => { assertAdmin(c); return json(await auditorList(c.env.DB)); } },
+  { method: "PATCH", pattern: /^\/admin\/auditors$/, bases: [...BOTH], handler: patchAll },
+  { method: "PATCH", pattern: /^\/admin\/auditors\/([^/]+)$/, bases: [...BOTH], handler: patchOne },
+  { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/selftest$/, bases: [...BOTH], handler: selftest },
+  { method: "POST", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: postSweep },
+  { method: "GET", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: listSweeps },
+  { method: "POST", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: postFinding },
+  { method: "GET", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: listFindings },
+  { method: "POST", pattern: /^\/admin\/findings\/([^/]+)\/notes$/, bases: [...BOTH], handler: postNote },
+  { method: "POST", pattern: /^\/admin\/findings\/([^/]+)\/fix$/, bases: [...BOTH], handler: postFix },
+  { method: "POST", pattern: /^\/admin\/target-notes$/, bases: [...BOTH], handler: postTargetNote },
+];

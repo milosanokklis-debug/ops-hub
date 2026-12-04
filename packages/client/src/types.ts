@@ -91,6 +91,8 @@ export interface Job {
   project_id?: string | null;
   section_key?: string | null;
   project_role?: ProjectRole | null;
+  /** v3.42: the auditor key of an audit job (claim stage `audit`); null otherwise. Absent from an older hub. */
+  auditor?: string | null;
   /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
   chat?: JobChatSummary;
   /** v3.32: the Qualifier's size estimate; null when it gave none. Absent from an older hub. */
@@ -155,12 +157,14 @@ export interface UpdateResult {
   command_id: string | null; trigger: "manual" | "timer" | "command" | "merge"; /** v3.14: the merged job (trigger merge) */ job_id?: string; device: string; status: "ok" | "partial" | "failed" | "skipped";
   started_at: string; finished_at: string; repos: UpdateRepo[]; steps: UpdateStep[]; summary: string;
 }
+/** v3.42: `sweep` asks the device to run its lane sweep and report it with POST /admin/sweeps. */
+export type CommandKind = "update" | "sweep";
 export interface Command {
-  id: string; kind: "update"; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
-  created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h */ result: UpdateResult | null;
+  id: string; kind: CommandKind; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
+  created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h; v3.42: a sweep's report */ result: UpdateResult | SweepReport | null;
 }
 /** v3.13: `{lane}` targets every device of that lane. */
-export interface CommandInput { kind: "update"; devices: "all" | { lane: Lane } | string[] }
+export interface CommandInput { kind: CommandKind; devices: "all" | { lane: Lane } | string[] }
 /** A timer or manual run reported with POST /d/v1/updates (latest 10 per device). */
 export interface DeviceUpdate { id: number; device_id: string; device_name: string; received_at: string; result: UpdateResult }
 
@@ -432,4 +436,49 @@ export interface ProjectSummary {
   estimate?: Estimate | null;
   /** v3.37: open jobs (not plan, done, dead or cancelled) and the sum of the min/max minutes of those that have a range. */
   remaining?: { open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number };
+}
+
+/** v3.42: the claim stages of POST /queue/claim (`audit`: an approved audit job, hub-lane devices). */
+export type ClaimStage = "qualifying" | "approved" | "audit";
+export type AuditorKey = "agent-audit" | "hub-audit" | "lane-sweep";
+export type Cadence = "hourly" | "daily" | "weekly" | "monthly";
+/** v3.42: one auditor of GET /admin/auditors. */
+export interface Auditor {
+  key: AuditorKey; enabled: boolean; cadence: Cadence; targets: unknown; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
+  /** the auditor's job not done, dead or failed */ running_job_id: string | null;
+  selftest: { state: "passed" | "failed" | null; at: string | null; details: Record<string, unknown> | null };
+  stats: { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number };
+}
+export interface AuditorsResponse { kill_switch: boolean; auditors: Auditor[] }
+export interface AuditorPatch { enabled?: boolean; cadence?: Cadence; run_now?: true }
+export interface SelftestInput { passed: boolean; details?: Record<string, unknown> }
+export type FindingMetricName = "cost_usd" | "num_turns" | "duration_ms" | "tokens" | "failure_rate";
+export interface FindingMetric { name: FindingMetricName; agent?: string; repo?: string; role?: string }
+export interface FindingInput { auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric?: FindingMetric | null; baseline?: number | null }
+export interface Finding {
+  id: string; auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric: FindingMetric | null; baseline: number | null;
+  state: "open" | "fixing" | "fixed" | "closed"; fix_job_id: string | null; revert_of: string | null;
+  after_fix: "improved" | "no_change" | "worse" | null; after_fix_value: number | null; after_fix_note: "insufficient_runs" | null; after_fix_at: string | null;
+  created_by: string; created_at: string; updated_at: string;
+}
+export interface FindingNote { id: number; finding_id: string; text: string; actor: string; created_at: string }
+export interface TargetNote { id: number; auditor: AuditorKey; target: string; text: string; actor: string; created_at: string }
+/** v3.42: GET /admin/findings (newest first, at most 200 of each). */
+export interface FindingsResponse {
+  findings: (Finding & { notes: FindingNote[]; fix_job: { id: string; state: JobState; pr_url: string | null; pr_urls: string[] } | null })[];
+  target_notes: TargetNote[];
+}
+/** v3.42: POST /admin/findings/:id/fix. */
+export interface FixRequest {
+  repo: string; related_repos?: string[]; title: string; prompt: string; handoff: string; brief?: string;
+  agent: "ops-builder" | "ui-builder" | "local-builder" | "ui-forge"; tier: "opus" | "sonnet"; mode?: "light" | "critical"; dry_run?: boolean;
+}
+/** v3.42: a sweep report (POST /admin/sweeps returns it, GET /admin/sweeps lists them). */
+export interface SweepReport {
+  id: number; device_id: string; command_id: string | null; dry_run: boolean; freed_count: number | null; freed_mb: number | null;
+  mem_before: number | null; mem_after: number | null; swap_before: number | null; swap_after: number | null; details: Record<string, unknown> | null; created_at: string;
+}
+export interface SweepReportInput {
+  command_id?: string | null; dry_run: boolean; freed_count?: number; freed_mb?: number; mem_before?: number; mem_after?: number; swap_before?: number; swap_after?: number;
+  details?: Record<string, unknown>; /** a person only: the device swept */ device_id?: string;
 }
