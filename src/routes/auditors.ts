@@ -53,19 +53,29 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
 
 const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
 
+interface Stats { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number }
+
 async function auditorList(db: D1Database) {
   const [rows, running] = await db.batch([
-    db.prepare("SELECT * FROM improvement_agents ORDER BY key"),
+    db.prepare(
+      `SELECT a.*,
+         (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.fix_job_id IS NOT NULL) AS fix_jobs_started,
+         (SELECT count(*) FROM findings f JOIN jobs j ON j.id = f.fix_job_id WHERE f.auditor = a.key AND j.state = 'done') AS fix_jobs_merged,
+         (SELECT COALESCE(sum(cost_usd), 0) FROM usage_daily WHERE agent = a.key) AS cost_usd,
+         (SELECT COALESCE(sum(cost_usd), 0) FROM agent_runs WHERE job_id IN (SELECT fix_job_id FROM findings WHERE auditor = a.key)) AS fix_cost_usd,
+         (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.state = 'open') AS findings_open
+       FROM improvement_agents a ORDER BY key`,
+    ),
     db.prepare(`SELECT auditor, min(id) AS id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
   ]);
   const runningBy = new Map((running.results as { auditor: string; id: string }[]).map((r) => [r.auditor, r.id]));
   return {
     kill_switch: await killSwitchOn(db),
-    auditors: (rows.results as unknown as AuditorRow[]).map((a) => ({
+    auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
       current_target: a.current_target, running_job_id: runningBy.get(a.key) ?? null,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
-      stats: { fix_jobs_started: 0, fix_jobs_merged: 0, cost_usd: 0, fix_cost_usd: 0, findings_open: 0 },
+      stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open },
     })),
   };
 }
