@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 const SCRIPT = resolve(__dirname, "install-backup-timer.sh");
 const REPO = resolve(__dirname, "..");
 
-/** A temp HOME, a fake `npx` and a fake `systemctl` that logs its args and knows which units are enabled. */
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "backup-timer-"));
   const bin = join(root, "bin");
@@ -70,6 +69,23 @@ describe("install-backup-timer.sh", () => {
     expect(existsSync(t.units)).toBe(false);
     expect(existsSync(join(t.home, "backups"))).toBe(false);
     expect(logged(t)).not.toContain("enable --now");
+  });
+
+  it("works when started as `bash install-backup-timer.sh` from inside scripts/", () => {
+    const s = setup();
+    const env: Record<string, string | undefined> = { ...process.env, HOME: s.home, PATH: `${s.bin}:/usr/bin:/bin` };
+    delete env.XDG_CONFIG_HOME;
+    const r = spawnSync("bash", ["install-backup-timer.sh"], { env, encoding: "utf8", cwd: __dirname });
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(join(s.units, "ops-hub-backup.service"), "utf8")).toContain(`${REPO}/scripts/backup-local.sh`);
+  });
+
+  it("honours XDG_CONFIG_HOME", () => {
+    const s = setup();
+    const xdg = join(s.root, "xdg");
+    const env = { ...process.env, HOME: s.home, PATH: `${s.bin}:/usr/bin:/bin`, XDG_CONFIG_HOME: xdg };
+    expect(spawnSync("bash", [SCRIPT], { env, encoding: "utf8" }).status).toBe(0);
+    expect(existsSync(join(xdg, "systemd", "user", "ops-hub-backup.timer"))).toBe(true);
   });
 
   it("fails with a clear message when npx is not on the PATH", () => {
