@@ -147,3 +147,71 @@ describe("v3.39 sections marked to start together", () => {
     expect(await marked(p.id)).toEqual(["b"]);
   });
 });
+
+describe("v3.40 jobs of an AUTO project are auto-approved", () => {
+  const waiting = (id: string, agent: string | null = "ops-builder") =>
+    env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', agent = ?, tier = 'sonnet', mode = 'light' WHERE id = ?").bind(agent, id).run();
+  const approvals = async (id: string) =>
+    (await env.DB.prepare("SELECT actor FROM events WHERE type = 'job.approved' AND subject_id = ?").bind(id).all<{ actor: string }>()).results;
+  const autoProject = async (sections: unknown[]) => {
+    const p = await activeProject(sections);
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
+    return p;
+  };
+  const changeJob = async (pid: string, drive?: string) => {
+    const res = await personCall("POST", `/projects/${pid}/jobs`, { title: "Change", prompt: "p", idempotency_key: crypto.randomUUID(), ...(drive ? { drive } : {}) });
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { id: string }).id;
+  };
+
+  it("step 1: approves an awaiting section job of an active AUTO project, with a note and a service:hub event", async () => {
+    const p = await autoProject([sec("a")]);
+    await tick(t0);
+    const [a] = await sectionJobs(p.id);
+    await waiting(a.id);
+    await tick(t0 + 60_000);
+    const got = (await job(a.id)) as Job & { decision_note: string };
+    expect(got.state).toBe("approved");
+    expect(got.decision_note).toBe(`auto-approved: project ${p.id} runs in AUTO drive`);
+    expect(await approvals(a.id)).toEqual([{ actor: "service:hub" }]);
+  });
+
+  it("step 2: leaves PLAN projects, plan-drive change jobs, the planning job, invalid handoffs and standalone jobs alone", async () => {
+    const plan = await activeProject([sec("a")]);
+    await tick(t0);
+    const [planSec] = await sectionJobs(plan.id);
+    await waiting(planSec.id);
+
+    const auto = await autoProject([sec("a")]);
+    const planChange = await changeJob(auto.id, "plan");
+    await waiting(planChange);
+    const planJob = (await getProject(auto.id)).jobs.find((j) => j.project_role === "plan")!;
+    await waiting(planJob.id);
+    await env.DB.prepare("UPDATE jobs SET drive = 'auto' WHERE id = ?").bind(planJob.id).run();
+    await tick(t0 + 1000);
+    const [noAgent] = await sectionJobs(auto.id);
+    await waiting(noAgent.id, null);
+
+    const solo = await personCall("POST", "/jobs", { lane: "work", repo: "o/main", path: ".", title: "Solo", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3", drive: "auto" });
+    expect(solo.status).toBe(201);
+    const soloId = ((await solo.json()) as { id: string }).id;
+    await waiting(soloId);
+
+    await tick(t0 + 60_000);
+    for (const id of [planSec.id, planChange, planJob.id, noAgent.id, soloId]) {
+      expect((await job(id)).state, id).toBe("awaiting_approval");
+      expect(await approvals(id)).toEqual([]);
+    }
+  });
+
+  it("step 2: an auto change job waiting in a PLAN project is approved once the owner sets the project to AUTO", async () => {
+    const p = await activeProject([sec("a")]);
+    const id = await changeJob(p.id, "auto");
+    await waiting(id);
+    await tick(t0);
+    expect((await job(id)).state).toBe("awaiting_approval");
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
+    await tick(t0 + 60_000);
+    expect((await job(id)).state).toBe("approved");
+  });
+});
