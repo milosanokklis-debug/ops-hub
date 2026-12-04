@@ -6,7 +6,7 @@ import { badBody, int, isoTime, oneOf, onlyKeys, str } from "../validate";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-/** v3.40: qa, planner, scribe, auditor and qol join the roles. */
+/** v3.41: qa, planner, scribe, auditor and qol join the roles. */
 export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol"] as const;
 const OUTCOMES = ["done", "error", "killed", "unknown"] as const;
 const COUNTS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "num_turns", "duration_ms"] as const;

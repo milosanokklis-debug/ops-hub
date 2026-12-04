@@ -1,4 +1,4 @@
--- v3.40: telemetry. agent_runs gains `agent` and the roles qa, planner, scribe, auditor and qol. SQLite cannot change a
+-- v3.41: telemetry. agent_runs gains `agent` and the roles qa, planner, scribe, auditor and qol. SQLite cannot change a
 -- CHECK, so agent_runs is rebuilt like in 0024 (no table has an FK to it): copied aside, dropped, created again with
 -- every column and index, filled back in rowid order, and its AUTOINCREMENT counter restored so an id is never reused.
 PRAGMA defer_foreign_keys = true;

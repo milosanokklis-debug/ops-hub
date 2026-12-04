@@ -22,7 +22,7 @@ const run = (branch: string, conclusion: string, action = "completed") => ({
   workflow_run: { name: "CI", head_branch: branch, conclusion, html_url: `https://github.com/milosanokklis-debug/ops-hub/actions/runs/${branch.length}` },
 });
 
-describe("v3.40 workflow_run webhook -> ci_status", () => {
+describe("v3.41 workflow_run webhook -> ci_status", () => {
   it("keeps the last completed run on the default branch; feature branches and other actions change nothing", async () => {
     expect((await hook("workflow_run", run("feature/x", "failure"))).status).toBe(202);
     expect((await hook("workflow_run", run("main", "failure", "requested"))).status).toBe(202);

@@ -1,4 +1,4 @@
-/** v3.40: admin reads (usage totals and hub health) for the owner and hub-lane devices. */
+/** v3.41: admin reads (usage totals and hub health) for the owner and hub-lane devices. */
 import { iso } from "../time";
 import { json } from "../http";
 import { loadHubRepos } from "../hub-repos";
@@ -7,7 +7,7 @@ import { LANES, oneOf } from "../validate";
 import { forbidden } from "./jobs/shared";
 import { TIMERS } from "./devices";
 
-/** v3.40: a person (not a console turn) or a hub-lane device; anyone else gets 403 forbidden. */
+/** v3.41: a person (not a console turn) or a hub-lane device; anyone else gets 403 forbidden. */
 export function assertAdmin(c: Ctx): void {
   const k = c.caller;
   if (k.console || k.turnToken !== undefined) throw forbidden("a console turn cannot read admin routes");

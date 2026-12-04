@@ -19,7 +19,7 @@ const daily = async (day: string) =>
   (await env.DB.prepare("SELECT agent, runs, failures, input_tokens, tokens, cost_usd, num_turns, duration_ms, model, repo, project FROM usage_daily WHERE day = ? ORDER BY agent")
     .bind(day).all()).results;
 
-describe("v3.40 usage_daily rollup", () => {
+describe("v3.41 usage_daily rollup", () => {
   it("keeps a day's totals after its raw runs are pruned, prunes rows past 365 days and records the cron run", async () => {
     const d = await makeDevice("hub");
     await run(d.id, "a1", D + 1 * 3_600_000, { agent: "agent-a", outcome: "done", tokens: 100, cost: 0.5 });

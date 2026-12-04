@@ -6,7 +6,7 @@ const RECENT_MS = 10 * 60_000;
 
 /**
  * Timer: job.renewed events and heartbeats older than 7 days go; each device keeps its latest heartbeat.
- * v3.40: past 10 minutes a device keeps only the newest heartbeat of each 5-minute bucket.
+ * v3.41: past 10 minutes a device keeps only the newest heartbeat of each 5-minute bucket.
  */
 export async function pruneHistory(db: D1Database, nowMs: number): Promise<void> {
   const before = iso(nowMs - KEEP_MS);

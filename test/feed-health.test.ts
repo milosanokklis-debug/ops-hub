@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 
-describe("v3.40 POST /feeds/health", () => {
+describe("v3.41 POST /feeds/health", () => {
   it("upserts one row per device and feed, returns it, and rejects bad input", async () => {
     const d = await makeDevice("personal");
     const r1 = await deviceCall(d, "POST", "/feeds/health", { feed: "scholarships", last_error_at: "2026-11-10T10:00:00Z", last_error: "x".repeat(400), items: 0 });

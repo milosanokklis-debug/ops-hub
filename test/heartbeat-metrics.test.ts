@@ -7,7 +7,7 @@ const hb = (body: unknown, d: Awaited<ReturnType<typeof makeDevice>>) => deviceC
 const NOW = Date.parse("2026-11-10T12:02:30.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 
-describe("v3.40 heartbeat metrics, units and timers", () => {
+describe("v3.41 heartbeat metrics, units and timers", () => {
   it("stores metrics, units and timers; metrics.disk_free_gb fills in for the top-level one", async () => {
     const d = await makeDevice("hub");
     const r = await hb({

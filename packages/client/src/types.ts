@@ -130,10 +130,10 @@ export interface FlagInput { kind: FlagKind; reason: string }
 export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string; pr_urls?: string[] }
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; note?: string }
 
-/** v3.40: PC metrics on a heartbeat; each optional. */
+/** v3.41: PC metrics on a heartbeat; each optional. */
 export interface HeartbeatMetrics { cpu_pct?: number; mem_pct?: number; swap_pct?: number; disk_free_gb?: number; load1?: number }
 export type TimerName = "clean" | "watchdog" | "update" | "sweep";
-/** v3.40: disk_free_gb may come in metrics instead; one of the two is required. */
+/** v3.41: disk_free_gb may come in metrics instead; one of the two is required. */
 export interface HeartbeatInput {
   running_jobs: number | string[];
   disk_free_gb?: number;
@@ -224,14 +224,14 @@ export type UsageWindows = Partial<Record<UsageWindowName, UsageWindow>>;
 export interface UsageWindowsInput { windows: UsageWindows; source: "stream" | "statusline"; observed_at: string }
 export interface DeviceUsage { device_id: string; device_name: string; lane: Lane; windows: UsageWindows; source: "stream" | "statusline"; observed_at: string; updated_at: string }
 
-/** v3.40 adds qa, planner, scribe, auditor and qol. */
+/** v3.41 adds qa, planner, scribe, auditor and qol. */
 export type RunRole = "qualifier" | "builder" | "steven" | "devops" | "console" | "qa" | "planner" | "scribe" | "auditor" | "qol";
 export type RunOutcome = "done" | "error" | "killed" | "unknown";
 /** One agent run. Only these keys are accepted: never a prompt, result text, transcript or path. */
 export interface RunInput {
   run_key: string;
   role: RunRole;
-  /** v3.40: the agent that ran, e.g. `ops-builder`, `qol:scholarships`; a later post without it keeps it */
+  /** v3.41: the agent that ran, e.g. `ops-builder`, `qol:scholarships`; a later post without it keeps it */
   agent?: string | null;
   job_id?: string | null;
   started_at: string;
@@ -254,7 +254,7 @@ export interface AgentRun {
   lane: Lane;
   run_key: string;
   role: RunRole;
-  /** v3.40 */
+  /** v3.41 */
   agent?: string | null;
   job_id: string | null;
   job_title: string | null;
@@ -274,13 +274,13 @@ export interface AgentRun {
   duration_ms: number | null;
   updated_at: string;
 }
-/** v3.40: POST /feeds/health body and row. */
+/** v3.41: POST /feeds/health body and row. */
 export interface FeedHealthInput { feed: string; last_success_at?: string | null; last_error_at?: string | null; last_error?: string | null; items?: number | null }
 export interface FeedHealth { device_id: string; feed: string; last_success_at: string | null; last_error_at: string | null; last_error: string | null; items: number | null; updated_at: string }
 export type UsageBy = "agent" | "role" | "lane" | "repo" | "model" | "project";
 export type UsageRange = "1d" | "7d" | "30d" | "1y";
 export interface UsageSums { runs: number; failures: number; tokens: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; num_turns: number; duration_ms: number }
-/** v3.40: GET /admin/usage. A key of none ('') reads as null. */
+/** v3.41: GET /admin/usage. A key of none ('') reads as null. */
 export interface AdminUsage {
   by: UsageBy;
   range: UsageRange;
@@ -290,7 +290,7 @@ export interface AdminUsage {
   days: { day: string; key: string | null; runs: number; tokens: number; cost_usd: number; failures: number }[];
 }
 export interface MetricsSample { cpu_pct: number | null; mem_pct: number | null; swap_pct: number | null; disk_free_gb: number | null; load1: number | null }
-/** v3.40: GET /admin/health. */
+/** v3.41: GET /admin/health. */
 export interface AdminHealth {
   at: string;
   cron: { last_run_at: string | null };

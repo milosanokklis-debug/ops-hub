@@ -3,7 +3,7 @@ import { deviceCall, makeDevice } from "./helpers";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
-describe("v3.40 POST /runs agent and roles", () => {
+describe("v3.41 POST /runs agent and roles", () => {
   it("stores agent and keeps it when a later post leaves it out", async () => {
     const d = await makeDevice("hub");
     const start = { run_key: "audit-1", role: "auditor", started_at: ago(10) };

@@ -12,7 +12,7 @@ async function seed(dayBack: number, agent: string, lane: string, runs: number, 
   ).bind(day(dayBack), agent, lane, runs, cost).run();
 }
 
-describe("v3.40 GET /admin/usage", () => {
+describe("v3.41 GET /admin/usage", () => {
   it("sums usage_daily over the window by the asked key", async () => {
     await seed(0, "agent-a", "hub", 1, 1);
     await seed(6, "agent-a", "hub", 2, 2);

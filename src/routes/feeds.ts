@@ -1,4 +1,4 @@
-/** v3.40: feed health reported by devices (the qol feeds); never feed content. */
+/** v3.41: feed health reported by devices (the qol feeds); never feed content. */
 import { iso } from "../time";
 import { json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";

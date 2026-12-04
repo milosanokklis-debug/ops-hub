@@ -22,7 +22,7 @@ async function importable(s: string): Promise<void> {
 }
 
 const METRIC_MAX: Record<string, number> = { cpu_pct: 100, mem_pct: 100, swap_pct: 100, disk_free_gb: Infinity, load1: Infinity };
-/** v3.40: the timers a heartbeat may report the last run of. */
+/** v3.41: the timers a heartbeat may report the last run of. */
 export const TIMERS = ["clean", "watchdog", "update", "sweep"];
 
 function obj(v: unknown, name: string): Record<string, unknown> {

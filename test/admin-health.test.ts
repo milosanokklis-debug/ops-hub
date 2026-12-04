@@ -5,7 +5,7 @@ import { consoleCall, consoleTurn } from "./console-helpers";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
-describe("v3.40 GET /admin/health", () => {
+describe("v3.41 GET /admin/health", () => {
   it("returns cron, devices with metrics and history, outbox, feeds, red CI of hub repos and auditor last runs", async () => {
     const d = await makeDevice("hub");
     const quiet = await makeDevice("work");
