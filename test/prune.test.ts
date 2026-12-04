@@ -42,4 +42,16 @@ describe("hourly prune of renew events and heartbeats", () => {
     expect([await exists("heartbeats", q1), await exists("heartbeats", q2)]).toEqual([false, true]);
     expect([await exists("heartbeats", b1), await exists("heartbeats", b2)]).toEqual([false, true]);
   });
+
+  it("AC-4.2 the database still refuses every other event delete", async () => {
+    const now = Date.now();
+    const youngRenew = await event("job.renewed", now - 6 * D);
+    const oldCreated = await event("job.created", now - 30 * D);
+    for (const id of [youngRenew, oldCreated])
+      await expect(env.DB.prepare("DELETE FROM events WHERE id = ?").bind(id).run()).rejects.toThrow(/append-only/);
+    const oldRenew = await event("job.renewed", now - 8 * D);
+    await env.DB.prepare("DELETE FROM events WHERE id = ?").bind(oldRenew).run();
+    expect(await exists("events", oldRenew)).toBe(false);
+    expect(await exists("events", youngRenew)).toBe(true);
+  });
 });
