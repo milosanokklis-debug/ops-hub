@@ -20,7 +20,7 @@ const EARLY_EVERY_MS = 3600_000;
 export async function auditorsLoop(db: D1Database, nowMs: number): Promise<void> {
   if (await killSwitchOn(db)) return;
   const now = iso(nowMs);
-  const { results } = await db.prepare(`SELECT * FROM improvement_agents a WHERE ${DUE}`).bind(now).all<AuditorRow>();
+  const { results } = await db.prepare(`SELECT * FROM improvement_agents a WHERE ${DUE} ORDER BY a.key = 'lane-sweep' DESC, a.key`).bind(now).all<AuditorRow>();
   await earlySweeps(db, nowMs);
   for (const a of results) {
     if (a.key === "lane-sweep") await scheduledSweep(db, a, nowMs);
