@@ -136,6 +136,7 @@ function autoApprove(db: D1Database, projectId: string, jobId: string, at: strin
     db.prepare(`UPDATE jobs SET state = 'approved', attempts = 0, decision_note = ?, updated_at = ?, wtoken = ? WHERE id = ? AND ${AUTO_APPROVABLE}`)
       .bind(`auto-approved: project ${projectId} runs in AUTO drive`, at, token, jobId),
     eventFor(db, "jobs", token, { at, actor: HUB, type: "job.approved" }, JOB_DATA),
+    logChange(db, "jobs", token, { kind: "job", text: `job ${jobId} auto-approved (project AUTO)`, jobId }, HUB, at),
   ];
 }
 
