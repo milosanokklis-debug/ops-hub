@@ -2,7 +2,7 @@ import { eventDirect } from "../events";
 import { json } from "../http";
 import { jsonBody, type Route } from "../router";
 import { fromBase64 } from "../../packages/client/src/sign";
-import { badBody, int, LANES, oneOf, onlyKeys, reqStr } from "../validate";
+import { badBody, int, isoTime, LANES, oneOf, onlyKeys, reqStr } from "../validate";
 
 interface DeviceRow { id: string; name: string; lane: string; public_key: string; created_at: string; hb_at: string | null; hb_running: string | null; hb_disk: number | null }
 
@@ -19,6 +19,44 @@ async function importable(s: string): Promise<void> {
   } catch {
     throw badBody("public_key is not a valid Ed25519 public key");
   }
+}
+
+const METRIC_MAX: Record<string, number> = { cpu_pct: 100, mem_pct: 100, swap_pct: 100, disk_free_gb: Infinity, load1: Infinity };
+/** v3.40: the timers a heartbeat may report the last run of. */
+export const TIMERS = ["clean", "watchdog", "update", "sweep"];
+
+function obj(v: unknown, name: string): Record<string, unknown> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody(`${name} must be an object`);
+  return v as Record<string, unknown>;
+}
+
+function metrics(v: unknown): Record<string, number | null> {
+  const m = v === undefined ? {} : obj(v, "metrics");
+  onlyKeys(m, Object.keys(METRIC_MAX));
+  return Object.fromEntries(Object.entries(METRIC_MAX).map(([k, max]) => {
+    const x = m[k];
+    if (x === undefined) return [k, null];
+    if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || x > max) throw badBody(`metrics.${k} must be a number from 0${max === Infinity ? "" : ` to ${max}`}`);
+    return [k, x];
+  }));
+}
+
+function units(v: unknown): string | null {
+  if (v === undefined) return null;
+  const u = obj(v, "units");
+  if (Object.keys(u).length > 50) throw badBody("units has at most 50 entries");
+  for (const [name, state] of Object.entries(u)) {
+    if (name.length === 0 || name.length > 100) throw badBody("units names must be 1 to 100 chars");
+    reqStr(state, `units.${name}`, 32);
+  }
+  return JSON.stringify(u);
+}
+
+function timers(v: unknown): string | null {
+  if (v === undefined) return null;
+  const t = obj(v, "timers");
+  onlyKeys(t, TIMERS);
+  return JSON.stringify(Object.fromEntries(Object.entries(t).map(([k, at]) => [k, isoTime(at, `timers.${k}`)])));
 }
 
 export const deviceRoutes: Route[] = [
@@ -71,16 +109,19 @@ export const deviceRoutes: Route[] = [
     bases: ["device"],
     handler: async (c) => {
       const b = jsonBody(c);
-      onlyKeys(b, ["running_jobs", "disk_free_gb"]);
+      onlyKeys(b, ["running_jobs", "disk_free_gb", "metrics", "units", "timers"]);
       const rj = b.running_jobs;
       const running = Array.isArray(rj)
         ? rj.map((x) => reqStr(x, "running_jobs[]", 200))
         : int(rj, "running_jobs");
-      if (typeof b.disk_free_gb !== "number" || !Number.isFinite(b.disk_free_gb) || b.disk_free_gb < 0) throw badBody("disk_free_gb must be a number >= 0");
+      const m = metrics(b.metrics);
+      const disk = b.disk_free_gb ?? m.disk_free_gb;
+      if (typeof disk !== "number" || !Number.isFinite(disk) || disk < 0) throw badBody("disk_free_gb (or metrics.disk_free_gb) must be a number >= 0");
       const at = new Date(c.now).toISOString();
-      await c.env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb) VALUES (?, ?, ?, ?)")
-        .bind(c.caller.deviceId, at, JSON.stringify(running), b.disk_free_gb)
-        .run();
+      await c.env.DB.prepare(
+        `INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, swap_pct, load1, units, timers)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(c.caller.deviceId, at, JSON.stringify(running), disk, m.cpu_pct, m.mem_pct, m.swap_pct, m.load1, units(b.units), timers(b.timers)).run();
       return json({ ok: true, at });
     },
   },
