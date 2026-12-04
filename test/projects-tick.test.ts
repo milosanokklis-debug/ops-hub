@@ -108,3 +108,42 @@ describe("v3.27 project ordering loop, overlapping runs", () => {
     expect(await sectionJobs(p.id)).toHaveLength(2);
   });
 });
+
+describe("v3.38 sections marked to start together", () => {
+  const mark = (pid: string, keys: string[]) =>
+    env.DB.prepare("UPDATE project_sections SET start_requested_at = ? WHERE project_id = ? AND key IN (SELECT value FROM json_each(?))")
+      .bind("2026-12-02T11:00:00.000Z", pid, JSON.stringify(keys)).run();
+  const marked = async (pid: string) =>
+    (await env.DB.prepare("SELECT key FROM project_sections WHERE project_id = ? AND start_requested_at IS NOT NULL ORDER BY key").bind(pid).all<{ key: string }>()).results.map((r) => r.key);
+
+  it("step 1: starts every marked ready section beside an active one, and no unmarked one", async () => {
+    const p = await activeProject([sec("a"), sec("b"), sec("c"), sec("d")]);
+    await tick(t0);
+    expect(await sectionJobs(p.id)).toHaveLength(1);
+    await mark(p.id, ["b", "c"]);
+    await tick(t0 + 60_000);
+    await tick(t0 + 120_000);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => s.state)).toEqual(["active", "active", "active", "ready"]);
+    expect(await sectionJobs(p.id)).toHaveLength(3);
+    expect(logged(got, "section b started as job")).toBe(1);
+    expect(logged(got, "section c started as job")).toBe(1);
+    expect(await marked(p.id)).toEqual([]);
+  });
+
+  it("step 1: with nothing marked the tick still starts one ready section", async () => {
+    const p = await activeProject([sec("a"), sec("b"), sec("c")]);
+    await tick(t0);
+    await tick(t0 + 60_000);
+    expect(await sectionJobs(p.id)).toHaveLength(1);
+  });
+
+  it("step 1: a marked section that is blocked waits for its dependency", async () => {
+    const p = await activeProject([sec("a"), sec("b", ["a"])]);
+    await mark(p.id, ["a", "b"]);
+    await tick(t0);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => s.state)).toEqual(["active", "blocked"]);
+    expect(await marked(p.id)).toEqual(["b"]);
+  });
+});
