@@ -35,6 +35,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
 | GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
 | GET /projects | Each row also carries `change_seq`, the seq of the project's last change log entry (0 when none): a poller fetches GET /projects/:id only when it (or `updated_at`, `doc_version` or the section counts) changed. Migration 0022 adds read indexes; hourly, `job.renewed` events and heartbeats older than 7 days are pruned (each device keeps its latest heartbeat; migration 0023 allows only that event delete) | v3.34 |
+| POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id | The `estimate` object takes optional `min_minutes` and `max_minutes` (the Qualifier's build-time range). Old estimates and payloads unchanged | v3.35 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1265,3 +1266,12 @@ stored cursor gets one full read, `GET /jobs/:id?progress_since=0`.
 
 The cursor survives a backup and restore because `job_progress` is append-only (no update or delete): its rowids
 are dense and `wrangler d1 export` writes the rows in rowid order, so a re-import assigns the same numbers.
+
+### v3.35 Estimate minutes range
+
+The `estimate` object (qualify and put-sections) takes two optional keys, `min_minutes` and `max_minutes`: the
+Qualifier's expected build time in whole minutes, 1 to 2880 each, `min_minutes <= max_minutes`. Send both or neither;
+anything else (one alone, a string, a non-integer, 0, over 2880, min above max) is 422 `bad_body`. They are stored
+and returned only when sent, so older estimates stay as they were. A UI computes an ETA from them and never parses
+`reason`. Client 0.17.0: the optional `Estimate.min_minutes` and `Estimate.max_minutes`. The ops-controller
+Qualifier still needs a follow-up to send them with `--estimate`.
