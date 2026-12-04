@@ -1,7 +1,7 @@
 /** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
-import { JOB_DATA, READ_STATE } from "./routes/jobs/shared";
+import { AGENT_SQL, JOB_DATA, READ_STATE } from "./routes/jobs/shared";
 
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
@@ -106,15 +106,37 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<void>
   const { results: projects } = await db.prepare("SELECT id, lane, title, drive FROM projects WHERE state = 'active'").all<{ id: string; lane: string; title: string; drive: string }>();
   if (projects.length === 0) return;
   const all = await loadSections(db, projects.map((p) => p.id));
+  const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
   const at = iso(nowMs);
   for (const p of projects) {
     try {
-      const stmts = projectStep(db, p, all.filter((s) => s.project_id === p.id), at);
+      const stmts = [
+        ...projectStep(db, p, all.filter((s) => s.project_id === p.id), at),
+        ...waiting.filter((j) => j.project_id === p.id).flatMap((j) => autoApprove(db, p.id, j.id, at)),
+      ];
       if (stmts.length) await db.batch(stmts);
     } catch (e) {
       console.error(`projects loop failed on project ${p.id}`, e);
     }
   }
+}
+
+/**
+ * v3.40: a waiting section or change job in AUTO drive of an active AUTO project, with a valid agent, tier and mode
+ * (as POST /jobs/:id/approve requires). Read on `jobs`; the project's current drive counts.
+ */
+const AUTO_APPROVABLE = `flow = 'v3' AND state = 'awaiting_approval' AND project_role IN ('section', 'change') AND drive = 'auto'
+  AND agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')
+  AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto')`;
+
+/** v3.40: approves one job as the hub, only while it is still AUTO_APPROVABLE, so a manual decision in between wins. */
+function autoApprove(db: D1Database, projectId: string, jobId: string, at: string): D1PreparedStatement[] {
+  const token = newToken();
+  return [
+    db.prepare(`UPDATE jobs SET state = 'approved', attempts = 0, decision_note = ?, updated_at = ?, wtoken = ? WHERE id = ? AND ${AUTO_APPROVABLE}`)
+      .bind(`auto-approved: project ${projectId} runs in AUTO drive`, at, token, jobId),
+    eventFor(db, "jobs", token, { at, actor: HUB, type: "job.approved" }, JOB_DATA),
+  ];
 }
 
 export function projectStep(db: D1Database, p: { id: string; lane: string; title: string; drive: string }, rows: SectionRow[], at: string): D1PreparedStatement[] {
