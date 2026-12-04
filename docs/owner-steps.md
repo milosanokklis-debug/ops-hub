@@ -180,15 +180,11 @@ The hub no longer backs itself up (R2 needs a paid subscription). The owner's PC
 `~/backups/ops-hub/ops-hub-<UTC date>.sql.gz` and keeps the newest 14. If it fails it exits non-zero, logs
 `backup failed` to the journal and writes `~/backups/ops-hub/FAILED` (removed by the next success). Nothing reads FAILED yet: check `journalctl --user -u ops-hub-backup` or that file; a Watchdog check on it is a follow-up.
 
-The repo path must have no spaces. The export briefly blocks writes to the database while it runs (a second or two at this size). Install (needs `npx wrangler login` done once as this user, and `npx` on the PATH that systemd --user sees: with nvm, add `Environment=PATH=<dir of npx>:/usr/bin:/bin` to the service):
+The repo path must have no spaces. The export briefly blocks writes to the database while it runs (a second or two at this size). Install (needs `npx wrangler login` done once as this user). `scripts/install-backup-timer.sh` writes both units to `~/.config/systemd/user` with this checkout's path and a PATH that finds `npx` (nvm too), makes `~/backups/ops-hub` and runs `systemctl --user daemon-reload` and `systemctl --user enable --now ops-hub-backup.timer`; a re-run changes nothing, and `--dry-run` prints what it would do. The owner-PC `setup.sh` (ops-controller) runs it in its `hub` step, and `opsctl doctor` reports the timer when it is not enabled.
 ```bash
-cd projects/ops-hub && npm ci
-mkdir -p ~/.config/systemd/user ~/backups/ops-hub
-sed "s|@HUB_DIR@|$PWD|" deploy/systemd/ops-hub-backup.service > ~/.config/systemd/user/ops-hub-backup.service
-cp deploy/systemd/ops-hub-backup.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now ops-hub-backup.timer
-loginctl enable-linger "$USER"        # run even when not logged in
+cd ~/code/ops-hub && npm ci
+scripts/install-backup-timer.sh
+loginctl enable-linger "$USER"        # run even when not logged in (sudo loginctl enable-linger "$USER" if it asks)
 systemctl --user start ops-hub-backup.service && ls -l ~/backups/ops-hub   # test now
 systemctl --user list-timers ops-hub-backup.timer                          # next run 03:30
 ```
