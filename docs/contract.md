@@ -36,6 +36,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
 | GET /projects | Each row also carries `change_seq`, the seq of the project's last change log entry (0 when none): a poller fetches GET /projects/:id only when it (or `updated_at`, `doc_version` or the section counts) changed. Migration 0022 adds read indexes; hourly, `job.renewed` events and heartbeats older than 7 days are pruned (each device keeps its latest heartbeat; migration 0023 allows only that event delete) | v3.34 |
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id | The `estimate` object takes optional `min_minutes` and `max_minutes` (the Qualifier's build-time range). Old estimates and payloads unchanged | v3.35 |
+| POST /console/projects, GET /console/projects | Lane console: start a project in the console's lane and list its projects; see v3.36 | v3.36 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -794,6 +795,8 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/jobs/:id/flags | yes | {kind, reason} | As POST /jobs/:id/flags |
 | POST /console/jobs/:id/flags/:kind/clear | yes | {} | Clears any flag kind, `helpmee` included |
 | POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the effects of a person's answer (v3.5). A question of another job is 404 |
+| GET /console/projects?state= | yes | | As GET /projects: only the console's lane (`?lane=` of the other lane: 403 `wrong_lane`) |
+| POST /console/projects | yes | ProjectInput | As POST /projects: a project in PLAN drive with its planning job, `created_by` `console:<lane>` (another lane: 403 `wrong_lane`) |
 
 Turn token:
 - The hub issues it on claim: 32 random bytes, base64url. It stores only a SHA-256 of it. It is bound to the lane,
@@ -1275,3 +1278,11 @@ anything else (one alone, a string, a non-integer, 0, over 2880, min above max) 
 and returned only when sent, so older estimates stay as they were. A UI computes an ETA from them and never parses
 `reason`. Client 0.17.0: the optional `Estimate.min_minutes` and `Estimate.max_minutes`. The ops-controller
 Qualifier still needs a follow-up to send them with `--estimate`.
+
+### v3.36 Console projects
+
+`POST /console/projects` and `GET /console/projects` run the project routes `POST /projects` and `GET /projects` as the
+console (actor `console:<lane>`, the turn's lane), so a lane console starts and lists projects like the Projects view.
+Same turn token rules as the other console job routes: no live token 401 `bad_turn_token`, a stopping turn 409
+`bad_state`, any turn kind. Nothing else of projects is reachable from the console. Client: `consoleTurn(t).createProject`
+and `.listProjects`.

@@ -77,7 +77,7 @@ function projectRepos(v: unknown): string[] {
 }
 
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
-async function create(c: Ctx): Promise<Response> {
+export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key"]);
   const lane = oneOf(b.lane, "lane", LANES);
@@ -109,7 +109,7 @@ async function create(c: Ctx): Promise<Response> {
 }
 
 /** GET /projects: summaries with section counts by derived state, newest update first; v3.34 `change_seq` is the last change log seq (0 when none). */
-async function list(c: Ctx): Promise<Response> {
+export async function listProjects(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["lane", "state"]);
   const lane = readLane(c);
@@ -353,8 +353,8 @@ async function get(c: Ctx): Promise<Response> {
 }
 
 export const projectRoutes: Route[] = [
-  { method: "POST", pattern: /^\/projects$/, bases: ["device", "person"], handler: create },
-  { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: list },
+  { method: "POST", pattern: /^\/projects$/, bases: ["device", "person"], handler: createProject },
+  { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: listProjects },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },

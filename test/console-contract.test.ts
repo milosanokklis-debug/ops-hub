@@ -16,7 +16,7 @@ describe("contract v3.16 lane console", () => {
       "GET /console/pending", "POST /console/claim", "POST /console/messages", "POST /console/state", "POST /console/finish", "POST /console/renew",
       "GET /console/jobs", "GET /console/jobs/:id", "POST /console/jobs", "POST /console/jobs/:id/submit", "POST /console/jobs/:id/approve",
       "POST /console/jobs/:id/reject", "POST /console/jobs/:id/cancel", "POST /console/jobs/:id/flags", "POST /console/jobs/:id/flags/:kind/clear",
-      "POST /console/jobs/:id/questions/:qid/answer"])
+      "POST /console/jobs/:id/questions/:qid/answer", "POST /console/projects", "GET /console/projects"])
       expect(s, r).toMatch(new RegExp(`^\\| ${r.replace(/[/:]/g, (m) => `\\${m}`)}(\\?[^ ]*)? \\|`, "m"));
   });
 
