@@ -1,3 +1,4 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
@@ -75,5 +76,29 @@ describe("auditor registry (v3.42)", () => {
     expect(a.selftest.details).toEqual({ step: "dry run", error: "boom" });
     expect(a.selftest.at).not.toBeNull();
     expect((await deviceCall(await makeDevice("work"), "POST", "/admin/auditors/lane-sweep/selftest", { passed: true })).status).toBe(403);
+  });
+
+  it("counts per-auditor stats: fix jobs started and merged, usage cost, fix-job cost and open findings", async () => {
+    const db = env.DB;
+    const at = "2026-12-01T10:00:00.000Z";
+    const d = await makeDevice("hub");
+    const job = (id: string, state: string) => db.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow)
+      VALUES (?, 'hub', 'milosanokklis-debug/ops-hub', '.', 't', 'p', ?, ?, ?, ?, 'v3')`).bind(id, id, state, at, at);
+    const finding = (id: string, auditor: string, state: string, fix: string | null) => db.prepare(`INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, state, fix_job_id, created_by, created_at, updated_at)
+      VALUES (?, ?, 't', 'k', ?, 's', ?, ?, 'person:o', ?, ?)`).bind(id, auditor, id, state, fix, at, at);
+    const usage = (day: string, agent: string, role: string, cost: number) =>
+      db.prepare("INSERT INTO usage_daily (day, agent, role, lane, cost_usd) VALUES (?, ?, ?, 'hub', ?)").bind(day, agent, role, cost);
+    const run = (key: string, jobId: string, cost: number) =>
+      db.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, agent, job_id, started_at, cost_usd, updated_at) VALUES (?, 'hub', ?, 'builder', 'ops-builder', ?, ?, ?, ?)")
+        .bind(d.id, key, jobId, at, cost, at);
+    await db.batch([
+      job("stat-j1", "done"), job("stat-j2", "building"), job("stat-j3", "done"),
+      finding("stat-f1", "agent-audit", "fixed", "stat-j1"), finding("stat-f2", "agent-audit", "fixing", "stat-j2"),
+      finding("stat-f3", "agent-audit", "open", null), finding("stat-f4", "hub-audit", "fixed", "stat-j3"),
+      usage("2026-11-01", "agent-audit", "auditor", 1.5), usage("2026-12-01", "agent-audit", "auditor", 2.0), usage("2026-12-01", "hub-audit", "auditor", 9),
+      run("s1", "stat-j1", 0.25), run("s2", "stat-j2", 0.5), run("s3", "stat-j3", 7),
+    ]);
+    expect((await one("agent-audit")).stats).toEqual({ fix_jobs_started: 2, fix_jobs_merged: 1, cost_usd: 3.5, fix_cost_usd: 0.75, findings_open: 1 });
+    expect((await one("hub-audit")).stats).toEqual({ fix_jobs_started: 1, fix_jobs_merged: 1, cost_usd: 9, fix_cost_usd: 7, findings_open: 0 });
   });
 });
