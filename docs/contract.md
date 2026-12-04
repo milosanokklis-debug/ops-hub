@@ -38,6 +38,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id | The `estimate` object takes optional `min_minutes` and `max_minutes` (the Qualifier's build-time range). Old estimates and payloads unchanged | v3.35 |
 | POST /console/projects, GET /console/projects | Lane console: start a project in the console's lane and list its projects; see v3.36 | v3.36 |
 | GET /projects | Each row also carries `estimate` (the latest planning job's, or null) and `remaining: {open_jobs, sized_jobs, min_minutes, max_minutes}`; see v3.37 | v3.37 |
+| all lane fields and `lane` params | New lane value `hub` next to `personal` and `work`; `/consoles/hub` and a hub console; hub permission settings. Migration 0024. Personal and work unchanged; see v3.38 | v3.38 |
+| GET, PATCH /settings/hub-repos; hub-lane POST /jobs, /console/jobs, /queue/:id/qualify, /projects, /console/projects, /projects/:id/jobs, /proposals, PUT /projects/:id/sections | New person-only hub repo allowlist; on the hub lane a repo outside it is 403 `not_hub_repo`; see v3.38 | v3.38 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1297,3 +1299,29 @@ Each GET /projects row adds two keys, so a list can show a project's time left w
   `min_minutes`/`max_minutes` (v3.35); the minutes are the sums over those. All 0 when there is no open job.
 The hub reads them in one grouped query for the listed projects. Nothing else changes. A client must treat both keys as
 optional (an older hub sends neither). Client: optional `ProjectSummary.estimate` and `ProjectSummary.remaining`.
+
+### v3.38 Hub lane and hub repos
+
+A third lane, `hub`, for work on the setup's own repos. Every `lane` field, `?lane=` filter and `{lane}` command target
+also takes `hub`; anything else is still 422. Personal and work behave exactly as before.
+- Migration 0024 rebuilds the 13 tables with a lane CHECK (and their FK children) so the CHECK allows `hub`; every row,
+  column, index, FK and trigger is kept, and a `consoles` row `hub` is added. `/consoles/hub/*` work like the other
+  lanes' console routes. An older Worker keeps working on the migrated database (only CHECKs widen).
+- Settings (PUT /settings, person): `device_answer_hub` (default false), `device_self_approve_hub` (default false) and
+  `project_usage_cap_pct_hub` (0..100, default 50), the hub versions of the work-lane keys. GET /settings for a device
+  shows only its own lane's permission switches: a hub device sees the `_hub` ones, never the personal or work ones.
+- Push tokens and notifications stay personal: a hub device gets 403 `wrong_lane` there, like a work device.
+- `GET /settings/hub-repos` and `PATCH /settings/hub-repos` (person only; a device gets 404): `{repos: [owner/name, ...]}`.
+  PATCH replaces the whole list: 1 to 50 entries, each `owner/name` or a GitHub URL (normalised), deduped
+  case-insensitively; anything else is 422. It logs event `settings.hub_repos` and returns `{repos}`. Default:
+  `milosanokklis-debug/ops-controller`, `milosanokklis-debug/ops-hub`, `milosanokklis-debug/ops-pc-agents`,
+  `milosanokklis-debug/personal-planner`. The list is stored apart from Settings, so GET /settings does not show it.
+- `not_hub_repo`: on the hub lane, for every caller (person, device, console), a repo outside hub_repos (compared
+  case-insensitively) is 403 `{error: "not_hub_repo", detail}`, the detail naming the first such repo, before anything
+  is written. It covers: `repo` and `related_repos` of POST /jobs and POST /console/jobs; `related_repos` of
+  POST /queue/:id/qualify on a hub job; `repos` of POST /projects and POST /console/projects; each section's `repo`
+  and `related_repos` on PUT /projects/:id/sections of a hub project; `repo` and `related_repos` of
+  POST /projects/:id/jobs on a hub project; and `detail.repo` and `detail.related_repos` of a hub POST /proposals
+  (when present; a bad name there is 422). Personal and work are never checked.
+- The MCP server stays personal and work only.
+Client: `Lane` includes `hub`; `Settings` has the three optional `_hub` keys; new type `HubRepos`.
