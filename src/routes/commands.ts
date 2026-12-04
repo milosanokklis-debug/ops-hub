@@ -43,7 +43,7 @@ function since(url: URL): string {
   return s === null ? "" : isoTime(s, "since");
 }
 
-const BAD_TARGET = `devices must be "all", {lane: "personal" | "work"} or a list of 1 to ${LIST_CAP} device ids`;
+const BAD_TARGET = `devices must be "all", {lane: "personal" | "work" | "hub"} or a list of 1 to ${LIST_CAP} device ids`;
 
 /** v3.13: the device ids a command goes to: "all", every device of { lane }, or a list of known ids (422 otherwise). */
 export async function resolveTargets(db: D1Database, devices: unknown): Promise<string[]> {

@@ -2,7 +2,7 @@ import { HttpError } from "./http";
 
 export const badBody = (detail: string) => new HttpError(422, "bad_body", detail);
 
-export const LANES = ["personal", "work"] as const;
+export const LANES = ["personal", "work", "hub"] as const;
 
 export function str(v: unknown, name: string, o: { optional?: boolean; nullable?: boolean; max?: number } = {}): string | null | undefined {
   if (v === undefined && o.optional) return undefined;

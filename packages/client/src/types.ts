@@ -1,5 +1,5 @@
 /** Objects of the ops-hub Shared contract v1. */
-export type Lane = "personal" | "work";
+export type Lane = "personal" | "work" | "hub";
 export type TaskSource = "canvas" | "gmail" | "scholarship" | "manual";
 export type TaskKind = "homework" | "email" | "application" | "personal";
 export type TaskStatus = "open" | "in_progress" | "done" | "dropped";

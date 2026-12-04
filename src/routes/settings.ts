@@ -8,9 +8,9 @@ import { badBody, bool, int, LANES, oneOf, onlyKeys, reqStr, str } from "../vali
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
-/** Push tokens and notifications are personal: a work-lane device may not touch them. */
+/** Push tokens and notifications are personal: a work-lane or (v3.38) hub-lane device may not touch them. */
 export function personalOnly(c: Ctx): void {
-  if (c.caller.lane === "work") throw new HttpError(403, "wrong_lane", "push and notifications are personal-lane only");
+  if (c.caller.lane && c.caller.lane !== "personal") throw new HttpError(403, "wrong_lane", "push and notifications are personal-lane only");
 }
 
 /** True while `lane` is near_limit and the flag has not expired. */
