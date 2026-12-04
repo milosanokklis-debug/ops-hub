@@ -1,10 +1,11 @@
 /** v3.42: the auditors' backend: registry and kill switch, self-tests, findings, fix jobs and sweep reports. */
 import { iso } from "../time";
-import { eventFor } from "../events";
+import { eventFor, newToken } from "../events";
+import { assertHubRepos } from "../hub-repos";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { badBody, bool, oneOf, onlyKeys, reqStr } from "../validate";
-import { forbidden, JOB_DATA, READ_STATE } from "./jobs/shared";
+import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
 export const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
@@ -287,6 +288,52 @@ async function postTargetNote(c: Ctx): Promise<Response> {
   return json(row, 201);
 }
 
+/** v3.42: a fix job for a finding: validated like qualify, then created approved in AUTO drive on the hub lane. */
+async function postFix(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const b = jsonBody(c);
+  onlyKeys(b, ["repo", "related_repos", "title", "prompt", "handoff", "brief", "agent", "tier", "mode", "dry_run"]);
+  const repo = repoName(b.repo, "repo");
+  const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
+  const title = reqStr(b.title, "title", 1000);
+  const j = {
+    repo, related, title,
+    prompt: reqStr(b.prompt, "prompt", 100_000),
+    handoff: reqStr(b.handoff, "handoff", 100_000),
+    brief: (str(b.brief, "brief", { optional: true, max: 2000 }) as string | undefined) ?? title.slice(0, 2000),
+    agent: oneOf(b.agent, "agent", AGENTS),
+    tier: oneOf(b.tier, "tier", ["opus", "sonnet"] as const),
+    mode: b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES),
+  };
+  const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
+  const db = c.env.DB;
+  const [id] = c.params;
+  const f = await db.prepare(`SELECT f.id, f.fix_job_id, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
+  if (!f) throw notFound("no such finding");
+  await assertHubRepos(db, "hub", [repo, ...related]);
+  if (f.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
+  const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();
+  const key = `finding:${id}:fix:${tries!.n + 1}`;
+  const now = iso(c.now);
+  if (dry) {
+    return json({ dry_run: true, job: {
+      lane: "hub", flow: "v3", state: "approved", drive: "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
+      created_by: c.caller.actor, idempotency_key: key, auditor: null,
+    } });
+  }
+  const token = newToken();
+  const jobId = crypto.randomUUID();
+  await db.batch([
+    ...approvedJobInsert(db, { id: jobId, ...j, auditor: null, key, actor: c.caller.actor, at: now, token },
+      `EXISTS (SELECT 1 FROM findings f WHERE f.id = ? AND NOT ${FIX_HELD})`, [id]),
+    db.prepare("UPDATE findings SET fix_job_id = ?, state = 'fixing', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)")
+      .bind(jobId, now, id, token),
+  ]);
+  const row = await db.prepare("SELECT * FROM findings WHERE id = ?").bind(id).first<FindingRow>();
+  if (row!.fix_job_id !== jobId) throw duplicate(`finding ${id} already has fix job ${row!.fix_job_id}`);
+  return json({ finding: findingOf(row!), job: await oneJob(db, jobId) }, 201);
+}
+
 const BOTH = ["device", "person"] as const;
 
 export const auditorRoutes: Route[] = [
@@ -299,5 +346,6 @@ export const auditorRoutes: Route[] = [
   { method: "POST", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: postFinding },
   { method: "GET", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: listFindings },
   { method: "POST", pattern: /^\/admin\/findings\/([^/]+)\/notes$/, bases: [...BOTH], handler: postNote },
+  { method: "POST", pattern: /^\/admin\/findings\/([^/]+)\/fix$/, bases: [...BOTH], handler: postFix },
   { method: "POST", pattern: /^\/admin\/target-notes$/, bases: [...BOTH], handler: postTargetNote },
 ];
