@@ -3,7 +3,7 @@ import { iso } from "../time";
 import { eventFor } from "../events";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { badBody, bool, oneOf, onlyKeys } from "../validate";
+import { badBody, bool, oneOf, onlyKeys, reqStr } from "../validate";
 import { forbidden, JOB_DATA } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
@@ -123,6 +123,60 @@ async function selftest(c: Ctx): Promise<Response> {
   return oneAuditor(db, key);
 }
 
+const SWEEP_NUMS = ["freed_count", "freed_mb", "mem_before", "mem_after", "swap_before", "swap_after"] as const;
+
+function optNum(v: unknown, name: string): number | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw badBody(`${name} must be a number >= 0`);
+  return v;
+}
+
+function optObject(v: unknown, name: string): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) throw badBody(`${name} must be an object`);
+  return JSON.stringify(v);
+}
+
+/**
+ * v3.42: a sweep report from a device of any lane (its own) or the owner (naming device_id). A report naming its
+ * running sweep command also finishes that command, with the report as its result.
+ */
+async function postSweep(c: Ctx): Promise<Response> {
+  const k = c.caller;
+  if (k.console || k.turnToken !== undefined) throw forbidden("a console turn cannot report a sweep");
+  const b = jsonBody(c);
+  onlyKeys(b, ["command_id", "dry_run", ...SWEEP_NUMS, "details", ...(k.kind === "person" ? ["device_id"] : [])]);
+  const device = k.deviceId ?? reqStr(b.device_id, "device_id", 200);
+  const command = b.command_id === undefined || b.command_id === null ? null : reqStr(b.command_id, "command_id", 200);
+  const dry = bool(b.dry_run, "dry_run");
+  const nums = SWEEP_NUMS.map((n) => optNum(b[n], n));
+  const details = optObject(b.details, "details");
+  const db = c.env.DB;
+  if (!(await db.prepare("SELECT 1 FROM devices WHERE id = ?").bind(device).first())) throw notFound(`no device ${device}`);
+  const now = iso(c.now);
+  const [ins] = await db.batch([
+    db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+      .bind(device, command, Number(dry), ...nums, details, now),
+    db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'sweep' AND state = 'running'")
+      .bind(now, JSON.stringify({ sweep: true, dry_run: dry }), command, device),
+  ]);
+  const id = (ins.results[0] as { id: number }).id;
+  return json(sweepOf((await db.prepare("SELECT * FROM sweeps WHERE id = ?").bind(id).first<SweepRow>())!), 201);
+}
+
+interface SweepRow { dry_run: number; details: string | null }
+const sweepOf = (r: SweepRow) => ({ ...r, dry_run: r.dry_run === 1, details: parse(r.details) });
+
+async function listSweeps(c: Ctx): Promise<Response> {
+  assertAdmin(c);
+  const q = c.url.searchParams;
+  const limit = q.has("limit") ? Number(q.get("limit")) : 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw badBody("limit must be an integer from 1 to 200");
+  const { results } = await c.env.DB.prepare("SELECT * FROM sweeps WHERE ?1 IS NULL OR device_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2")
+    .bind(q.get("device"), limit).all<SweepRow>();
+  return json({ sweeps: results.map(sweepOf) });
+}
+
 const BOTH = ["device", "person"] as const;
 
 export const auditorRoutes: Route[] = [
@@ -130,4 +184,6 @@ export const auditorRoutes: Route[] = [
   { method: "PATCH", pattern: /^\/admin\/auditors$/, bases: [...BOTH], handler: patchAll },
   { method: "PATCH", pattern: /^\/admin\/auditors\/([^/]+)$/, bases: [...BOTH], handler: patchOne },
   { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/selftest$/, bases: [...BOTH], handler: selftest },
+  { method: "POST", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: postSweep },
+  { method: "GET", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: listSweeps },
 ];

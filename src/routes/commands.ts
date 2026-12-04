@@ -79,7 +79,7 @@ export const commandRoutes: Route[] = [
     handler: async (c) => {
       const b = jsonBody(c);
       onlyKeys(b, ["kind", "devices"]);
-      const kind = oneOf(b.kind, "kind", ["update"]);
+      const kind = oneOf(b.kind, "kind", ["update", "sweep"]);
       const db = c.env.DB;
       const ids = await resolveTargets(db, b.devices);
       if (!ids.length) return json([]);
