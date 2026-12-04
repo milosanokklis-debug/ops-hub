@@ -146,21 +146,31 @@ export async function qualify(c: Ctx): Promise<Response> {
 
 const BUCKETS = ["S", "M", "L", "XL"] as const;
 
-/** v3.32: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}. */
+/** v3.32: {bucket, reason (one line), basis_job_ids (0..10 ids), low_confidence}; v3.35: optional min_minutes + max_minutes. */
 export function estimateBody(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("estimate must be an object");
   const e = v as Record<string, unknown>;
-  onlyKeys(e, ["bucket", "reason", "basis_job_ids", "low_confidence"]);
+  onlyKeys(e, ["bucket", "reason", "basis_job_ids", "low_confidence", "min_minutes", "max_minutes"]);
   const reason = reqStr(e.reason, "estimate.reason", 300);
   if (/[\r\n]/.test(reason)) throw badBody("estimate.reason must be one line");
   const ids = e.basis_job_ids;
   if (!Array.isArray(ids) || ids.length > 10) throw badBody("estimate.basis_job_ids must be an array of at most 10 job ids");
+  if ((e.min_minutes === undefined) !== (e.max_minutes === undefined)) throw badBody("estimate.min_minutes and estimate.max_minutes go together");
+  const range = e.min_minutes === undefined ? {} : { min_minutes: minutes(e.min_minutes, "estimate.min_minutes"), max_minutes: minutes(e.max_minutes, "estimate.max_minutes") };
+  if (range.min_minutes !== undefined && range.min_minutes > range.max_minutes!) throw badBody("estimate.min_minutes must be <= estimate.max_minutes");
   return {
     bucket: oneOf(e.bucket, "estimate.bucket", BUCKETS),
     reason,
     basis_job_ids: ids.map((id) => reqStr(id, "estimate.basis_job_ids", 100)),
     low_confidence: bool(e.low_confidence, "estimate.low_confidence"),
+    ...range,
   };
+}
+
+function minutes(v: unknown, name: string): number {
+  const n = int(v, name, 1);
+  if (n > 2880) throw badBody(`${name} must be at most 2880`);
+  return n;
 }
 
 export function progress(c: Ctx): Promise<Response> {
