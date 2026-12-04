@@ -34,7 +34,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | all /v1 routes | Optional `X-Owner-Access-Jwt` from an allowlisted service token: the owner's verified Access JWT makes the actor `person:<email>` instead of `service:<name>`. Access rights unchanged | v3.29 |
 | POST /queue/:id/qualify, PUT /projects/:id/sections, GET /jobs, GET /jobs/:id, GET /projects/:id; new GET /jobs/history | Optional `estimate` on qualify (stored null when missing) and on put-sections (stored on the planning job); jobs (full and summary) and projects carry it; new read-only history of done jobs for sizing. Migration 0021 | v3.32 |
 | GET /jobs, GET /jobs/:id | Optional `progress_since=<n>`: only the progress entries after that cursor, each with `seq`, and `progress_cursor` per v3 job. Without it unchanged | v3.33 |
-| GET /projects | Each row also carries `change_seq`, the seq of the project's last change log entry (0 when none): a poller fetches GET /projects/:id only when it (or `updated_at`, `doc_version` or the section counts) changed. Migration 0022 adds read indexes | v3.34 |
+| GET /projects | Each row also carries `change_seq`, the seq of the project's last change log entry (0 when none): a poller fetches GET /projects/:id only when it (or `updated_at`, `doc_version` or the section counts) changed. Migration 0022 adds read indexes; hourly, `job.renewed` events and heartbeats older than 7 days are pruned (each device keeps its latest heartbeat; migration 0023 allows only that event delete) | v3.34 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -126,7 +126,8 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 
 Question: id, job_id, text, answer (null until answered), asked_at, answered_at.
 
-Event: id (integer, increasing), at, actor, type, subject_id, data. Append-only. Every write to a task, job, question,
+Event: id (integer, increasing), at, actor, type, subject_id, data. Append-only, except `job.renewed` rows older than
+7 days, pruned hourly (v3.34, migration 0023; the database refuses every other delete). Every write to a task, job, question,
 proposal, setting or notification adds one. Actors: `device:<id>`, `person:<email>`, `service:<name>`, `hub`,
 `github`, `link`, `mcp:<lane>`. A service token that forwards the owner's verified Access JWT in
 `X-Owner-Access-Jwt` acts as `person:<email>` (v3.29).
