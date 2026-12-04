@@ -39,6 +39,42 @@ describe("job estimate (v3.32)", () => {
     expect(((await (await deviceCall(d, "GET", `/jobs/${id}`)).json()) as { estimate: unknown }).estimate).toEqual(ESTIMATE);
   });
 
+  it("optional min_minutes/max_minutes are stored and returned everywhere; without them the object is unchanged", async () => {
+    const d = await makeDevice("work");
+    const withRange = { ...ESTIMATE, min_minutes: 15, max_minutes: 30 };
+    const id = await held(d);
+    const r = await qualify(d, id, { ...QUALIFY, estimate: withRange });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { estimate: unknown }).estimate).toEqual(withRange);
+    expect((await listed(d, id)).estimate).toEqual(withRange);
+    expect((await listed(d, id, "?fields=summary")).estimate).toEqual(withRange);
+    expect(((await (await deviceCall(d, "GET", `/jobs/${id}`)).json()) as { estimate: unknown }).estimate).toEqual(withRange);
+    const id2 = await held(d);
+    expect((await qualify(d, id2, { ...QUALIFY, estimate: ESTIMATE })).status).toBe(200);
+    const row = await env.DB.prepare("SELECT estimate FROM jobs WHERE id = ?").bind(id2).first<{ estimate: string }>();
+    expect(JSON.parse(row!.estimate)).toEqual(ESTIMATE);
+    expect(row!.estimate).not.toContain("minutes");
+  });
+
+  it("min_minutes/max_minutes: wrong pairs and values are 422 bad_body", async () => {
+    const d = await makeDevice("work");
+    const id = await held(d);
+    const bad = [
+      { min_minutes: 30, max_minutes: 15 },
+      { min_minutes: 15 },
+      { max_minutes: 30 },
+      { min_minutes: 0, max_minutes: 30 },
+      { min_minutes: "15", max_minutes: 30 },
+      { min_minutes: 1.5, max_minutes: 30 },
+      { min_minutes: 15, max_minutes: 2881 },
+    ];
+    for (const range of bad) {
+      const r = await qualify(d, id, { ...QUALIFY, estimate: { ...ESTIMATE, ...range } });
+      expect(r.status, JSON.stringify(range)).toBe(422);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_body");
+    }
+  });
+
   it("a qualify without an estimate still works and stores null", async () => {
     const d = await makeDevice("work");
     const id = await held(d);
