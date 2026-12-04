@@ -5,7 +5,7 @@ import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
 import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
-import { badBody, bool, int, LANES, oneOf, onlyKeys, repoName, reqStr, str } from "../validate";
+import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
@@ -39,13 +39,7 @@ async function putSettings(c: Ctx): Promise<Response> {
 async function patchHubRepos(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["repos"]);
-  const v = b.repos;
-  if (!Array.isArray(v) || v.length === 0 || v.length > MAX_HUB_REPOS) throw badBody(`repos must be an array of 1 to ${MAX_HUB_REPOS} owner/name`);
-  const repos: string[] = [];
-  for (const item of v) {
-    const r = repoName(item, "repos");
-    if (!repos.some((o) => o.toLowerCase() === r.toLowerCase())) repos.push(r);
-  }
+  const repos = repoList(b.repos, MAX_HUB_REPOS);
   const db = c.env.DB;
   await db.batch([
     db.prepare("INSERT INTO kv (key, value) VALUES ('hub_repos', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(repos)),

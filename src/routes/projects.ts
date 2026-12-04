@@ -6,7 +6,7 @@ import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
-import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
 import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
@@ -68,16 +68,6 @@ async function full(db: D1Database, p: ProjectRow) {
   };
 }
 
-function projectRepos(v: unknown): string[] {
-  if (!Array.isArray(v) || v.length < 1 || v.length > MAX_REPOS) throw badBody(`repos must be an array of 1 to ${MAX_REPOS} owner/name`);
-  const out: string[] = [];
-  for (const item of v) {
-    const r = repoName(item, "repos");
-    if (!out.some((o) => o.toLowerCase() === r.toLowerCase())) out.push(r);
-  }
-  return out;
-}
-
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -85,7 +75,7 @@ export async function createProject(c: Ctx): Promise<Response> {
   const lane = oneOf(b.lane, "lane", LANES);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
-  const repos = projectRepos(b.repos);
+  const repos = repoList(b.repos, MAX_REPOS);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
