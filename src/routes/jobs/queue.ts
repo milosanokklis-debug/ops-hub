@@ -22,8 +22,7 @@ export async function claim(c: Ctx): Promise<Response> {
   // v3.3: no stage is the v1 claim (ready jobs only); qualifying keeps its state; approved moves to building.
   // A held qualifying job has a holder. A v1 ready claim keeps one-job-per-repo-and-path. An approved claim
   // (hub-parallel-builds) skips only a job whose branch another running job on the same repo uses; the per-repo cap
-  // is the device's.
-  // v3.42: the audit stage takes an approved audit job (auditor set) into building; audit jobs are hub-lane only.
+  // is the device's. v3.42: the audit stage takes an approved audit job (auditor set) into building.
   const from = stage === "audit" ? "approved" : stage ?? "ready";
   const to = stage === "qualifying" ? "qualifying" : stage === "approved" || stage === "audit" ? "building" : "claimed";
   const pick = stage === "qualifying"

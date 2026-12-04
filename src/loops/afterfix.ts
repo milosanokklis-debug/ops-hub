@@ -1,13 +1,15 @@
 /**
  * v3.42: the after-fix check (minute loop). For each finding whose fix job is done and that has a metric and a
- * baseline, the mean of the metric over the first RUNS ended agent_runs started after the merge decides improved,
- * no_change or worse (lower is better). Worse files one revert finding.
+ * baseline, the mean of the metric over the first RUNS ended agent_runs with a value, started after the merge, decides
+ * improved, no_change or worse (lower is better). Worse files one revert finding.
  */
 import { iso } from "../time";
 
 const RUNS = 20;
 /** improved at or below baseline * (1 - THRESHOLD), worse at or above baseline * (1 + THRESHOLD). */
-export const THRESHOLD = 0.1;
+const THRESHOLD = 0.1;
+/** Float slack, so 3.3 against baseline 3 counts as +10%. */
+const EPS = 1e-9;
 /** Raw agent_runs are pruned after 30 days: a check still short of RUNS by then ends as no_change. */
 const GIVE_UP_MS = 30 * 86_400_000;
 const HUB = "service:hub";
@@ -24,10 +26,11 @@ const METRIC_SQL: Record<string, string> = {
 interface Candidate { id: string; auditor: string; target: string; metric: string; baseline: number; job_id: string; pr_url: string | null; merged_at: string }
 interface Metric { name: string; agent?: string; repo?: string; role?: string }
 
-export function classify(value: number, baseline: number): "improved" | "no_change" | "worse" {
+function classify(value: number, baseline: number): "improved" | "no_change" | "worse" {
   if (baseline === 0) return value > 0 ? "worse" : "no_change";
-  if (value <= baseline * (1 - THRESHOLD)) return "improved";
-  if (value >= baseline * (1 + THRESHOLD)) return "worse";
+  const ratio = value / baseline;
+  if (ratio <= 1 - THRESHOLD + EPS) return "improved";
+  if (ratio >= 1 + THRESHOLD - EPS) return "worse";
   return "no_change";
 }
 
@@ -46,7 +49,7 @@ async function check(db: D1Database, f: Candidate, nowMs: number): Promise<void>
   const r = await db.prepare(
     `SELECT count(*) AS n, avg(v) AS value FROM (
        SELECT ${METRIC_SQL[m.name]} AS v FROM agent_runs
-       WHERE started_at > ?1 AND ended_at IS NOT NULL AND (?2 IS NULL OR agent = ?2) AND (?3 IS NULL OR repo = ?3) AND (?4 IS NULL OR role = ?4)
+       WHERE started_at > ?1 AND ended_at IS NOT NULL AND v IS NOT NULL AND (?2 IS NULL OR agent = ?2) AND (?3 IS NULL OR repo = ?3) AND (?4 IS NULL OR role = ?4)
        ORDER BY started_at, id LIMIT ${RUNS})`,
   ).bind(f.merged_at, m.agent ?? null, m.repo ?? null, m.role ?? null).first<{ n: number; value: number | null }>();
   const enough = r!.n >= RUNS;

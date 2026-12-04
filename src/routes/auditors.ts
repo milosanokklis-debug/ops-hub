@@ -8,13 +8,13 @@ import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } f
 import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
-export const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
+const AUDITOR_KEYS = ["agent-audit", "hub-audit", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
 export type Cadence = keyof typeof CADENCE_MS;
 const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
 /** A job of an auditor is running while its state is not one of these. */
 export const FINISHED = "('done', 'dead', 'failed')";
-export const KILL_SWITCH = "auditors_kill_switch";
+const KILL_SWITCH = "auditors_kill_switch";
 
 export interface AuditorRow {
   key: string; enabled: number; cadence: Cadence; targets: string | null; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
@@ -31,7 +31,7 @@ export async function killSwitchOn(db: D1Database): Promise<boolean> {
   return (await db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`).first<{ value: string }>())?.value === "1";
 }
 
-export interface ApprovedJob {
+interface ApprovedJob {
   id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
   auditor: string | null; key: string; actor: string; at: string; token: string;
 }
@@ -186,12 +186,12 @@ async function listSweeps(c: Ctx): Promise<Response> {
   return json({ sweeps: results.map(sweepOf) });
 }
 
-export const METRICS = ["cost_usd", "num_turns", "duration_ms", "tokens", "failure_rate"] as const;
+const METRICS = ["cost_usd", "num_turns", "duration_ms", "tokens", "failure_rate"] as const;
 /** SQL on findings `f`: its fix job is open or merged (any state but dead or failed). */
 const FIX_HELD = "EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state NOT IN ('dead', 'failed'))";
 const LIST_CAP = 200;
 
-export const duplicate = (detail: string) => new HttpError(409, "duplicate", detail);
+const duplicate = (detail: string) => new HttpError(409, "duplicate", detail);
 
 function metricBody(v: unknown): string | null {
   if (v === undefined || v === null) return null;

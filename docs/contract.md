@@ -1458,7 +1458,8 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   pending or running command is skipped, as `commands_one_active` says), then advances `next_run_at`. Early trigger
   (done here, every minute): a device whose latest heartbeat has `disk_free_gb < 15` or `swap_pct > 50` and that got no
   `sweep` command in the last hour gets one. No sweep, scheduled or early, is sent while lane-sweep is disabled, its
-  self-test failed or the kill switch is on. **An older controller** ignores an unknown kind and leaves the command
+  self-test failed or the kill switch is on. The owner's own `POST /commands {kind: "sweep"}` is not gated (a manual
+  override, like `update`). **An older controller** ignores an unknown kind and leaves the command
   `running` until the 6-hour command timeout, which blocks `update` commands for that device: enable lane-sweep only
   after lane-sweep-controller has landed.
 - **POST /admin/sweeps** `{command_id?, dry_run: bool, freed_count?, freed_mb?, mem_before?, mem_after?, swap_before?,
@@ -1474,7 +1475,8 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   Finding shape: `{id, auditor, target, kind, fingerprint, summary, metric, baseline, state: open|fixing|fixed|closed,
   fix_job_id, revert_of, after_fix, after_fix_value, after_fix_note, after_fix_at, created_by, created_at, updated_at}`.
 - **Metric:** `metric = {name: cost_usd|num_turns|duration_ms|tokens|failure_rate, agent?, repo?, role?}`, `baseline` a
-  number; both optional. The value is the mean over ended `agent_runs` rows matching the filters (`tokens` = the four
+  number; both optional. The value is the mean over ended `agent_runs` rows matching the filters that have a value for
+  the metric (`tokens` = the four
   token counts summed; `failure_rate` = the share of rows whose outcome is not `done`). Lower is better. hub-audit's
   "CI time and error counts" use these `agent_runs` metrics (e.g. `duration_ms` or `failure_rate` with `repo`), since
   `ci_status` keeps only the latest run per workflow.
@@ -1495,7 +1497,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   baseline, and `after_fix` null: the merge time is the job's latest `job_prs.merged_at` (else its `updated_at`); the
   value is the mean over the first 20 matching ended runs with `started_at` after it. `improved` when value <=
   baseline × 0.9, `worse` when value >= baseline × 1.1 (baseline 0: `worse` when value > 0, else `no_change`), else
-  `no_change`. Fewer than 20 runs 30 days after the merge (raw runs are pruned then): `no_change` with
+  `no_change` (compared as value / baseline with 1e-9 float slack, so exactly ±10% counts). Fewer than 20 runs 30 days after the merge (raw runs are pruned then): `no_change` with
   `after_fix_note: "insufficient_runs"`. It sets `after_fix`, `after_fix_value`, `after_fix_at` and `state` `fixed`.
   `worse` also files one revert finding: `kind` `revert`, fingerprint `revert:<id>`, `revert_of` the id, the same
   auditor, target, metric and baseline, `created_by` `service:hub`, and a summary naming the fix job and its PR. A
