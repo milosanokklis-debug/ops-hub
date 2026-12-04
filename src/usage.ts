@@ -19,7 +19,7 @@ export async function rollupUsage(db: D1Database, nowMs: number): Promise<void> 
       `INSERT INTO usage_daily (day, agent, role, lane, repo, model, project, runs, failures, input_tokens, output_tokens,
          cache_read_tokens, cache_write_tokens, tokens, cost_usd, num_turns, duration_ms)
        SELECT substr(r.started_at, 1, 10), COALESCE(r.agent, ''), r.role, r.lane, COALESCE(r.repo, ''), COALESCE(r.model, ''),
-         COALESCE(j.project_id, ''), count(*), sum(r.outcome IN ('error', 'killed')),
+         COALESCE(j.project_id, ''), count(*), COALESCE(sum(r.outcome IN ('error', 'killed')), 0),
          COALESCE(sum(r.input_tokens), 0), COALESCE(sum(r.output_tokens), 0), COALESCE(sum(r.cache_read_tokens), 0), COALESCE(sum(r.cache_write_tokens), 0),
          COALESCE(sum(r.input_tokens), 0) + COALESCE(sum(r.output_tokens), 0) + COALESCE(sum(r.cache_read_tokens), 0) + COALESCE(sum(r.cache_write_tokens), 0),
          COALESCE(sum(r.cost_usd), 0), COALESCE(sum(r.num_turns), 0), COALESCE(sum(r.duration_ms), 0)
