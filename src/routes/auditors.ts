@@ -165,14 +165,12 @@ async function postSweep(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   if (!(await db.prepare("SELECT 1 FROM devices WHERE id = ?").bind(device).first())) throw notFound(`no device ${device}`);
   const now = iso(c.now);
-  const [ins] = await db.batch([
-    db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
-      .bind(device, command, Number(dry), ...nums, details, now),
-    db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'sweep' AND state = 'running'")
-      .bind(now, JSON.stringify({ sweep: true, dry_run: dry }), command, device),
-  ]);
-  const id = (ins.results[0] as { id: number }).id;
-  return json(sweepOf((await db.prepare("SELECT * FROM sweeps WHERE id = ?").bind(id).first<SweepRow>())!), 201);
+  const row = await db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+    .bind(device, command, Number(dry), ...nums, details, now).first<SweepRow>();
+  const report = sweepOf(row!);
+  await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'sweep' AND state = 'running'")
+    .bind(now, JSON.stringify(report), command, device).run();
+  return json(report, 201);
 }
 
 interface SweepRow { dry_run: number; details: string | null }

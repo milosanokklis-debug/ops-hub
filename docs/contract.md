@@ -43,6 +43,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | job states (no route) | The hub's minute loop moves a waiting `section` or `change` job of an active AUTO project to `approved` by itself (auto-approved, actor `service:hub`); see v3.40 | v3.40 |
 | POST /runs, GET /runs; POST /heartbeat; POST /feeds/health | Optional run `agent` and roles `qa`, `planner`, `scribe`, `auditor`, `qol`; optional heartbeat `metrics`, `units`, `timers`; new device feed health. Migration 0026. Old bodies unchanged; see v3.41 | v3.41 |
 | GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.41 | v3.41 |
+| GET, PATCH /admin/auditors, /admin/findings*, /admin/target-notes, /admin/sweeps; POST /queue/claim `{stage: audit}`; POST /commands `kind: sweep` | New auditor backend: registry and kill switch, findings with dedupe and memory, fix jobs, sweep reports, the `audit` claim stage, the `sweep` command kind and `jobs.auditor`. Migration 0027. Old routes and bodies unchanged; see v3.42 | v3.42 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1410,3 +1411,96 @@ request field is optional: a current controller or PC agent keeps working unchan
 Client: `RunRole` has the five roles; `RunInput.agent` and `AgentRun.agent`; `HeartbeatInput` takes `metrics`, `units`,
 `timers` (and `disk_free_gb` becomes optional); new types `HeartbeatMetrics`, `FeedHealthInput`, `FeedHealth`,
 `AdminUsage`, `AdminHealth`. No new client calls in this version.
+
+### v3.42 Auditors
+
+The auditors' backend: a registry of three auditors (all off at first), owner controls and a kill switch, a minute
+loop that opens audit jobs and sends `sweep` commands, findings with dedupe and memory, fix jobs in AUTO drive, and an
+after-fix check. There is no cost cap and no open-job cap. Migration 0027 only adds (tables `improvement_agents`,
+`findings`, `finding_notes`, `target_notes`, `sweeps`, the column `jobs.auditor`), except that it rebuilds `commands`
+for the new kind (rows, rowids and indexes kept, `commands_one_active` included). Seeds: `agent-audit` weekly,
+`hub-audit` weekly, `lane-sweep` daily, all disabled.
+
+- **Auth.** GET routes: `assertAdmin` (a person, or a hub-lane device). `PATCH /admin/auditors` and
+  `PATCH /admin/auditors/:key`: a person only. `POST /admin/findings`, `/admin/findings/:id/notes`,
+  `/admin/target-notes`, `/admin/findings/:id/fix` and `/admin/auditors/:key/selftest`: `assertAdmin`.
+  `POST /admin/sweeps`: a device of any lane, or a person. A console turn (`X-Console-Token`) is always refused. Every
+  refusal is 403 `forbidden`.
+- **GET /admin/auditors** → `{kill_switch, auditors: [{key, enabled, cadence, targets, last_run_at, next_run_at,
+  current_target, running_job_id, selftest: {state: passed|failed|null, at, details}, stats: {fix_jobs_started,
+  fix_jobs_merged, cost_usd, fix_cost_usd, findings_open}}]}` ordered by key. `running_job_id`: a job with
+  `jobs.auditor` = the key whose state is not `done`, `dead` or `failed`. Stats: `fix_jobs_started` = the auditor's
+  findings with a fix job, `fix_jobs_merged` = those whose job is `done`, `cost_usd` = the sum of `usage_daily.cost_usd`
+  where agent = the key (all kept days), `fix_cost_usd` = the sum of `agent_runs.cost_usd` of the fix jobs,
+  `findings_open` = findings in state `open`.
+- **PATCH /admin/auditors** `{kill_switch: bool}` sets kv `auditors_kill_switch` (`"1"`/`"0"`, default off) and returns
+  the GET body. **PATCH /admin/auditors/:key** `{enabled?: bool, cadence?: hourly|daily|weekly|monthly, run_now?: true}`
+  returns that auditor (404 unknown key, 422 bad body). Cadence lengths: 1 h, 1 day, 7 days, 30 days.
+  `next_run_at = last_run_at + cadence`; a cadence change recomputes it when there was a run; enabling an auditor whose
+  `next_run_at` is null, or `run_now: true`, sets it to now.
+- **POST /admin/auditors/:key/selftest** `{passed: bool, details?: object}` stores `selftest.state`
+  (`passed`/`failed`), `at` and `details`, and returns the auditor. A failed self-test blocks the auditor (below) until a
+  passing one is posted.
+- **Scheduler** (minute loop `auditors`, before delivery). Nothing runs while the kill switch is on. An auditor is due
+  when it is enabled, `next_run_at <= now`, its self-test has not failed and nothing of it is running. A due
+  `agent-audit` or `hub-audit` opens one audit job, then sets `last_run_at = now`, `next_run_at = now + cadence`.
+  **Audit job:** a hub-lane v3 job with `jobs.auditor` = `agent` = the key, `tier` `opus`, `mode` `light`, `drive`
+  `auto`, `state` `approved`, `path` `.`, title, prompt, brief and handoff `Audit cycle: <key>`, `created_by`
+  `service:hub`, idempotency key `audit:<key>:<next_run_at>`, and a `job.created` event. Repos: `agent-audit` works on
+  `milosanokklis-debug/ops-controller`; `hub-audit` on ops-controller with related `milosanokklis-debug/ops-hub`; both
+  are checked against hub_repos (`not_hub_repo` fails the loop, logged).
+- **Claim stage `audit`.** `POST /queue/claim {stage: "audit"}` takes the oldest `approved` job of the caller's lane with
+  `auditor` set and moves it to `building` (lease and holder as for `approved`). Audit jobs are hub-lane only, so other
+  lanes get 204; the usage hold also gives 204. The `approved` stage never picks an audit job (its agent is not a
+  Builder). Jobs (GET /jobs, /jobs/:id, claims) carry `auditor` (null for other jobs).
+- **`sweep` command.** `commands.kind` is `update` or `sweep`; `POST /commands` takes `kind: "sweep"`. A due
+  `lane-sweep` inserts a pending `sweep` (created_by `service:hub`) for every device of every lane (a device with a
+  pending or running command is skipped, as `commands_one_active` says), then advances `next_run_at`. Early trigger
+  (done here, every minute): a device whose latest heartbeat has `disk_free_gb < 15` or `swap_pct > 50` and that got no
+  `sweep` command in the last hour gets one. No sweep, scheduled or early, is sent while lane-sweep is disabled, its
+  self-test failed or the kill switch is on. **An older controller** ignores an unknown kind and leaves the command
+  `running` until the 6-hour command timeout, which blocks `update` commands for that device: enable lane-sweep only
+  after lane-sweep-controller has landed.
+- **POST /admin/sweeps** `{command_id?, dry_run: bool, freed_count?, freed_mb?, mem_before?, mem_after?, swap_before?,
+  swap_after? (numbers >= 0), details?: object}` stores a report for the calling device (a person adds `device_id`) and
+  returns it with 201: `{id, device_id, command_id, dry_run, freed_count, freed_mb, mem_before, mem_after, swap_before,
+  swap_after, details, created_at}`. When `command_id` names that device's running `sweep` command, the command is set
+  `done` with the report as its `result`. **GET /admin/sweeps?device=&limit=** (1 to 200, default 50) → `{sweeps: [...]}`,
+  newest first.
+- **POST /admin/findings** `{auditor (a known key), target, kind, fingerprint, summary, metric?, baseline?}`. 409
+  `duplicate` when a finding with that fingerprint has a fix job that is open (state not `done`, `dead`, `failed`) or
+  merged (`done`). 200 with the existing finding when that fingerprint has an `open` finding without a fix job. Else 201
+  with the new finding (`state` `open`). Finding text (summary, notes, handoff) is stored as data, never interpreted.
+  Finding shape: `{id, auditor, target, kind, fingerprint, summary, metric, baseline, state: open|fixing|fixed|closed,
+  fix_job_id, revert_of, after_fix, after_fix_value, after_fix_note, after_fix_at, created_by, created_at, updated_at}`.
+- **Metric:** `metric = {name: cost_usd|num_turns|duration_ms|tokens|failure_rate, agent?, repo?, role?}`, `baseline` a
+  number; both optional. The value is the mean over ended `agent_runs` rows matching the filters (`tokens` = the four
+  token counts summed; `failure_rate` = the share of rows whose outcome is not `done`). Lower is better. hub-audit's
+  "CI time and error counts" use these `agent_runs` metrics (e.g. `duration_ms` or `failure_rate` with `repo`), since
+  `ci_status` keeps only the latest run per workflow.
+- **GET /admin/findings?target=&auditor=&state=** → `{findings: [{...finding, notes: [{id, finding_id, text, actor,
+  created_at}], fix_job: {id, state, pr_url, pr_urls} | null}], target_notes: [{id, auditor, target, text, actor,
+  created_at}]}`, findings and target notes newest first, at most 200 each (target notes filtered by `target` and
+  `auditor`). This is the auditor's memory. **POST /admin/findings/:id/notes** `{text}` → 201 (404 unknown finding).
+  **POST /admin/target-notes** `{auditor, target, text}` → 201, for a target with no finding.
+- **POST /admin/findings/:id/fix** `{repo, related_repos?, title, prompt, handoff, brief? (default the title), agent
+  (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), dry_run?}`.
+  Order: 422 bad body, 404 unknown finding, 403 `not_hub_repo` (repos checked against hub_repos), 409 `duplicate` when
+  the finding has an open or merged fix. With `dry_run: true`: 200 `{dry_run: true, job: <the row it would create>}`,
+  nothing written. Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
+  job), the handoff, agent, tier and mode, `created_by` the caller, idempotency key `finding:<id>:fix:<n>` (n = 1 + the
+  earlier fixes of the finding) and a `job.created` event, sets the finding's `fix_job_id` and `state` `fixing`, and
+  returns 201 `{finding, job}`. The `approved` claim stage builds it as any job.
+- **After-fix check** (minute loop `afterfix`, before delivery). For a finding whose fix job is `done`, with metric and
+  baseline, and `after_fix` null: the merge time is the job's latest `job_prs.merged_at` (else its `updated_at`); the
+  value is the mean over the first 20 matching ended runs with `started_at` after it. `improved` when value <=
+  baseline × 0.9, `worse` when value >= baseline × 1.1 (baseline 0: `worse` when value > 0, else `no_change`), else
+  `no_change`. Fewer than 20 runs 30 days after the merge (raw runs are pruned then): `no_change` with
+  `after_fix_note: "insufficient_runs"`. It sets `after_fix`, `after_fix_value`, `after_fix_at` and `state` `fixed`.
+  `worse` also files one revert finding: `kind` `revert`, fingerprint `revert:<id>`, `revert_of` the id, the same
+  auditor, target, metric and baseline, `created_by` `service:hub`, and a summary naming the fix job and its PR. A
+  finding without metric or baseline gets no check (`after_fix` stays null).
+
+Client: `Job.auditor`; `CommandKind` (`update` | `sweep`) on `Command` and `CommandInput`; `ClaimStage` with `audit`;
+new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `FindingMetric`, `FindingInput`, `Finding`,
+`FindingsResponse`, `FixRequest`, `SweepReport`, `SweepReportInput`. No new client calls in this version.
