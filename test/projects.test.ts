@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
+import { tick } from "./loop-helpers";
 import { body, newProject, sec, type Project } from "./project-helpers";
 
 interface Job { id: string; state: string; drive: string; project_id: string; project_role: string; repo: string; related_repos: string[]; title: string; prompt: string }
@@ -339,5 +340,57 @@ describe("v3.37 estimate and remaining on GET /projects rows", () => {
     const row = await listRow(p.id);
     expect(row.estimate).toBeNull();
     expect(row.remaining).toEqual({ open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 });
+  });
+});
+
+describe("v3.38 POST /projects/:id/sections/start", () => {
+  const start = (id: string, b: unknown) => personCall("POST", `/projects/${id}/sections/start`, b);
+  const planned = async (sections: unknown[]) => {
+    const p = await newProject();
+    expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections })).status).toBe(200);
+    return p;
+  };
+  const sectionJobs = (p: Project) => p.jobs.filter((j) => j.project_role === "section");
+
+  it("step 2: a planning project marks the sections; they start together once it goes active", async () => {
+    const p = await planned([sec("a"), sec("b"), sec("c")]);
+    const r = await start(p.id, { keys: ["b", "c"] });
+    expect(r.status).toBe(200);
+    const got = (await r.json()) as Project;
+    expect(got.sections.map((s) => s.start_requested_at !== null)).toEqual([false, true, true]);
+    expect(sectionJobs(got)).toHaveLength(0);
+    expect(got.changes.at(-1)).toMatchObject({ kind: "section", text: "sections b, c marked to start together" });
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    await tick(Date.parse("2026-12-03T12:00:00.000Z"));
+    const after = await getProject(p.id);
+    expect(after.sections.map((s) => s.state)).toEqual(["ready", "active", "active"]);
+    expect(after.sections.every((s) => s.start_requested_at === null)).toBe(true);
+  });
+
+  it("step 2: on an active project a device's post makes the jobs at once", async () => {
+    const d = await makeDevice("work");
+    const p = await planned([sec("a"), sec("b"), sec("c")]);
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    const r = await deviceCall(d, "POST", `/projects/${p.id}/sections/start`, { keys: ["a", "b"] });
+    expect(r.status).toBe(200);
+    const got = (await r.json()) as Project;
+    expect(got.sections.map((s) => s.state)).toEqual(["active", "active", "ready"]);
+    expect(sectionJobs(got)).toHaveLength(2);
+  });
+
+  it("step 2: a blocked or unknown key, a bad body or a done project is refused and nothing changes", async () => {
+    const p = await planned([sec("a"), sec("b", ["a"])]);
+    const blocked = await start(p.id, { keys: ["a", "b"] });
+    expect(blocked.status).toBe(409);
+    expect(await errorOf(blocked)).toBe("bad_state");
+    const unknown = await start(p.id, { keys: ["a", "zz"] });
+    expect(unknown.status).toBe(404);
+    for (const bad of [{}, { keys: [] }, { keys: ["a", "a"] }, { keys: ["A!"] }, { keys: ["a"], x: 1 }, { keys: "a" }])
+      expect(await errorOf(await start(p.id, bad))).toBe("bad_body");
+    const got = await getProject(p.id);
+    expect(got.sections.every((s) => s.start_requested_at === null)).toBe(true);
+    expect(got.changes.filter((c) => c.text.includes("marked to start"))).toHaveLength(0);
+    await env.DB.prepare("UPDATE projects SET state = 'done' WHERE id = ?").bind(p.id).run();
+    expect((await start(p.id, { keys: ["a"] })).status).toBe(409);
   });
 });
