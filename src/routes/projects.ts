@@ -1,5 +1,7 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
+import type { Lane } from "../auth";
 import { iso } from "../time";
+import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -22,7 +24,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -86,6 +88,7 @@ export async function createProject(c: Ctx): Promise<Response> {
   const repos = projectRepos(b.repos);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
+  await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
   const id = crypto.randomUUID();
   const token = newToken();
@@ -212,6 +215,7 @@ async function putSections(c: Ctx): Promise<Response> {
   const sections = parseSections(b.sections);
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   const p = await head(c, c.params[0]);
+  await assertHubRepos(c.env.DB, p.lane, sections.flatMap((s) => [s.repo, ...s.related_repos]));
   const db = c.env.DB;
   for (const s of await loadSections(db, [p.id])) {
     if (!s.job_id && s.tries === 0) continue;
@@ -329,6 +333,7 @@ async function createJob(c: Ctx): Promise<Response> {
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const drive = b.drive === undefined ? p.drive : oneOf(b.drive, "drive", DRIVES);
   if (p.state === "archived") throw badState("an archived project takes no new jobs");
+  await assertHubRepos(c.env.DB, p.lane, [repo, ...related]);
   const db = c.env.DB;
   const id = crypto.randomUUID();
   const token = newToken();

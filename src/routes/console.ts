@@ -2,7 +2,7 @@
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { onlyKeys, reqStr } from "../validate";
+import { LANES, onlyKeys, reqStr } from "../validate";
 import {
   ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleView, held, listArchives, loadConsole, MSG_COLS, seqParam, shapeMessage, systemMessage,
   type MessageRow,
@@ -94,7 +94,7 @@ async function archives(c: Ctx): Promise<Response> {
 
 const archiveMsgs = async (c: Ctx) => json(await archiveMessages(c, c.params[0], c.params[1]));
 
-const LANE = "(personal|work)";
+const LANE = `(${LANES.join("|")})`;
 export const consoleRoutes: Route[] = [
   { method: "GET", pattern: new RegExp(`^/consoles/${LANE}$`), bases: ["person"], handler: getConsole },
   { method: "GET", pattern: new RegExp(`^/consoles/${LANE}/messages$`), bases: ["person"], handler: listMessages },
