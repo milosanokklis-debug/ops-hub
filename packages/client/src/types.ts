@@ -368,4 +368,8 @@ export interface ProjectSummary {
   sections: { total: number } & Record<SectionState, number>;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
+  /** v3.37: the latest planning job's estimate (absent from an older hub). */
+  estimate?: Estimate | null;
+  /** v3.37: open jobs (not plan, done, dead or cancelled) and the sum of the min/max minutes of those that have a range. */
+  remaining?: { open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number };
 }

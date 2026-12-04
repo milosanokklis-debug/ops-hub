@@ -7,7 +7,7 @@ import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionSta
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
-import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -108,7 +108,10 @@ export async function createProject(c: Ctx): Promise<Response> {
   return json(await full(db, row), wtoken === token ? 201 : 200);
 }
 
-/** GET /projects: summaries with section counts by derived state, newest update first; v3.34 `change_seq` is the last change log seq (0 when none). */
+/**
+ * GET /projects: summaries with section counts by derived state, newest update first; v3.34 `change_seq` is the last change log seq (0 when none).
+ * v3.37: `estimate` (the latest planning job's) and `remaining`, the build-time range summed over open non-plan jobs.
+ */
 export async function listProjects(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["lane", "state"]);
@@ -117,14 +120,24 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const { results } = await db.prepare(
     `SELECT id, lane, title, state, drive, doc_version, updated_at,
-       COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq
+       COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
+       (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
      FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
-  ).bind(lane, state).all<{ id: string }>();
+  ).bind(lane, state).all<{ id: string; estimate: unknown }>();
+  const ids = JSON.stringify(results.map((p) => p.id));
   const sections = await loadSections(db, results.map((p) => p.id));
+  const { results: open } = await db.prepare(
+    `SELECT project_id, COUNT(*) AS open_jobs, COUNT(json_extract(estimate, '$.min_minutes')) AS sized_jobs,
+       TOTAL(json_extract(estimate, '$.min_minutes')) AS min_minutes, TOTAL(json_extract(estimate, '$.max_minutes')) AS max_minutes
+     FROM jobs WHERE project_id IN (SELECT value FROM json_each(?)) AND project_role IS NOT 'plan' AND ${READ_STATE} NOT IN ('done', 'dead', 'cancelled')
+     GROUP BY project_id`,
+  ).bind(ids).all<{ project_id: string; open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number }>();
+  const none = { open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 };
   return json(results.map((p) => {
     const states = [...sectionStates(sections.filter((s) => s.project_id === p.id)).values()];
     const counts = Object.fromEntries(SECTION_STATES.map((k) => [k, states.filter((s) => s === k).length]));
-    return { ...p, sections: { total: states.length, ...counts } };
+    const { project_id: _p, ...remaining } = open.find((r) => r.project_id === p.id) ?? { project_id: p.id, ...none };
+    return { ...p, estimate: estimateOf(p.estimate), remaining, sections: { total: states.length, ...counts } };
   }));
 }
 
