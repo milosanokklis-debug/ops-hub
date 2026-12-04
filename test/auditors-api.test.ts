@@ -37,6 +37,14 @@ describe("auditor registry (v3.42)", () => {
     expect(Date.parse(a.next_run_at!)).toBeGreaterThanOrEqual(t1 - 1000);
   });
 
+  it("recomputes next_run_at from last_run_at when the cadence changes", async () => {
+    const last = "2026-12-01T10:00:00.000Z";
+    await env.DB.prepare("UPDATE improvement_agents SET last_run_at = ?, next_run_at = '2026-12-08T10:00:00.000Z' WHERE key = 'lane-sweep'").bind(last).run();
+    expect((await personCall("PATCH", "/admin/auditors/lane-sweep", { cadence: "hourly" })).status).toBe(200);
+    expect((await one("lane-sweep")).next_run_at).toBe("2026-12-01T11:00:00.000Z");
+    await env.DB.prepare("UPDATE improvement_agents SET last_run_at = NULL, next_run_at = NULL, cadence = 'daily' WHERE key = 'lane-sweep'").run();
+  });
+
   it("flips the kill switch", async () => {
     expect((await personCall("PATCH", "/admin/auditors", { kill_switch: true })).status).toBe(200);
     expect((await list()).kill_switch).toBe(true);

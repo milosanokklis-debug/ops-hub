@@ -86,4 +86,22 @@ describe("after-fix check (v3.42)", () => {
     await afterFixLoop(db, MERGED + 31 * DAY);
     for (const f of [a, b, c]) expect(await finding(f.id)).toMatchObject({ state: "fixing", after_fix: null });
   });
+
+  it("counts only runs that carry the metric, so 20 runs without a cost leave the check open", async () => {
+    const { id } = await mergedFix("nocost");
+    await runs("nocost", 20, 1);
+    await db.prepare("UPDATE agent_runs SET cost_usd = NULL WHERE agent = 'nocost'").run();
+    await afterFixLoop(db, MERGED + DAY);
+    expect(await finding(id)).toMatchObject({ after_fix: null });
+  });
+
+  it("classifies exactly +-10% as worse and improved despite float rounding", async () => {
+    const up = await mergedFix("edge-up", { name: "cost_usd", agent: "edge-up" }, 3);
+    const down = await mergedFix("edge-down", { name: "cost_usd", agent: "edge-down" }, 3);
+    await runs("edge-up", 20, 3.3);
+    await runs("edge-down", 20, 2.7);
+    await afterFixLoop(db, MERGED + DAY);
+    expect(await finding(up.id)).toMatchObject({ after_fix: "worse" });
+    expect(await finding(down.id)).toMatchObject({ after_fix: "improved" });
+  });
 });
