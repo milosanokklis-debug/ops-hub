@@ -204,6 +204,19 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     }
   });
 
+  it("step 3: logs the auto-approval once on the project and approves once over later ticks", async () => {
+    const p = await autoProject([sec("a")]);
+    await tick(t0);
+    const [a] = await sectionJobs(p.id);
+    await waiting(a.id);
+    await tick(t0 + 60_000);
+    await tick(t0 + 120_000);
+    await tick(t0 + 180_000);
+    const log = (await getProject(p.id)).changes.filter((c) => c.text.includes("auto-approved"));
+    expect(log).toEqual([expect.objectContaining({ text: `job ${a.id} auto-approved (project AUTO)`, job_id: a.id })]);
+    expect(await approvals(a.id)).toHaveLength(1);
+  });
+
   it("step 2: an auto change job waiting in a PLAN project is approved once the owner sets the project to AUTO", async () => {
     const p = await activeProject([sec("a")]);
     const id = await changeJob(p.id, "auto");
