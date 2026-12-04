@@ -63,11 +63,14 @@ describe("console calls (v3.16)", () => {
     await turn.setFlag("j1", { kind: "stalled", reason: "r" });
     await turn.clearFlag("j1", "helpmee");
     await turn.answerQuestion("j1", "q1", "yes");
+    await turn.createProject({ lane: "work", title: "t", proposal: "p", repos: ["o/r"], idempotency_key: "k" });
+    await turn.listProjects({ state: "planning" });
     expect(t.seen.map((s) => `${s.method} ${s.path}`)).toEqual([
       "POST /d/v1/console/messages", "POST /d/v1/console/state", "POST /d/v1/console/renew", "POST /d/v1/console/finish",
       "GET /d/v1/console/jobs?state=building", "GET /d/v1/console/jobs/j%201", "POST /d/v1/console/jobs", "POST /d/v1/console/jobs/j1/submit",
       "POST /d/v1/console/jobs/j1/approve", "POST /d/v1/console/jobs/j1/reject", "POST /d/v1/console/jobs/j1/cancel", "POST /d/v1/console/jobs/j1/flags",
       "POST /d/v1/console/jobs/j1/flags/helpmee/clear", "POST /d/v1/console/jobs/j1/questions/q1/answer",
+      "POST /d/v1/console/projects", "GET /d/v1/console/projects?state=planning",
     ]);
     expect(t.seen.every((s) => s.signed && s.token === "tok-1")).toBe(true);
     expect(t.seen[0].body).toEqual({ messages: [{ kind: "text", body: { text: "hi" }, id: "m1" }] });
