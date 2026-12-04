@@ -30,8 +30,8 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
   const delivery = request.headers.get("X-GitHub-Delivery") ?? "";
   if (!event || !delivery || delivery.length > 200) throw new HttpError(422, "bad_body", "X-GitHub-Event and X-GitHub-Delivery are required");
   if (event === "ping") return json({ ok: true });
-  // Only pull_request events are ever used; others are acknowledged and not stored.
-  if (event !== "pull_request") return json({ queued: false }, 202);
+  // Only pull_request and (v3.40) workflow_run events are ever used; others are acknowledged and not stored.
+  if (event !== "pull_request" && event !== "workflow_run") return json({ queued: false }, 202);
   await env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
     .bind(delivery, event, body, iso(nowMs)).run();
   return json({ queued: true }, 202);
@@ -63,7 +63,21 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
   let result = "ignored";
   const stmts: D1PreparedStatement[] = [];
   try {
-    const p = JSON.parse(d.payload) as { action?: string; pull_request?: { html_url?: string; merged?: boolean } };
+    const p = JSON.parse(d.payload) as {
+      action?: string; pull_request?: { html_url?: string; merged?: boolean };
+      repository?: { full_name?: string; default_branch?: string };
+      workflow_run?: { name?: string; head_branch?: string; conclusion?: string | null; html_url?: string };
+    };
+    // v3.40: the last completed workflow run on a repo's default branch.
+    const w = p.workflow_run;
+    if (d.event === "workflow_run" && p.action === "completed" && w?.head_branch === p.repository?.default_branch
+      && typeof p.repository?.full_name === "string" && typeof w?.name === "string" && typeof w.head_branch === "string") {
+      stmts.push(db.prepare(
+        `INSERT INTO ci_status (repo, workflow, branch, conclusion, run_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo, workflow) DO UPDATE SET branch = excluded.branch, conclusion = excluded.conclusion, run_url = excluded.run_url, updated_at = excluded.updated_at`,
+      ).bind(p.repository.full_name, w.name, w.head_branch, w.conclusion ?? null, w.html_url ?? null, now));
+      result = "ci_status";
+    }
     const url = p.pull_request?.html_url;
     if (d.event === "pull_request" && p.action === "closed" && p.pull_request?.merged === true && typeof url === "string") {
       const token = newToken();
