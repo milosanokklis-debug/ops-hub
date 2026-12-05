@@ -152,7 +152,7 @@
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
       "max_rows_read": 34593,
-      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
+      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
       "allow_scan": [
         "correlated:job_progress",
         "scan:jobs"
