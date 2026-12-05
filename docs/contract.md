@@ -1382,7 +1382,7 @@ request field is optional: a current controller or PC agent keeps working unchan
   load1 (>= 0)}` (only those keys, each optional), `units` (object of up to 50 unit name (1 to 100 chars) -> state
   (1 to 32 chars)) and `timers` (keys only `clean`, `watchdog`, `update`, `sweep`, each an ISO time). `disk_free_gb` or
   `metrics.disk_free_gb` is required (the top-level one wins). Retention: heartbeats older than 7 days go, each device
-  keeps its latest; past 10 minutes, only the newest heartbeat of each device's 5-minute bucket stays. GET /devices is
+  keeps its latest (the 5-minute downsampling was removed: its query read the whole table). GET /devices is
   unchanged.
 - **POST /feeds/health** (device, any lane): `{feed, last_success_at?, last_error_at?, last_error?, items?}`, `feed`
   matching `^[a-z0-9._-]{1,64}$`, times ISO, `items` an integer >= 0, `last_error` cut to 300 chars. Upserts one row
