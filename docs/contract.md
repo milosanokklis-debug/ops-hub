@@ -1374,10 +1374,9 @@ request field is optional: a current controller or PC agent keeps working unchan
   carry `agent` (string or null). `/runs/summary` is unchanged.
 - **usage_daily**: per UTC day, `agent`, `role`, `lane`, `repo`, `model` and `project` (the run's job's project; '' for
   none), the sums `runs`, `failures` (outcome `error` or `killed`), the four token counts, `tokens` (their sum),
-  `cost_usd`, `num_turns`, `duration_ms`. Every 5 minutes the cron recomputes each day from the first UTC day whose
-  start is within the last 30 days (that day and later still have all their raw runs); earlier days are frozen, since
-  raw runs go after 30 days. The rollup runs before the hourly run prune. Rows more than 365 days back are deleted at
-  minute 0. A run posted after its day is frozen is not counted.
+  `cost_usd`, `num_turns`, `duration_ms`. Every 15 minutes (v3.43; was every 5) the cron recomputes yesterday and
+  today (UTC); earlier days are frozen. The rollup runs before the hourly run prune. Rows more than 365 days back are
+  deleted at minute 0. A run posted, or changed, after its day is frozen is not counted.
 - **cron_last_run**: after every minute's loops the cron writes kv `cron_last_run` (ISO time).
 - **POST /heartbeat** also takes optional `metrics: {cpu_pct, mem_pct, swap_pct (each 0..100), disk_free_gb (>= 0),
   load1 (>= 0)}` (only those keys, each optional), `units` (object of up to 50 unit name (1 to 100 chars) -> state
@@ -1515,3 +1514,4 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
   max(300 s, Retry-After) before the next call and log one line, no traceback.
+- **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above).

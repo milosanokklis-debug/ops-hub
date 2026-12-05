@@ -41,7 +41,7 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     // Before "runs": a day's totals are final before its raw runs are pruned.
     ["usage", async () => {
       const min = new Date(nowMs).getUTCMinutes();
-      if (min % 5 === 0) await rollupUsage(env.DB, nowMs);
+      if (min % 15 === 0) await rollupUsage(env.DB, nowMs);
       if (min === 0) await pruneUsage(env.DB, nowMs);
     }],
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],

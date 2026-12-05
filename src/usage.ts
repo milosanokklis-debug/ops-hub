@@ -1,5 +1,4 @@
 /** v3.41: daily run totals (usage_daily), kept 365 days while raw runs go after 30. */
-import { RUN_KEEP_MS } from "./routes/runs";
 import { iso } from "./time";
 
 const DAY_MS = 86_400_000;
@@ -7,11 +6,11 @@ const DAY_MS = 86_400_000;
 export const USAGE_KEEP_DAYS = 365;
 
 /**
- * v3.41: recomputes usage_daily for every day from the first UTC day that still has all its raw runs (its start is
- * within the 30-day keep). Earlier days are frozen: their raw runs may be partly pruned already.
+ * v3.43: recomputes usage_daily for yesterday and today (UTC). Older days are frozen: their runs no longer change and
+ * may be partly pruned, and re-reading 30 days of runs on every rollup used most of the D1 daily read limit.
  */
 export async function rollupUsage(db: D1Database, nowMs: number): Promise<void> {
-  const cutoff = iso(Math.ceil((nowMs - RUN_KEEP_MS) / DAY_MS) * DAY_MS);
+  const cutoff = iso((Math.floor(nowMs / DAY_MS) - 1) * DAY_MS);
   const day = cutoff.slice(0, 10);
   await db.batch([
     db.prepare("DELETE FROM usage_daily WHERE day >= ?").bind(day),
