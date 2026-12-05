@@ -12,7 +12,7 @@ const runningTest = async (key: string) =>
   ((await (await personCall("GET", "/admin/auditors")).json()) as { auditors: { key: string; running_test: boolean }[] }).auditors.find((a) => a.key === key)!.running_test;
 const setAuditor = (key: string, sets: string) => db.prepare(`UPDATE improvement_agents SET ${sets} WHERE key = ?`).bind(key).run();
 
-describe("auditor test run (v3.48)", () => {
+describe("auditor test run (v3.49)", () => {
   beforeEach(async () => {
     await db.batch([
       db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),

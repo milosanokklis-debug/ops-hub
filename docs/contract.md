@@ -47,7 +47,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.45 | v3.45 |
 | GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.46 | v3.46 |
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
-| POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0030. Old routes and bodies unchanged; see v3.48 | v3.48 |
+| POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -805,6 +805,7 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/jobs/:id/approve | yes | {note?} | Approves an `awaiting_approval` job of the lane, whoever created it; no Setting needed |
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
 | POST /console/jobs/:id/cancel | yes | {note?} | As POST /jobs/:id/cancel |
+| POST /console/jobs/:id/retry | yes | {note?} | As POST /jobs/:id/retry (v3.48) |
 | POST /console/jobs/:id/flags | yes | {kind, reason} | As POST /jobs/:id/flags |
 | POST /console/jobs/:id/flags/:kind/clear | yes | {} | Clears any flag kind, `helpmee` included |
 | POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the effects of a person's answer (v3.5). A question of another job is 404 |
@@ -1591,7 +1592,28 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Client 0.19.0.** `JobFilter` adds `open?: "1"` (v3.19) and `progress_since?: number` (v3.33); `Job` adds
   `progress_truncated?: boolean`; new `changes(since?)` calls GET /changes (v3.43) and returns `Changes {seq, changed}`.
 
-## Contract v3.48: auditor test run
+## Contract v3.48: retrying dead jobs
+
+- **Retry a job.** `POST /jobs/:id/retry` (Both; a device only for a job of its own lane; body `{note?}`, note at most
+  5000 chars) and `POST /console/jobs/:id/retry` (the console, same body; another lane's job is 403 `wrong_lane`; a
+  console event turn may call it, as with cancel). A job whose read state is `dead` or `failed` goes back to its start
+  state for a new run: a v1 job to `ready`; a v3 job to `approved` when its latest `job.approved`/`job.rejected` event
+  is `job.approved` (the approved handoff stands), else to `qualifying`. `attempts` goes to 0, the holder and lease are
+  cleared, a `job.retried` event is written and a progress entry `retried by <actor>[: note]`. A cancelled job, or a
+  job in any other state, is 409 `bad_state`. The response is the job. The section running the job (if any) logs its
+  next finish again.
+- **Auto-retry in AUTO projects.** Each projects loop run (every 5 minutes) retries a `dead` (not failed or cancelled)
+  `section` or `change` job of an `active` project in `auto` drive; a section job only while it is still its section's
+  job and the section is not skipped. Retry n (1 to 3) is due 15 x 2^(n-1) minutes after the job went dead
+  (`updated_at`: 15, 30, then 60 minutes), with the same start state and `job.retried` event (actor `service:hub`), a
+  progress entry `auto-retry <n>/3 after dead: <last note, 300 chars>` and a project change `job <id> auto-retried
+  (<n>/3)`. After 3 automatic retries a dead job gets one `helpmee` flag, `auto-retry gave up after 3 retries; last
+  error: <note>`, and is not retried or flagged again. A manual retry (above) gives the job a fresh budget of 3. PLAN
+  projects, standalone jobs and `plan` jobs are never retried automatically. Every write is guarded, so a manual retry,
+  skip or cancel in between wins and overlapping runs retry once.
+- **Storage.** Migration 0030 adds `jobs.auto_retries` (not in the job shape) and the partial index `jobs_auto_retry`.
+
+## Contract v3.49: auditor test run
 
 - **POST /admin/auditors/:key/test** `{target: string}` (non-empty, at most 300 characters, no other key), a person
   only (403 `forbidden` for a device or a console turn). It opens one audit job for `agent-audit` or `hub-audit` even
@@ -1603,7 +1625,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **The job** is an audit job as in v3.42 (`auditor` = `agent` = the key, `tier` `opus`, `mode` `light`, AUTO drive,
   `approved`, the auditor's repos), created by the owner, with title, prompt, brief and handoff
   `Audit test: <key> on <target>`, idempotency key `audit-test:<key>:<job id>` and the new column `jobs.test_target` =
-  the target (migration 0030; null on every other job, carried by GET /jobs, /jobs/:id and claims). The controller runs
+  the target (migration 0031; null on every other job, carried by GET /jobs, /jobs/:id and claims). The controller runs
   only that target. The auditor's `enabled`, `cadence`, `next_run_at`, `last_run_at` and `current_target` are not
   written; while the test job is open the scheduler opens no job of that auditor (it is running).
 - **GET /admin/auditors** adds `running_test` per auditor: true when its running job (`running_job_id`) is a test run.

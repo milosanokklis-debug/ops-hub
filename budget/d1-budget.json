@@ -93,8 +93,8 @@
     {
       "name": "loop:projects",
       "runs_per_day": 288,
-      "max_rows_read": 2,
-      "note": "every 5 minutes"
+      "max_rows_read": 3,
+      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day)"
     },
     {
       "name": "loop:auditors",

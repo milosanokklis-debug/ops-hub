@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { expireLeases } from "../src/lease";
 import { auditorsLoop } from "../src/loops/auditors";
 import { opsAlerts } from "../src/loops/ops";
+import { projectsLoop } from "../src/projects";
+import { newProject, sec } from "./project-helpers";
 import { rollupUsage } from "../src/usage";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
@@ -124,5 +126,20 @@ describe("v3.43 hot queries never scan a table", () => {
     await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
     await expectNoScans("opsAlerts", () => opsAlerts(env, now + 10 * 60_000), [/JOIN heartbeats h/]);
     await expectNoScans("rollupUsage", () => rollupUsage(env.DB, now), [/FROM agent_runs r/]);
+  });
+
+  it("AC-4 the projects loop finds dead AUTO jobs through jobs_auto_retry, and POST /jobs/:id/retry scans nothing", async () => {
+    const p = await newProject();
+    await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] });
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    const sqls = await statements(() => projectsLoop(env.DB, Date.now()));
+    const dead = sqls.filter((q) => /auto_retries <= 3/.test(q));
+    expect(dead).toHaveLength(1);
+    const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${dead[0]}`).all<{ detail: string }>();
+    expect(results.map((r) => r.detail).join("\n")).toMatch(/SEARCH jobs USING INDEX jobs_auto_retry/);
+    expect(await tableScans(dead[0])).toEqual([]);
+    const { id } = (await (await personCall("POST", "/jobs", jobBody("work"))).json()) as { id: string };
+    await env.DB.prepare("UPDATE jobs SET state = 'dead' WHERE id = ?").bind(id).run();
+    await expectNoScans("POST /jobs/:id/retry", async () => expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200), [/job\.retried|UPDATE jobs SET state = CASE/]);
   });
 });

@@ -138,7 +138,7 @@ async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
   if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
 }
 
-/** v3.48: a one-shot audit job on one target; the auditor's schedule is not touched. */
+/** v3.49: a one-shot audit job on one target; the auditor's schedule is not touched. */
 async function postTest(c: Ctx): Promise<Response> {
   assertOwner(c);
   const [key] = c.params;
