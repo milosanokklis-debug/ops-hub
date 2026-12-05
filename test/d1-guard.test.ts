@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as github from "../src/github";
 import * as lease from "../src/lease";
 import * as auditors from "../src/loops/auditors";
@@ -37,6 +37,12 @@ function spies() {
 }
 
 describe("D1 daily read guard", () => {
+  // Storage persists across this file's tests: each starts from no usage, no warning and default settings.
+  beforeEach(() => env.DB.batch([
+    env.DB.prepare("DELETE FROM d1_usage"),
+    env.DB.prepare("DELETE FROM notifications WHERE dedupe_key LIKE 'd1budget:%'"),
+    env.DB.prepare("DELETE FROM kv WHERE key = 'settings'"),
+  ]));
   afterEach(() => vi.restoreAllMocks());
 
   it("past 80% of the limit the tick runs only the essential loops and warns once a day", async () => {

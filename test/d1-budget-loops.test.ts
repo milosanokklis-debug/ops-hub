@@ -39,7 +39,10 @@ export async function planFindings(db: D1Database, sql: string, large: Set<strin
     alias.set(m[1], m[1]);
     if (m[2] && !NOT_ALIAS.has(m[2].toLowerCase())) alias.set(m[2], m[1]);
   }
-  const { results } = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{ id: number; parent: number; detail: string }>();
+  // The plan only, so every parameter is bound to null.
+  const numbered = [...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1]));
+  const params = numbered.length ? Math.max(...numbered) : (sql.match(/\?/g) ?? []).length;
+  const { results } = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(params).fill(null)).all<{ id: number; parent: number; detail: string }>();
   const tableOf = (detail: string) => {
     const m = /^(?:SCAN|SEARCH) (\w+)/.exec(detail);
     return m ? alias.get(m[1]) ?? m[1] : null;
