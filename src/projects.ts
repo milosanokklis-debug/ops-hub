@@ -1,7 +1,7 @@
 /** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
-import { AGENT_SQL, JOB_DATA, READ_STATE } from "./routes/jobs/shared";
+import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
@@ -101,6 +101,7 @@ const HUB = "service:hub";
  * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
  * v3.39: when ready sections are marked to start (start_requested_at), it starts all of them instead, active or not.
  * v3.40: it also auto-approves the waiting jobs of AUTO projects (autoApprove).
+ * v3.48: and retries their dead jobs after a backoff, at most AUTO_RETRY_MAX times, then raises HELPMEE (autoRetry).
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<boolean> {
@@ -108,6 +109,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
   if (projects.length === 0) return false;
   const all = await loadSections(db, projects.map((p) => p.id));
   const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
+  const { results: dead } = await db.prepare(`SELECT id, project_id, section_key, auto_retries, updated_at, note FROM jobs INDEXED BY jobs_auto_retry WHERE auto_retries <= ${AUTO_RETRY_MAX} AND ${AUTO_RETRYABLE}`).all<DeadJob>();
   const at = iso(nowMs);
   let wrote = false;
   for (const p of projects) {
@@ -115,6 +117,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
       const stmts = [
         ...projectStep(db, p, all.filter((s) => s.project_id === p.id), at),
         ...waiting.filter((j) => j.project_id === p.id).flatMap((j) => autoApprove(db, p.id, j.id, at)),
+        ...dead.filter((j) => j.project_id === p.id).flatMap((j) => autoRetry(db, j, nowMs)),
       ];
       if (stmts.length) {
         await db.batch(stmts);
@@ -143,6 +146,46 @@ function autoApprove(db: D1Database, projectId: string, jobId: string, at: strin
       .bind(`auto-approved: project ${projectId} runs in AUTO drive`, at, token, jobId),
     eventFor(db, "jobs", token, { at, actor: HUB, type: "job.approved" }, JOB_DATA),
     logChange(db, "jobs", token, { kind: "job", text: `job ${jobId} auto-approved (project AUTO)`, jobId }, HUB, at),
+  ];
+}
+
+/** v3.48: an AUTO project retries a dead job at most this many times, then raises HELPMEE. */
+const AUTO_RETRY_MAX = 3;
+
+/**
+ * v3.48: a dead section or change job of an active AUTO project; a section job only while its section still runs it
+ * and is not skipped. Read on `jobs`; the candidate read adds `auto_retries <= AUTO_RETRY_MAX` for the partial index.
+ */
+const AUTO_RETRYABLE = `state = 'dead' AND project_role IN ('section', 'change')
+  AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto')
+  AND (project_role = 'change' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = jobs.project_id AND s.key = jobs.section_key AND s.job_id = jobs.id AND s.skipped_at IS NULL))`;
+
+interface DeadJob { id: string; project_id: string; section_key: string | null; auto_retries: number; updated_at: string; note: string | null }
+
+/**
+ * v3.48: retry n (1..AUTO_RETRY_MAX) of a dead job, due 15 * 2^(n-1) minutes after it died; at the cap, one HELPMEE
+ * (auto_retries goes past the cap so a cleared flag stays cleared). Every write holds only while the job is still
+ * AUTO_RETRYABLE at the count read, so a manual retry, skip or cancel in between, or an overlapping run, wins.
+ */
+function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStatement[] {
+  const at = iso(nowMs);
+  const token = newToken();
+  const guard = `auto_retries = ${Number(j.auto_retries)} AND ${AUTO_RETRYABLE}`;
+  const last = (j.note ?? "").slice(0, 300);
+  if (j.auto_retries >= AUTO_RETRY_MAX) {
+    return [
+      db.prepare(`UPDATE jobs SET auto_retries = auto_retries + 1, wtoken = ? WHERE id = ? AND ${guard}`).bind(token, j.id),
+      ...setFlag(db, j.id, "helpmee", `auto-retry gave up after ${AUTO_RETRY_MAX} retries; last error: ${last}`, { at, actor: HUB, type: "flag.set" },
+        "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [j.id, token]),
+    ];
+  }
+  if (Date.parse(j.updated_at) + 15 * 60_000 * 2 ** j.auto_retries > nowMs) return [];
+  const n = j.auto_retries + 1;
+  return [
+    ...resetJob(db, j.id, token, { at, actor: HUB, type: "job.retried" }, "auto_retries + 1", guard),
+    db.prepare("INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, id, ?, ?, ? FROM jobs WHERE wtoken = ?")
+      .bind(crypto.randomUUID(), at, HUB, `auto-retry ${n}/${AUTO_RETRY_MAX} after dead: ${last}`, token),
+    logChange(db, "jobs", token, { kind: "job", text: `job ${j.id} auto-retried (${n}/${AUTO_RETRY_MAX})`, sectionKey: j.section_key, jobId: j.id }, HUB, at),
   ];
 }
 

@@ -9,7 +9,7 @@ import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { createProject, listProjects } from "./projects";
-import { allowMerge, approve, cancel, reject, setDrive, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { jobHead } from "./jobs/shared";
 import { clear as clearFlag, set as setFlag } from "./flags";
@@ -55,6 +55,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/retry$/, bases: ["device"], handler: onJob(retry) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },

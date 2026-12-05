@@ -804,6 +804,7 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/jobs/:id/approve | yes | {note?} | Approves an `awaiting_approval` job of the lane, whoever created it; no Setting needed |
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
 | POST /console/jobs/:id/cancel | yes | {note?} | As POST /jobs/:id/cancel |
+| POST /console/jobs/:id/retry | yes | {note?} | As POST /jobs/:id/retry (v3.48) |
 | POST /console/jobs/:id/flags | yes | {kind, reason} | As POST /jobs/:id/flags |
 | POST /console/jobs/:id/flags/:kind/clear | yes | {} | Clears any flag kind, `helpmee` included |
 | POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the effects of a person's answer (v3.5). A question of another job is 404 |
@@ -1589,3 +1590,24 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   reads only new events. A poller that sends `since=0` each time reads every event of the type.
 - **Client 0.19.0.** `JobFilter` adds `open?: "1"` (v3.19) and `progress_since?: number` (v3.33); `Job` adds
   `progress_truncated?: boolean`; new `changes(since?)` calls GET /changes (v3.43) and returns `Changes {seq, changed}`.
+
+## Contract v3.48: retrying dead jobs
+
+- **Retry a job.** `POST /jobs/:id/retry` (Both; a device only for a job of its own lane; body `{note?}`, note at most
+  5000 chars) and `POST /console/jobs/:id/retry` (the console, same body; another lane's job is 403 `wrong_lane`; a
+  console event turn may call it, as with cancel). A job whose read state is `dead` or `failed` goes back to its start
+  state for a new run: a v1 job to `ready`; a v3 job to `approved` when its latest `job.approved`/`job.rejected` event
+  is `job.approved` (the approved handoff stands), else to `qualifying`. `attempts` goes to 0, the holder and lease are
+  cleared, a `job.retried` event is written and a progress entry `retried by <actor>[: note]`. A cancelled job, or a
+  job in any other state, is 409 `bad_state`. The response is the job. The section running the job (if any) logs its
+  next finish again.
+- **Auto-retry in AUTO projects.** Each projects loop run (every 5 minutes) retries a `dead` (not failed or cancelled)
+  `section` or `change` job of an `active` project in `auto` drive; a section job only while it is still its section's
+  job and the section is not skipped. Retry n (1 to 3) is due 15 x 2^(n-1) minutes after the job went dead
+  (`updated_at`: 15, 30, then 60 minutes), with the same start state and `job.retried` event (actor `service:hub`), a
+  progress entry `auto-retry <n>/3 after dead: <last note, 300 chars>` and a project change `job <id> auto-retried
+  (<n>/3)`. After 3 automatic retries a dead job gets one `helpmee` flag, `auto-retry gave up after 3 retries; last
+  error: <note>`, and is not retried or flagged again. A manual retry (above) gives the job a fresh budget of 3. PLAN
+  projects, standalone jobs and `plan` jobs are never retried automatically. Every write is guarded, so a manual retry,
+  skip or cancel in between wins and overlapping runs retry once.
+- **Storage.** Migration 0030 adds `jobs.auto_retries` (not in the job shape) and the partial index `jobs_auto_retry`.
