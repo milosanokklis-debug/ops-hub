@@ -72,14 +72,14 @@ async function auditorList(db: D1Database) {
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.state = 'open') AS findings_open
        FROM improvement_agents a ORDER BY key`,
     ),
-    db.prepare(`SELECT auditor, min(id) AS id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
+    db.prepare(`SELECT auditor, min(id) AS id, max(test_target IS NOT NULL) AS test FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
   ]);
-  const runningBy = new Map((running.results as { auditor: string; id: string }[]).map((r) => [r.auditor, r.id]));
+  const runningBy = new Map((running.results as { auditor: string; id: string; test: number }[]).map((r) => [r.auditor, r]));
   return {
     kill_switch: await killSwitchOn(db),
     auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
-      current_target: a.current_target, running_job_id: runningBy.get(a.key) ?? null,
+      current_target: a.current_target, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
       stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open },
     })),
@@ -125,6 +125,19 @@ async function patchOne(c: Ctx): Promise<Response> {
   return oneAuditor(db, key);
 }
 
+const conflict = (detail: string) => new HttpError(409, "bad_state", detail);
+/** SQL with one bind, the auditor key: a test run may start (the checks of assertTestMayRun). */
+const TEST_GUARD = `NOT EXISTS (SELECT 1 FROM kv WHERE key = '${KILL_SWITCH}' AND value = '1')
+  AND EXISTS (SELECT 1 FROM improvement_agents WHERE key = ? AND selftest_state IS NOT 'failed')
+  AND NOT EXISTS (SELECT 1 FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED})`;
+
+async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
+  if (await killSwitchOn(db)) throw conflict("the auditors' kill switch is on");
+  if ((await auditorRow(db, key)).selftest_state === "failed") throw conflict("self-test is failing: rerun the self-test (opsctl audit selftest) first");
+  const open = await db.prepare(`SELECT id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} LIMIT 1`).first<{ id: string }>();
+  if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
+}
+
 /** v3.48: a one-shot audit job on one target; the auditor's schedule is not touched. */
 async function postTest(c: Ctx): Promise<Response> {
   assertOwner(c);
@@ -136,12 +149,17 @@ async function postTest(c: Ctx): Promise<Response> {
   const target = reqStr(b.target, "target", 300);
   const db = c.env.DB;
   await assertHubRepos(db, "hub", repos);
+  await assertTestMayRun(db, key);
   const id = crypto.randomUUID();
   const title = `Audit test: ${key} on ${target}`;
-  await db.batch(approvedJobInsert(db, {
+  const [ins] = await db.batch(approvedJobInsert(db, {
     id, repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title, agent: key, tier: "opus", mode: "light",
     auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), test_target: target,
-  }));
+  }, TEST_GUARD, [key]));
+  if (ins.meta.changes === 0) {
+    await assertTestMayRun(db, key);
+    throw conflict("another audit job started at the same time: try again");
+  }
   return json(await oneJob(db, id), 201);
 }
 
