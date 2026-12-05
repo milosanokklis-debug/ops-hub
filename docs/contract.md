@@ -1510,7 +1510,8 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 ## Contract v3.43: D1 read limit
 
 - **503 `d1_quota`.** When a D1 call fails because the free-tier daily read limit is used up (the error text names
-  `rows_read`, `limit` or `7500`, or its cause has code 7500; a SQL syntax error stays 500 `internal`), every route
+  `rows_read` or `7500`, or both "read" and "limit", or its cause has code 7500; a SQL syntax error, a storage limit
+  or a rate limit stays 500 `internal`), every route
   except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
   max(300 s, Retry-After) before the next call and log one line, no traceback. `ops-hub call` prints the header as a
