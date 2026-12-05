@@ -15,6 +15,11 @@ const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
 /** A job of an auditor is running while its state is not one of these. */
 export const FINISHED = "('done', 'dead', 'failed')";
 const KILL_SWITCH = "auditors_kill_switch";
+/** The repos each audit job works on: the first is the job's repo, the rest are related. */
+export const AUDIT_REPOS: Record<string, string[]> = {
+  "agent-audit": ["milosanokklis-debug/ops-controller"],
+  "hub-audit": ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"],
+};
 
 export interface AuditorRow {
   key: string; enabled: number; cadence: Cadence; targets: string | null; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
@@ -33,7 +38,7 @@ export async function killSwitchOn(db: D1Database): Promise<boolean> {
 
 interface ApprovedJob {
   id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
-  auditor: string | null; key: string; actor: string; at: string; token: string;
+  auditor: string | null; key: string; actor: string; at: string; token: string; test_target?: string;
 }
 
 /**
@@ -44,9 +49,10 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
   return [
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
-         handoff, brief, agent, tier, mode, auditor)
-       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor, ...gb),
+         handoff, brief, agent, tier, mode, auditor, test_target)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor,
+      j.test_target ?? null, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
 }
@@ -66,14 +72,14 @@ async function auditorList(db: D1Database) {
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.state = 'open') AS findings_open
        FROM improvement_agents a ORDER BY key`,
     ),
-    db.prepare(`SELECT auditor, min(id) AS id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
+    db.prepare(`SELECT auditor, min(id) AS id, max(test_target IS NOT NULL) AS test FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
   ]);
-  const runningBy = new Map((running.results as { auditor: string; id: string }[]).map((r) => [r.auditor, r.id]));
+  const runningBy = new Map((running.results as { auditor: string; id: string; test: number }[]).map((r) => [r.auditor, r]));
   return {
     kill_switch: await killSwitchOn(db),
     auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
-      current_target: a.current_target, running_job_id: runningBy.get(a.key) ?? null,
+      current_target: a.current_target, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
       stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open },
     })),
@@ -117,6 +123,43 @@ async function patchOne(c: Ctx): Promise<Response> {
   await db.prepare("UPDATE improvement_agents SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ?, updated_at = ? WHERE key = ?")
     .bind(enabled === null ? null : Number(enabled), cad, next, now, key).run();
   return oneAuditor(db, key);
+}
+
+const conflict = (detail: string) => new HttpError(409, "bad_state", detail);
+/** SQL with one bind, the auditor key: a test run may start (the checks of assertTestMayRun). */
+const TEST_GUARD = `NOT EXISTS (SELECT 1 FROM kv WHERE key = '${KILL_SWITCH}' AND value = '1')
+  AND EXISTS (SELECT 1 FROM improvement_agents WHERE key = ? AND selftest_state IS NOT 'failed')
+  AND NOT EXISTS (SELECT 1 FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED})`;
+
+async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
+  if (await killSwitchOn(db)) throw conflict("the auditors' kill switch is on");
+  if ((await auditorRow(db, key)).selftest_state === "failed") throw conflict("self-test is failing: rerun the self-test (opsctl audit selftest) first");
+  const open = await db.prepare(`SELECT id FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} LIMIT 1`).first<{ id: string }>();
+  if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
+}
+
+/** v3.49: a one-shot audit job on one target; the auditor's schedule is not touched. */
+async function postTest(c: Ctx): Promise<Response> {
+  assertOwner(c);
+  const [key] = c.params;
+  const repos = Object.hasOwn(AUDIT_REPOS, key) ? AUDIT_REPOS[key] : undefined;
+  if (!repos) throw new HttpError(400, "bad_request", `only ${Object.keys(AUDIT_REPOS).join(", ")} have a test run`);
+  const b = jsonBody(c);
+  onlyKeys(b, ["target"]);
+  const target = reqStr(b.target, "target", 300);
+  const db = c.env.DB;
+  await assertHubRepos(db, "hub", repos);
+  const id = crypto.randomUUID();
+  const title = `Audit test: ${key} on ${target}`;
+  const [ins] = await db.batch(approvedJobInsert(db, {
+    id, repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title, agent: key, tier: "opus", mode: "light",
+    auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), test_target: target,
+  }, TEST_GUARD, [key]));
+  if (ins.meta.changes === 0) {
+    await assertTestMayRun(db, key);
+    throw conflict("another audit job started at the same time: try again");
+  }
+  return json(await oneJob(db, id), 201);
 }
 
 async function selftest(c: Ctx): Promise<Response> {
@@ -349,6 +392,7 @@ export const auditorRoutes: Route[] = [
   { method: "PATCH", pattern: /^\/admin\/auditors$/, bases: [...BOTH], handler: patchAll },
   { method: "PATCH", pattern: /^\/admin\/auditors\/([^/]+)$/, bases: [...BOTH], handler: patchOne },
   { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/selftest$/, bases: [...BOTH], handler: selftest },
+  { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/test$/, bases: [...BOTH], handler: postTest },
   { method: "POST", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: postSweep },
   { method: "GET", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: listSweeps },
   { method: "POST", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: postFinding },

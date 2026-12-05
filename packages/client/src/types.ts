@@ -95,6 +95,8 @@ export interface Job {
   project_role?: ProjectRole | null;
   /** v3.42: the auditor key of an audit job (claim stage `audit`); null otherwise. Absent from an older hub. */
   auditor?: string | null;
+  /** v3.49: the one target of an auditor's test run; null otherwise. Absent from an older hub. */
+  test_target?: string | null;
   /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
   chat?: JobChatSummary;
   /** v3.32: the Qualifier's size estimate; null when it gave none. Absent from an older hub. */
@@ -456,6 +458,7 @@ export type Cadence = "hourly" | "daily" | "weekly" | "monthly";
 export interface Auditor {
   key: AuditorKey; enabled: boolean; cadence: Cadence; targets: unknown; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
   /** the auditor's job not done, dead or failed */ running_job_id: string | null;
+  /** v3.49: that job is a test run */ running_test: boolean;
   selftest: { state: "passed" | "failed" | null; at: string | null; details: Record<string, unknown> | null };
   stats: { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number };
 }

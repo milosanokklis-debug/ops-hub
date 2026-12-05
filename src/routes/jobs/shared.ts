@@ -12,7 +12,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target"] as const;
 /** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
 export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */

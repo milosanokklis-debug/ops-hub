@@ -47,6 +47,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.45 | v3.45 |
 | GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.46 | v3.46 |
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
+| POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1611,3 +1612,22 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   projects, standalone jobs and `plan` jobs are never retried automatically. Every write is guarded, so a manual retry,
   skip or cancel in between wins and overlapping runs retry once.
 - **Storage.** Migration 0030 adds `jobs.auto_retries` (not in the job shape) and the partial index `jobs_auto_retry`.
+
+## Contract v3.49: auditor test run
+
+- **POST /admin/auditors/:key/test** `{target: string}` (non-empty, at most 300 characters, no other key), a person
+  only (403 `forbidden` for a device or a console turn). It opens one audit job for `agent-audit` or `hub-audit` even
+  when that auditor is disabled, and returns the job with 201. Another key (`lane-sweep` included) is 400
+  `bad_request`; a bad body is 422 `bad_body`. Refusals are 409 `bad_state` with the reason in `detail`: the kill switch
+  is on; the auditor's self-test failed ("self-test is failing: rerun the self-test (opsctl audit selftest) first"); or
+  an audit job of any auditor is not `done`, `dead` or `failed` (the detail names its id). The checks hold in the
+  insert itself, so two test runs at once open at most one job.
+- **The job** is an audit job as in v3.42 (`auditor` = `agent` = the key, `tier` `opus`, `mode` `light`, AUTO drive,
+  `approved`, the auditor's repos), created by the owner, with title, prompt, brief and handoff
+  `Audit test: <key> on <target>`, idempotency key `audit-test:<key>:<job id>` and the new column `jobs.test_target` =
+  the target (migration 0031; null on every other job, carried by GET /jobs, /jobs/:id and claims). The controller runs
+  only that target. The auditor's `enabled`, `cadence`, `next_run_at`, `last_run_at` and `current_target` are not
+  written; while the test job is open the scheduler opens no job of that auditor (it is running).
+- **GET /admin/auditors** adds `running_test` per auditor: true when its running job (`running_job_id`) is a test run.
+  Stats are unchanged.
+- **Client.** `Job` adds `test_target?: string | null`; `Auditor` adds `running_test: boolean`.
