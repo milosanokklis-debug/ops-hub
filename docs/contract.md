@@ -1513,7 +1513,8 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `rows_read`, `limit` or `7500`, or its cause has code 7500; a SQL syntax error stays 500 `internal`), every route
   except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
-  max(300 s, Retry-After) before the next call and log one line, no traceback.
+  max(300 s, Retry-After) before the next call and log one line, no traceback. `ops-hub call` prints the header as a
+  `retry-after: <seconds>` line on stderr after the status line; without it a client waits until 00:00 UTC.
 - **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above).
 - **Loop cadence.** The cron still fires every minute. The `ops` alerts, `projects` ordering, `auditors` scheduler
   (with its early sweeps) and `afterfix` check run only at minutes divisible by 5, so they act up to 5 minutes later

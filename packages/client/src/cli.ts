@@ -129,6 +129,8 @@ async function call(args: string[], io: Io, cfg: Config, base: string | undefine
   }
   const res = await (io.fetch ?? fetch)(base + path, { method, headers, body });
   io.stderr(`${res.status} ${res.statusText}`);
+  const retryAfter = res.headers.get("retry-after");
+  if (retryAfter) io.stderr(`retry-after: ${retryAfter}`);
   const text = await res.text();
   if (text) io.stdout(text);
   return res.ok ? 0 : 1;
