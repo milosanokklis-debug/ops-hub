@@ -1,0 +1,95 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import { expireLeases } from "../src/lease";
+import { opsAlerts } from "../src/loops/ops";
+import { rollupUsage } from "../src/usage";
+import { consoleCall, consoleTurn } from "./console-helpers";
+import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+
+/** Every statement `run` prepares (batches included), deduplicated. */
+async function statements(run: () => Promise<unknown>): Promise<string[]> {
+  const spy = vi.spyOn(env.DB, "prepare");
+  try {
+    await run();
+    return [...new Set(spy.mock.calls.map(([sql]) => sql))];
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/**
+ * The plan lines that read a whole table: a SCAN of anything but a constant row, a subquery, a CTE or a bound JSON
+ * array (json_each). `devices` (alias d) is the exception: the registry of a few PCs, and opsAlerts needs every
+ * device's latest heartbeat; any other plan reads far more rows.
+ */
+async function tableScans(sql: string): Promise<string[]> {
+  const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
+  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
+  return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d$|devices\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
+}
+
+async function expectNoScans(name: string, run: () => Promise<unknown>, mustSee: RegExp[]): Promise<void> {
+  const sqls = await statements(run);
+  for (const re of mustSee) expect(sqls.some((s) => re.test(s)), `${name}: no statement matches ${re}`).toBe(true);
+  for (const sql of sqls) expect(await tableScans(sql), `${name}: ${sql}`).toEqual([]);
+}
+
+const jobBody = (lane: string) => ({ lane, repo: "owner/plans", path: `src/p-${crypto.randomUUID()}`, title: "Plan", prompt: "p", idempotency_key: `qp-${crypto.randomUUID()}`, flow: "v3" });
+
+async function deviceWithJob(): Promise<TestDevice> {
+  const d = await makeDevice("work");
+  const j = (await (await deviceCall(d, "POST", "/jobs", jobBody("work"))).json()) as { id: string };
+  await deviceCall(d, "POST", `/jobs/${j.id}/flags`, { kind: "stalled", reason: "x" });
+  return d;
+}
+
+describe("v3.43 hot queries never scan a table", () => {
+  it("the guard sees a table scan", async () => {
+    expect(await tableScans("SELECT id FROM jobs WHERE title = ?")).toEqual(["SCAN jobs"]);
+  });
+
+  it("GET /jobs?open=1, with and without progress_since and fields=summary", async () => {
+    const d = await deviceWithJob();
+    for (const q of ["?open=1", "?open=1&progress_since=0", "?open=1&progress_since=1", "?open=1&fields=summary"]) {
+      await expectNoScans(`GET /jobs${q}`, async () => expect((await deviceCall(d, "GET", `/jobs${q}`)).status).toBe(200),
+        [/FROM jobs WHERE/, /FROM devices WHERE id = \?/]);
+    }
+    await expectNoScans("GET /jobs?open=1 subselects", async () => deviceCall(d, "GET", "/jobs?open=1&progress_since=1"),
+      [/FROM questions/, /FROM job_flags/, /FROM job_progress/]);
+  });
+
+  it("GET /console/pending, console claim and renew (liveTurn and the remainder subselects)", async () => {
+    const d = await makeDevice("work");
+    await expectNoScans("GET /console/pending", async () => expect((await deviceCall(d, "GET", "/console/pending")).status).toBe(200), [/FROM consoles/]);
+    await consoleTurn(d);
+    await personCall("POST", `/consoles/${d.lane}/messages`, { text: "again" });
+    let token = "";
+    await expectNoScans("POST /console/claim", async () => {
+      const r = await consoleCall(d, "POST", "/console/claim", {});
+      expect(r.status).toBe(200);
+      token = ((await r.json()) as { token: string }).token;
+    }, [/FROM console_messages WHERE lane = consoles.lane/]);
+    await expectNoScans("POST /console/renew", async () => expect((await consoleCall(d, "POST", "/console/renew", {}, token)).status).toBe(200),
+      [/turn_token_hash = \?/]);
+  });
+
+  it("heartbeat, commands claim and GET /changes", async () => {
+    const d = await makeDevice("work");
+    await expectNoScans("POST /heartbeat", async () => expect((await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 })).status).toBe(200),
+      [/INSERT INTO heartbeats/]);
+    await expectNoScans("POST /commands/claim", async () => expect((await deviceCall(d, "POST", "/commands/claim", {})).status).toBeLessThan(300),
+      [/FROM commands|UPDATE commands/]);
+    await expectNoScans("GET /changes", async () => expect((await deviceCall(d, "GET", "/changes?since=0")).status).toBe(200), [/FROM kv/]);
+  });
+
+  it("expireLeases, opsAlerts and rollupUsage", async () => {
+    const d = await makeDevice("work");
+    const j = (await (await deviceCall(d, "POST", "/jobs", jobBody("work"))).json()) as { id: string };
+    const now = Date.now();
+    await env.DB.prepare("UPDATE jobs SET state = 'claimed', lease_expires_at = ?, claimed_by = ? WHERE id = ?").bind(new Date(now - 1000).toISOString(), d.id, j.id).run();
+    await expectNoScans("expireLeases", () => expireLeases(env.DB, now), [/UPDATE jobs SET attempts/]);
+    await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
+    await expectNoScans("opsAlerts", () => opsAlerts(env, now + 10 * 60_000), [/JOIN heartbeats h/]);
+    await expectNoScans("rollupUsage", () => rollupUsage(env.DB, now), [/FROM agent_runs r/]);
+  });
+});
