@@ -22,7 +22,7 @@ export function isD1Quota(e: unknown): boolean {
   const cause = e.cause as { code?: unknown; message?: unknown } | undefined;
   if (cause?.code === 7500) return true;
   const text = `${e.message} ${typeof cause?.message === "string" ? cause.message : ""}`;
-  return /rows_read|7500|\blimit\b/i.test(text) && !/syntax error/i.test(text);
+  return (/rows_read|7500/i.test(text) || (/\blimit\b/i.test(text) && /\breads?\b/i.test(text))) && !/syntax error/i.test(text);
 }
 
 /** v3.43: 503 d1_quota, Retry-After the whole seconds to the next 00:00 UTC (the D1 daily reset). */
