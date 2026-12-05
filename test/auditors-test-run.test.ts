@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { auditorsLoop } from "../src/loops/auditors";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 
@@ -82,5 +83,22 @@ describe("auditor test run (v3.48)", () => {
     expect(await runningTest("hub-audit")).toBe(false);
     await db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").bind(job.id).run();
     expect(await runningTest("agent-audit")).toBe(false);
+  });
+
+  it("keeps the scheduler from opening a second job while the test runs, then lets the due cycle run", async () => {
+    const T = Date.now();
+    const due = new Date(T - 60_000).toISOString();
+    await setAuditor("agent-audit", `enabled = 1, next_run_at = '${due}'`);
+    const test = (await (await post("agent-audit")).json()) as { id: string };
+
+    await auditorsLoop(db, T);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor = 'agent-audit'").first()).toEqual({ n: 1 });
+    expect(await db.prepare("SELECT next_run_at, last_run_at FROM improvement_agents WHERE key = 'agent-audit'").first()).toEqual({ next_run_at: due, last_run_at: null });
+
+    await db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(test.id).run();
+    await auditorsLoop(db, T);
+    const jobs = await db.prepare("SELECT test_target, idempotency_key FROM jobs WHERE auditor = 'agent-audit' AND state = 'approved'").all();
+    expect(jobs.results).toEqual([{ test_target: null, idempotency_key: `audit:agent-audit:${due}` }]);
+    expect(await db.prepare("SELECT last_run_at FROM improvement_agents WHERE key = 'agent-audit'").first()).toEqual({ last_run_at: new Date(T).toISOString() });
   });
 });
