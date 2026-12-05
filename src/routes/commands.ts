@@ -13,11 +13,12 @@ interface CommandRow { id: string; kind: string; device_id: string; device_name?
 
 const toCommand = (r: CommandRow) => ({ ...r, result: r.result === null ? null : JSON.parse(r.result) });
 
-/** Times out running commands (minute tick and POST /v1/commands). */
-export async function sweepCommands(db: D1Database, nowMs: number): Promise<void> {
-  await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = NULL WHERE state = 'running' AND started_at < ?")
+/** Times out running commands (minute tick and POST /v1/commands). True when one timed out. */
+export async function sweepCommands(db: D1Database, nowMs: number): Promise<boolean> {
+  const r = await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = NULL WHERE state = 'running' AND started_at < ?")
     .bind(new Date(nowMs).toISOString(), new Date(nowMs - COMMAND_TIMEOUT_MS).toISOString())
     .run();
+  return r.meta.changes > 0;
 }
 
 const cut = (v: unknown, n: number) => (typeof v === "string" && v.length > n ? v.slice(0, n) : v);

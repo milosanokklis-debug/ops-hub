@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
@@ -31,8 +31,8 @@ describe("v3.41 usage_daily rollup", () => {
       env.DB.prepare("INSERT INTO usage_daily (day, role, lane, runs) VALUES (?, 'qa', 'hub', 1)").bind(iso(D + 31 * DAY - 364 * DAY).slice(0, 10)),
     ]);
 
-    await tick(D + 30 * DAY); // the last rollup that includes day D; nothing of D is pruned yet
-    await tick(D + 30 * DAY + 23 * 3_600_000 + 55 * 60_000);
+    await tick(D + DAY); // the last rollup that includes day D (it is yesterday); nothing of D is pruned yet
+    await tick(D + 30 * DAY + 23 * 3_600_000 + 45 * 60_000);
     await tick(D + 31 * DAY); // prunes every raw run of day D
 
     expect((await env.DB.prepare("SELECT count(*) AS n FROM agent_runs WHERE started_at < ?").bind(iso(D + DAY)).first<{ n: number }>())?.n).toBe(0);
@@ -62,5 +62,36 @@ describe("v3.41 usage_daily rollup", () => {
     await tick(start + 4 * 3_600_000);
     expect(await env.DB.prepare("SELECT runs, failures, tokens, cost_usd FROM usage_daily WHERE agent = 'qa-kevin'").first())
       .toEqual({ runs: 1, failures: 0, tokens: 0, cost_usd: 0 });
+  });
+
+  it("v3.43 rolls up only today and yesterday, every 15 minutes, through agent_runs_started", async () => {
+    const d = await makeDevice("hub");
+    const T = Date.parse("2026-06-20T00:00:00.000Z");
+    await run(d.id, "old", T - 10 * DAY + 3_600_000, { agent: "agent-old", outcome: "done", tokens: 100, cost: 1 });
+    await tick(T - 10 * DAY + 2 * 3_600_000);
+    expect(await daily("2026-06-10")).toEqual([expect.objectContaining({ agent: "agent-old", input_tokens: 100 })]);
+
+    await run(d.id, "now", T + 3_600_000, { agent: "agent-now", outcome: "done", tokens: 5, cost: 1 });
+    await tick(T + 3_600_000 + 5 * 60_000);
+    expect(await daily("2026-06-20"), "minute 5 does not roll up").toEqual([]);
+
+    await env.DB.batch([
+      env.DB.prepare("UPDATE agent_runs SET input_tokens = 999 WHERE run_key = 'old'"),
+      env.DB.prepare("UPDATE agent_runs SET input_tokens = 7 WHERE run_key = 'now'"),
+    ]);
+    const spy = vi.spyOn(env.DB, "prepare");
+    try {
+      await tick(T + 3_600_000 + 15 * 60_000);
+      expect(await daily("2026-06-10"), "a frozen day is not rewritten").toEqual([expect.objectContaining({ agent: "agent-old", input_tokens: 100 })]);
+      expect(await daily("2026-06-20")).toEqual([expect.objectContaining({ agent: "agent-now", input_tokens: 7 })]);
+      const sql = spy.mock.calls.map(([q]) => q).find((q) => q.includes("INSERT INTO usage_daily"))!;
+      expect(sql).toBeDefined();
+      const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(iso(T)).all<{ detail: string }>();
+      const plan = results.map((r) => r.detail).join("\n");
+      expect(plan).toMatch(/agent_runs_started/);
+      expect(plan).not.toMatch(/SCAN (agent_runs|r)\b/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

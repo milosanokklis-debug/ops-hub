@@ -69,4 +69,21 @@ describe("cli", () => {
     expect(text).toMatch(/X-Device-Id: dev-9/);
     expect(text).toMatch(/X-Signature: [A-Za-z0-9+/=]{80,}/);
   });
+
+  it("v3.43 call prints a Retry-After header on stderr after the status line", async () => {
+    const home = mkdtempSync(join(tmpdir(), "opshub-"));
+    const env = { HOME: home, OPS_HUB_KEY_STORE: "file", OPS_HUB_URL: "https://hub.example", OPS_HUB_DEVICE_ID: "dev-9" };
+    expect(await run(["keygen"], io(env).io)).toBe(0);
+    const quota = { error: "d1_quota", detail: "daily D1 read limit reached; retry after 00:00 UTC" };
+    const t = io(env);
+    const code = await run(["call", "GET", "/jobs"], {
+      ...t.io, fetch: (async () => new Response(JSON.stringify(quota), { status: 503, statusText: "Service Unavailable", headers: { "retry-after": "1200" } })) as typeof fetch,
+    });
+    expect(code).toBe(1);
+    expect(t.err).toEqual(["503 Service Unavailable", "retry-after: 1200"]);
+    expect(JSON.parse(t.out.join(""))).toEqual(quota);
+    const ok = io(env);
+    await run(["call", "GET", "/jobs"], { ...ok.io, fetch: (async () => new Response("[]", { status: 200, statusText: "OK" })) as typeof fetch });
+    expect(ok.err).toEqual(["200 OK"]);
+  });
 });

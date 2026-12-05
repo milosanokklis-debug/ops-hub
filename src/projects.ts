@@ -103,23 +103,28 @@ const HUB = "service:hub";
  * v3.40: it also auto-approves the waiting jobs of AUTO projects (autoApprove).
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
-export async function projectsLoop(db: D1Database, nowMs: number): Promise<void> {
+export async function projectsLoop(db: D1Database, nowMs: number): Promise<boolean> {
   const { results: projects } = await db.prepare("SELECT id, lane, title, drive FROM projects WHERE state = 'active'").all<{ id: string; lane: string; title: string; drive: string }>();
-  if (projects.length === 0) return;
+  if (projects.length === 0) return false;
   const all = await loadSections(db, projects.map((p) => p.id));
   const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
   const at = iso(nowMs);
+  let wrote = false;
   for (const p of projects) {
     try {
       const stmts = [
         ...projectStep(db, p, all.filter((s) => s.project_id === p.id), at),
         ...waiting.filter((j) => j.project_id === p.id).flatMap((j) => autoApprove(db, p.id, j.id, at)),
       ];
-      if (stmts.length) await db.batch(stmts);
+      if (stmts.length) {
+        await db.batch(stmts);
+        wrote = true;
+      }
     } catch (e) {
       console.error(`projects loop failed on project ${p.id}`, e);
     }
   }
+  return wrote;
 }
 
 /**

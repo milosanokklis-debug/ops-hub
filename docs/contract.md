@@ -255,6 +255,7 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
 routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
 closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
+503 `d1_quota` when the hub's D1 database has used its daily read limit (v3.43, below).
 A once-a-day run (summary, check-in) that fails is tried again the next minute. A device reads proposals and settings only for its own lane (v3.13); only a person changes settings.
 Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
 show them only their lane.
@@ -1373,10 +1374,9 @@ request field is optional: a current controller or PC agent keeps working unchan
   carry `agent` (string or null). `/runs/summary` is unchanged.
 - **usage_daily**: per UTC day, `agent`, `role`, `lane`, `repo`, `model` and `project` (the run's job's project; '' for
   none), the sums `runs`, `failures` (outcome `error` or `killed`), the four token counts, `tokens` (their sum),
-  `cost_usd`, `num_turns`, `duration_ms`. Every 5 minutes the cron recomputes each day from the first UTC day whose
-  start is within the last 30 days (that day and later still have all their raw runs); earlier days are frozen, since
-  raw runs go after 30 days. The rollup runs before the hourly run prune. Rows more than 365 days back are deleted at
-  minute 0. A run posted after its day is frozen is not counted.
+  `cost_usd`, `num_turns`, `duration_ms`. Every 15 minutes (v3.43; was every 5) the cron recomputes yesterday and
+  today (UTC); earlier days are frozen. The rollup runs before the hourly run prune. Rows more than 365 days back are
+  deleted at minute 0. A run posted, or changed, after its day is frozen is not counted.
 - **cron_last_run**: after every minute's loops the cron writes kv `cron_last_run` (ISO time).
 - **POST /heartbeat** also takes optional `metrics: {cpu_pct, mem_pct, swap_pct (each 0..100), disk_free_gb (>= 0),
   load1 (>= 0)}` (only those keys, each optional), `units` (object of up to 50 unit name (1 to 100 chars) -> state
@@ -1506,3 +1506,31 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
 Client: `Job.auditor`; `CommandKind` (`update` | `sweep`) on `Command` and `CommandInput`; `ClaimStage` with `audit`;
 new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `FindingMetric`, `FindingInput`, `Finding`,
 `FindingsResponse`, `FixRequest`, `SweepReport`, `SweepReportInput`. No new client calls in this version.
+
+## Contract v3.43: D1 read limit
+
+- **503 `d1_quota`.** When a D1 call fails because the free-tier daily read limit is used up (the error text names
+  `rows_read` or `7500`, or both "read" and "limit", or its cause has code 7500; a SQL syntax error, a storage limit
+  or a rate limit stays 500 `internal`), every route
+  except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
+  with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
+  max(300 s, Retry-After) before the next call and log one line, no traceback. `ops-hub call` prints the header as a
+  `retry-after: <seconds>` line on stderr after the status line; without it a client waits until 00:00 UTC.
+- **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above).
+- **Loop cadence.** The cron still fires every minute. The `ops` alerts, `projects` ordering, `auditors` scheduler
+  (with its early sweeps) and `afterfix` check run only at minutes divisible by 5, so they act up to 5 minutes later
+  than before. Lease expiry, command sweep, GitHub deliveries, progress, summary, check-in and delivery stay every
+  minute.
+- **Change stamp (kv `change_seq`).** A counter the hub raises after every non-GET request it answers 200 to 299
+  (not 204) on /v1, /d/v1 and /p, except these, which would move it every minute: POST /heartbeat, POST /runs, PUT
+  /usage/windows, POST /feeds/health, POST /console/claim, POST /console/renew, POST /queue/:id/renew and POST
+  /p/github. The minute loops raise it once when they changed rows: an expired lease, a timed-out command, a processed
+  GitHub delivery, a projects step or auto-approval, an auditor run or sweep.
+
+| Route | Caller | Body | Response |
+|---|---|---|---|
+| GET /changes | Both | none; query `since=<seq>` (an integer, optional) | 200 `{seq, changed}`: `seq` the current stamp (0 before the first change), `changed` true when `seq` differs from `since` or `since` is missing. Reads one kv row. A non-integer `since` is 422. A hub before v3.43 answers 404 |
+
+  A poller calls GET /changes with the last seq it saw and does its full read (e.g. GET /jobs?open=1) only when
+  `changed` is true, and in any case at least every 300 s: a change the stamp misses is then seen at most 5 minutes
+  late. On 404 it keeps its full read every poll.
