@@ -29,12 +29,14 @@ export async function runLoops(loops: Loop[]): Promise<void> {
 }
 
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
+  // v3.43: the heavier loops run every 5 minutes to stay under the D1 daily read limit.
+  const fiveMin = new Date(nowMs).getUTCMinutes() % 5 === 0;
   await runLoops([
     ["progress", () => progressCheck(env, nowMs)],
     ["warn", async () => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
     ["summary", () => morningSummary(env, nowMs)],
     ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
-    ["ops", () => opsAlerts(env, nowMs)],
+    ["ops", async () => { if (fiveMin) await opsAlerts(env, nowMs); }],
     ["github", () => processDeliveries(env, nowMs)],
     ["lease", () => expireLeases(env.DB, nowMs)],
     ["commands", () => sweepCommands(env.DB, nowMs)],
@@ -46,9 +48,9 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     }],
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
     ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
-    ["projects", () => projectsLoop(env.DB, nowMs)],
-    ["auditors", () => auditorsLoop(env.DB, nowMs)],
-    ["afterfix", () => afterFixLoop(env.DB, nowMs)],
+    ["projects", async () => { if (fiveMin) await projectsLoop(env.DB, nowMs); }],
+    ["auditors", async () => { if (fiveMin) await auditorsLoop(env.DB, nowMs); }],
+    ["afterfix", async () => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", () => deliver(env, nowMs)],
     ["cron", () => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],

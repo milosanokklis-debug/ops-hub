@@ -1515,3 +1515,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
   max(300 s, Retry-After) before the next call and log one line, no traceback.
 - **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above).
+- **Loop cadence.** The cron still fires every minute. The `ops` alerts, `projects` ordering, `auditors` scheduler
+  (with its early sweeps) and `afterfix` check run only at minutes divisible by 5, so they act up to 5 minutes later
+  than before. Lease expiry, command sweep, GitHub deliveries, progress, summary, check-in and delivery stay every
+  minute.
