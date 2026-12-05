@@ -152,7 +152,7 @@ export async function withQuestions(db: D1Database, rows: JobRow[], since: numbe
   // v3.44: a list carries only the latest progress entry of a closed job, one index seek each.
   const closed = rows.filter((r) => r.flow === "v3" && CLOSED.has(r.state)).map((r) => r.id);
   const open = rows.filter((r) => r.flow === "v3" && !CLOSED.has(r.state)).map((r) => r.id);
-  const progress = new Map<string, { job_id: string }[]>(v3.map((id) => [id, []]));
+  const progress = new Map<string, { job_id: string }[]>();
   if (closed.length) {
     const { results } = await db.prepare(LATEST_SQL).bind(JSON.stringify(closed)).all<{ job_id: string }>();
     for (const r of results) progress.set(r.job_id, [r]);

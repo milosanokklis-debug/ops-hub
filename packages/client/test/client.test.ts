@@ -111,7 +111,6 @@ describe("typed calls", () => {
   it("v3.47 listJobs sends open and progress_since; changes(since) reads GET /changes", async () => {
     const { f, seen } = fakeFetch((s) => (s.url.includes("/changes") ? Response.json({ seq: 7, changed: true }) : Response.json([])));
     const c = personClient({ baseUrl: BASE, fetch: f });
-    expect(typeof c.changes).toBe("function");
     await c.listJobs({ open: "1" });
     await c.listJobs({ open: "1", progress_since: 12 });
     expect(await c.changes(5)).toEqual({ seq: 7, changed: true });

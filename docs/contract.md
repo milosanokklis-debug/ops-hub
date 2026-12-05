@@ -1585,7 +1585,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   log: use GET /jobs/:id for a job's full progress. A list of open jobs now reads at most 21 progress rows per job, one
   index seek each in one D1 batch.
 - **Event polls.** GET /events?since=<id>&type=<type> reads only the events of that type after the id, on the
-  `events_type_id (type, id)` index (migration 0011; migration 0030 creates it if it is missing), so a poller that keeps its cursor at the highest id it has seen
+  `events_type_id (type, id)` index (migration 0011), so a poller that keeps its cursor at the highest id it has seen
   reads only new events. A poller that sends `since=0` each time reads every event of the type.
 - **Client 0.19.0.** `JobFilter` adds `open?: "1"` (v3.19) and `progress_since?: number` (v3.33); `Job` adds
   `progress_truncated?: boolean`; new `changes(since?)` calls GET /changes (v3.43) and returns `Changes {seq, changed}`.
