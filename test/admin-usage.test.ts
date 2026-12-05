@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { rollupUsage } from "../src/usage";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
@@ -26,11 +27,11 @@ describe("v3.41 GET /admin/usage", () => {
     expect(await r.json()).toEqual({
       by: "agent", range: "7d", since_day: day(6),
       totals: sums(5, 11.5, 4),
-      rows: [{ key: "agent-b", ...sums(1, 8, 1) }, { key: "agent-a", ...sums(3, 3, 2) }, { key: null, ...sums(1, 0.5, 1) }],
+      rows: [{ key: "agent-b", ...sums(1, 8, 1) }, { key: "agent-a", ...sums(3, 3, 2) }, { key: "unknown (auditor)", ...sums(1, 0.5, 1) }],
       days: [
         { day: day(6), key: "agent-a", runs: 2, tokens: 15, cost_usd: 2, failures: 1 },
-        { day: day(1), key: null, runs: 1, tokens: 15, cost_usd: 0.5, failures: 1 },
         { day: day(1), key: "agent-b", runs: 1, tokens: 15, cost_usd: 8, failures: 1 },
+        { day: day(1), key: "unknown (auditor)", runs: 1, tokens: 15, cost_usd: 0.5, failures: 1 },
         { day: day(0), key: "agent-a", runs: 1, tokens: 15, cost_usd: 1, failures: 1 },
       ],
       d1: { day: day(0), rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: false },
@@ -57,5 +58,23 @@ describe("v3.41 GET /admin/usage", () => {
       expect(await r.json()).toMatchObject({ error: "forbidden" });
     }
     expect((await consoleCall(hub, "GET", q, undefined, await consoleTurn(hub))).status).toBe(403);
+  });
+
+  it("job 839dfb2e: an empty agent reads 'unknown (<role>)', never a null key", async () => {
+    await env.DB.prepare(
+      `INSERT INTO usage_daily (day, agent, role, lane, runs, cost_usd) VALUES (?, '', 'devops', 'hub', 1, 2), (?, 'devops', 'devops', 'hub', 1, 1)`,
+    ).bind(day(0), day(0)).run();
+    const r = (await (await personCall("GET", "/admin/usage?by=agent&range=30d")).json()) as { rows: { key: string | null; runs: number }[]; days: { key: string | null }[] };
+    expect(r.rows.map((x) => [x.key, x.runs])).toEqual([["unknown (devops)", 1], ["devops", 1]]);
+    expect(r.days.map((x) => x.key)).toEqual(["devops", "unknown (devops)"]);
+  });
+
+  it("job 839dfb2e: after a rollup of runs posted with no agent, no row has a null key", async () => {
+    const d = await makeDevice("hub");
+    expect((await deviceCall(d, "POST", "/runs", { run_key: "q1", role: "qa", started_at: new Date().toISOString() })).status).toBe(200);
+    await rollupUsage(env.DB, Date.now());
+    const r = (await (await personCall("GET", "/admin/usage?by=agent&range=30d")).json()) as { rows: { key: string | null }[]; days: { key: string | null }[] };
+    expect(r.rows.map((x) => x.key)).toEqual(["qa-kevin"]);
+    expect(r.days.map((x) => x.key)).toEqual(["qa-kevin"]);
   });
 });
