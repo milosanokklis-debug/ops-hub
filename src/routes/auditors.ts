@@ -15,6 +15,11 @@ const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
 /** A job of an auditor is running while its state is not one of these. */
 export const FINISHED = "('done', 'dead', 'failed')";
 const KILL_SWITCH = "auditors_kill_switch";
+/** The repos each audit job works on: the first is the job's repo, the rest are related. */
+export const AUDIT_REPOS: Record<string, string[]> = {
+  "agent-audit": ["milosanokklis-debug/ops-controller"],
+  "hub-audit": ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"],
+};
 
 export interface AuditorRow {
   key: string; enabled: number; cadence: Cadence; targets: string | null; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
@@ -33,7 +38,7 @@ export async function killSwitchOn(db: D1Database): Promise<boolean> {
 
 interface ApprovedJob {
   id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
-  auditor: string | null; key: string; actor: string; at: string; token: string;
+  auditor: string | null; key: string; actor: string; at: string; token: string; test_target?: string;
 }
 
 /**
@@ -44,9 +49,10 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
   return [
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
-         handoff, brief, agent, tier, mode, auditor)
-       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor, ...gb),
+         handoff, brief, agent, tier, mode, auditor, test_target)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor,
+      j.test_target ?? null, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
 }
@@ -117,6 +123,26 @@ async function patchOne(c: Ctx): Promise<Response> {
   await db.prepare("UPDATE improvement_agents SET enabled = COALESCE(?, enabled), cadence = ?, next_run_at = ?, updated_at = ? WHERE key = ?")
     .bind(enabled === null ? null : Number(enabled), cad, next, now, key).run();
   return oneAuditor(db, key);
+}
+
+/** v3.48: a one-shot audit job on one target; the auditor's schedule is not touched. */
+async function postTest(c: Ctx): Promise<Response> {
+  assertOwner(c);
+  const [key] = c.params;
+  const repos = AUDIT_REPOS[key];
+  if (!repos) throw new HttpError(400, "bad_request", `only ${Object.keys(AUDIT_REPOS).join(", ")} have a test run`);
+  const b = jsonBody(c);
+  onlyKeys(b, ["target"]);
+  const target = reqStr(b.target, "target", 300);
+  const db = c.env.DB;
+  await assertHubRepos(db, "hub", repos);
+  const id = crypto.randomUUID();
+  const title = `Audit test: ${key} on ${target}`;
+  await db.batch(approvedJobInsert(db, {
+    id, repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title, agent: key, tier: "opus", mode: "light",
+    auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), test_target: target,
+  }));
+  return json(await oneJob(db, id), 201);
 }
 
 async function selftest(c: Ctx): Promise<Response> {
@@ -349,6 +375,7 @@ export const auditorRoutes: Route[] = [
   { method: "PATCH", pattern: /^\/admin\/auditors$/, bases: [...BOTH], handler: patchAll },
   { method: "PATCH", pattern: /^\/admin\/auditors\/([^/]+)$/, bases: [...BOTH], handler: patchOne },
   { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/selftest$/, bases: [...BOTH], handler: selftest },
+  { method: "POST", pattern: /^\/admin\/auditors\/([^/]+)\/test$/, bases: [...BOTH], handler: postTest },
   { method: "POST", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: postSweep },
   { method: "GET", pattern: /^\/admin\/sweeps$/, bases: [...BOTH], handler: listSweeps },
   { method: "POST", pattern: /^\/admin\/findings$/, bases: [...BOTH], handler: postFinding },

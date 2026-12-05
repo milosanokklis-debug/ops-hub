@@ -1,15 +1,10 @@
 /** v3.42: the auditor scheduler (minute loop): sweep commands for lane-sweep, audit jobs for the other auditors. */
 import { newToken } from "../events";
 import { assertHubRepos } from "../hub-repos";
-import { approvedJobInsert, type AuditorRow, CADENCE_MS, FINISHED, killSwitchOn } from "../routes/auditors";
+import { approvedJobInsert, AUDIT_REPOS, type AuditorRow, CADENCE_MS, FINISHED, killSwitchOn } from "../routes/auditors";
 import { iso } from "../time";
 
 const HUB = "service:hub";
-/** The repos each audit job works on: the first is the job's repo, the rest are related. */
-const AUDIT_REPOS: Record<string, string[]> = {
-  "agent-audit": ["milosanokklis-debug/ops-controller"],
-  "hub-audit": ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"],
-};
 /** SQL on improvement_agents `a` with one bind, now: the auditor may run (enabled, due, self-test not failed, no job running). */
 const DUE = `a.enabled = 1 AND a.next_run_at <= ? AND a.selftest_state IS NOT 'failed'
   AND NOT EXISTS (SELECT 1 FROM jobs WHERE auditor = a.key AND state NOT IN ${FINISHED})`;
