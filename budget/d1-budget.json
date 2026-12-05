@@ -1,0 +1,258 @@
+{
+  "daily_limit": 5000000,
+  "ci_headroom": 0.6,
+  "seed": {
+    "heartbeats": 20000,
+    "jobs": 5000,
+    "agent_runs": 20000,
+    "events": 10000,
+    "job_progress": 10000,
+    "progress": 10000,
+    "notifications": 2000,
+    "usage_daily": 3000
+  },
+  "entries": [
+    {
+      "name": "loop:progress",
+      "runs_per_day": 1440,
+      "max_rows_read": 3,
+      "note": "every minute"
+    },
+    {
+      "name": "loop:warn",
+      "runs_per_day": 288,
+      "max_rows_read": 8,
+      "note": "every 5 minutes (WARN_EVERY_MIN) allow_scan: EXISTS on progress (task_id) and notifications (dedupe_key) per open task, both index lookups.",
+      "allow_scan": [
+        "correlated:notifications",
+        "correlated:progress"
+      ]
+    },
+    {
+      "name": "loop:summary",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "every minute; reads only near summary_time"
+    },
+    {
+      "name": "loop:checkin",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "every minute; reads only near checkin_time"
+    },
+    {
+      "name": "loop:ops",
+      "runs_per_day": 288,
+      "max_rows_read": 18,
+      "note": "every 5 minutes allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "allow_scan": [
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "loop:github",
+      "runs_per_day": 1440,
+      "max_rows_read": 3,
+      "note": "every minute"
+    },
+    {
+      "name": "loop:lease",
+      "runs_per_day": 1440,
+      "max_rows_read": 84,
+      "note": "every minute"
+    },
+    {
+      "name": "loop:commands",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "every minute"
+    },
+    {
+      "name": "loop:usage",
+      "runs_per_day": 96,
+      "max_rows_read": 3765,
+      "note": "rollup every 15 minutes (measured at minute 0, with the hourly prune)"
+    },
+    {
+      "name": "loop:runs",
+      "runs_per_day": 24,
+      "max_rows_read": 2,
+      "note": "hourly"
+    },
+    {
+      "name": "loop:prune",
+      "runs_per_day": 24,
+      "max_rows_read": 11267,
+      "note": "hourly allow_scan: each old heartbeat keeps its device's latest one: an index search per deleted row, hourly.",
+      "allow_scan": [
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "loop:projects",
+      "runs_per_day": 288,
+      "max_rows_read": 2,
+      "note": "every 5 minutes"
+    },
+    {
+      "name": "loop:auditors",
+      "runs_per_day": 288,
+      "max_rows_read": 8,
+      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "allow_scan": [
+        "correlated:jobs",
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "loop:afterfix",
+      "runs_per_day": 288,
+      "max_rows_read": 7350,
+      "note": "every 5 minutes"
+    },
+    {
+      "name": "loop:deliver",
+      "runs_per_day": 1440,
+      "max_rows_read": 9,
+      "note": "every minute"
+    },
+    {
+      "name": "loop:changes",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "every minute, a write only when a loop changed rows"
+    },
+    {
+      "name": "loop:cron",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "every minute, one kv write"
+    },
+    {
+      "name": "GET /d/v1/changes?since=1",
+      "runs_per_day": 8640,
+      "max_rows_read": 2,
+      "note": "3 listeners (personal, work, hub) every 30 s"
+    },
+    {
+      "name": "GET /d/v1/jobs?open=1",
+      "runs_per_day": 864,
+      "max_rows_read": 668,
+      "note": "3 listeners, full list at least every 300 s (more often only after a change)"
+    },
+    {
+      "name": "POST /d/v1/heartbeat",
+      "runs_per_day": 4320,
+      "max_rows_read": 6,
+      "note": "3 listeners every 60 s"
+    },
+    {
+      "name": "GET /v1/jobs",
+      "runs_per_day": 300,
+      "max_rows_read": 39003,
+      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one gated read, 96 timed (300 s) plus about 200 after hub changes allow_scan: the contract lists every job; the planner gates this read behind GET /changes.",
+      "allow_scan": [
+        "scan:jobs"
+      ]
+    },
+    {
+      "name": "GET /v1/projects?lane=work",
+      "runs_per_day": 960,
+      "max_rows_read": 8,
+      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "GET /v1/usage/windows?lane=work",
+      "runs_per_day": 480,
+      "max_rows_read": 3,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+    },
+    {
+      "name": "GET /v1/runs/summary?lane=work&days=1",
+      "runs_per_day": 480,
+      "max_rows_read": 3654,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+    },
+    {
+      "name": "GET /v1/runs/summary?lane=work&days=7",
+      "runs_per_day": 480,
+      "max_rows_read": 25649,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+    },
+    {
+      "name": "GET /v1/runs?lane=work&running=1&limit=50",
+      "runs_per_day": 480,
+      "max_rows_read": 2,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
+      "allow_scan": [
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "GET /v1/runs?lane=work&limit=30",
+      "runs_per_day": 480,
+      "max_rows_read": 135,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
+      "allow_scan": [
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "GET /v1/prs?lane=work&since={since}",
+      "runs_per_day": 480,
+      "max_rows_read": 3,
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+    },
+    {
+      "name": "GET /d/v1/admin/usage?by=agent&range=30d",
+      "runs_per_day": 10,
+      "max_rows_read": 1529,
+      "note": "an auditor run reads it once"
+    },
+    {
+      "name": "GET /v1/jobs?fields=summary",
+      "runs_per_day": 0,
+      "max_rows_read": 15000,
+      "note": "no current caller polls it; kept so a new poller shows up here allow_scan: the contract lists every job.",
+      "allow_scan": [
+        "scan:jobs"
+      ]
+    },
+    {
+      "name": "GET /v1/jobs?open=1",
+      "runs_per_day": 0,
+      "max_rows_read": 2103,
+      "note": "no current caller polls it; kept so a new poller shows up here"
+    },
+    {
+      "name": "GET /v1/jobs?fields=summary&limit=200",
+      "runs_per_day": 0,
+      "max_rows_read": 15000,
+      "note": "no current caller polls it; kept so a new poller shows up here allow_scan: the contract lists every job.",
+      "allow_scan": [
+        "scan:jobs"
+      ]
+    },
+    {
+      "name": "GET /v1/changes?since=1",
+      "runs_per_day": 1920,
+      "max_rows_read": 2,
+      "note": "planner Work Mode, 8 visible hours a day: board and dashboard every 30 s"
+    },
+    {
+      "name": "GET /v1/jobs/job-100",
+      "runs_per_day": 2880,
+      "max_rows_read": 23,
+      "note": "planner Work Mode, 8 visible hours a day: an open job pane every 10 s"
+    },
+    {
+      "name": "GET /v1/jobs/job-100/chat?after=0",
+      "runs_per_day": 2880,
+      "max_rows_read": 3,
+      "note": "planner Work Mode, 8 visible hours a day: an open job chat every 10 s (2 s for a minute after a send)"
+    }
+  ]
+}
