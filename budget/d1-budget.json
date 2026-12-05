@@ -253,9 +253,9 @@
     },
     {
       "name": "GET /v1/jobs/job-100",
-      "runs_per_day": 2880,
+      "runs_per_day": 3840,
       "max_rows_read": 23,
-      "note": "planner Work Mode, 8 visible hours a day: an open job pane every 10 s"
+      "note": "planner, 8 visible hours a day: a Work Mode job pane every 10 s plus the jobs page job view every 30 s"
     },
     {
       "name": "GET /v1/jobs/job-100/chat?after=0",
