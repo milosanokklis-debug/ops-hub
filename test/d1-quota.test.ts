@@ -14,8 +14,12 @@ describe("v3.43 D1 quota errors", () => {
 
   async function failWith(err: Error): Promise<Response> {
     const d = await makeDevice("work");
-    vi.spyOn(env.DB, "prepare").mockImplementation(() => { throw err; });
-    return deviceCall(d, "GET", "/jobs?open=1");
+    const spy = vi.spyOn(env.DB, "prepare").mockImplementation(() => { throw err; });
+    try {
+      return await deviceCall(d, "GET", "/jobs?open=1");
+    } finally {
+      spy.mockRestore();
+    }
   }
 
   it("a rows_read quota error is 503 d1_quota with Retry-After to the next 00:00 UTC", async () => {
