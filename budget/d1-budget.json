@@ -172,15 +172,15 @@
     },
     {
       "name": "GET /v1/runs/summary?lane=work&days=1",
-      "runs_per_day": 480,
+      "runs_per_day": 96,
       "max_rows_read": 3654,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 5 minutes"
     },
     {
       "name": "GET /v1/runs/summary?lane=work&days=7",
-      "runs_per_day": 480,
+      "runs_per_day": 16,
       "max_rows_read": 25649,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s"
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes"
     },
     {
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
@@ -257,7 +257,7 @@
     {
       "name": "GET /v1/jobs?updated_since={recent}",
       "runs_per_day": 200,
-      "max_rows_read": 100,
+      "max_rows_read": 59,
       "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day)"
     }
   ]
