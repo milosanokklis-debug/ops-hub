@@ -25,6 +25,8 @@ describe("v3.43 change stamp and GET /changes", () => {
     expect((await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 })).status).toBe(200);
     const at = new Date().toISOString();
     expect((await deviceCall(d, "POST", "/runs", { run_key: `r-${crypto.randomUUID()}`, role: "builder", started_at: at })).status).toBeLessThan(300);
+    const windows = { five_hour: { pct: 1, resets_at: 1_796_000_000, status: "allowed" } };
+    expect((await deviceCall(d, "PUT", "/usage/windows", { windows, source: "stream", observed_at: at })).status).toBe(200);
     expect(await changes(d, after.seq)).toEqual({ seq: after.seq, changed: false });
   });
 
