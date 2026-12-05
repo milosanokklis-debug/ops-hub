@@ -107,7 +107,7 @@
     {
       "name": "loop:afterfix",
       "runs_per_day": 288,
-      "max_rows_read": 7350,
+      "max_rows_read": 2,
       "note": "every 5 minutes"
     },
     {
