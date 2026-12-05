@@ -46,6 +46,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, PATCH /admin/auditors, /admin/findings*, /admin/target-notes, /admin/sweeps; POST /queue/claim `{stage: audit}`; POST /commands `kind: sweep` | New auditor backend: registry and kill switch, findings with dedupe and memory, fix jobs, sweep reports, the `audit` claim stage, the `sweep` command kind and `jobs.auditor`. Migration 0027. Old routes and bodies unchanged; see v3.42 | v3.42 |
 
 | GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.44 | v3.44 |
+| GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.45 | v3.45 |
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
@@ -1553,3 +1554,15 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **CI budget.** `budget/d1-budget.json` lists every tick loop and hot endpoint with its runs per day and its rows
   read per run; `test/d1-budget-loops.test.ts` fails a change that reads more than its bound or adds an unindexed
   scan, and the projected total must stay under 60% of the daily limit.
+
+## Contract v3.45: changed jobs only
+
+- **GET /jobs?updated_since=<ISO 8601 time with a zone>** (person and device bases, every other filter still applies)
+  lists only the jobs that changed at or after that time: the job row (`updated_at`), or one of its questions (asked or
+  answered), flags (set or cleared) or progress entries. Another value is 422 `bad_body`. Without it the response is
+  byte for byte what it was. Migration 0029 adds the indexes, so the read does not scan jobs.
+- A poller keeps a full list, reads it in full now and then, and in between asks for the jobs changed since the newest
+  time it has seen on a job (`last_activity_at`, a question, flag or progress time) minus a minute, never since its own
+  clock. It replaces each returned job by id and drops one that no longer matches its filter. A job that leaves the
+  filter (say it becomes done under open=1) is not returned, so a poller using open=1 drops the ids it does not see on
+  its next full read.

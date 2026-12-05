@@ -119,7 +119,7 @@ export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
-export interface JobFilter { flag?: FlagKind; state?: JobState }
+export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.45: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string }
 /** v3.15 compact list item: only the fields below. */
 export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
