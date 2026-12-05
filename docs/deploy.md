@@ -33,6 +33,9 @@ Fewer reads and pruning (contract v3.34) need `migrations/0022_more_read_indexes
 apply 0022 and 0023, then deploy. Building the indexes reads each indexed table once. Without 0023 the prune loop
 logs `events are append-only` every hour and deletes nothing; everything else works.
 
+Bounded list progress (contract v3.47) needs no migration: deploy, then after an hour of normal use check
+`npx wrangler d1 insights ops-hub` (target: steady reads under 50k rows an hour).
+
 Lane isolation (contract v3.13) needs `migrations/0008_proposal_lane.sql`: apply the migration first, then deploy;
 the new Worker fails on proposals without the `lane` column. Steps: [owner-steps.md](owner-steps.md).
 

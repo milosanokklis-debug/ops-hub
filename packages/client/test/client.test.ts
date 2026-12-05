@@ -107,4 +107,14 @@ describe("typed calls", () => {
     expect(jobs[0].estimate).toEqual(estimate);
     expect(jobs[0].estimate?.max_minutes).toBe(30);
   });
+
+  it("v3.47 listJobs sends open and progress_since; changes(since) reads GET /changes", async () => {
+    const { f, seen } = fakeFetch((s) => (s.url.includes("/changes") ? Response.json({ seq: 7, changed: true }) : Response.json([])));
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.listJobs({ open: "1" });
+    await c.listJobs({ open: "1", progress_since: 12 });
+    expect(await c.changes(5)).toEqual({ seq: 7, changed: true });
+    await c.changes();
+    expect(seen.map((s) => s.url.slice(BASE.length))).toEqual(["/v1/jobs?open=1", "/v1/jobs?open=1&progress_since=12", "/v1/changes?since=5", "/v1/changes"]);
+  });
 });

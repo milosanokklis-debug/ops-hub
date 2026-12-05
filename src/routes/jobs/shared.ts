@@ -137,7 +137,7 @@ async function progressAfter(db: D1Database, ids: string[], since: number) {
 export async function withQuestions(db: D1Database, rows: JobRow[], since: number | null = null, listing = false) {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  let v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
+  const v3 = rows.filter((r) => r.flow === "v3").map((r) => r.id);
   const qs = await byJob<QuestionRow>(db, ids, Q_COLS, "questions", "asked_at, rowid");
   const none = new Map<string, never[]>();
   const flags = v3.length ? await byJob<FlagRow>(db, v3, FLAG_COLS, "job_flags", "set_at, rowid") : none;
@@ -145,21 +145,38 @@ export async function withQuestions(db: D1Database, rows: JobRow[], since: numbe
     const after = await progressAfter(db, v3, since);
     return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], after.progress.get(r.id) ?? [], after.cursor));
   }
+  if (!listing) {
+    const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, PROGRESS_COLS, "job_progress", "at, rowid") : none;
+    return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
+  }
   // v3.44: a list carries only the latest progress entry of a closed job, one index seek each.
-  const closed = listing ? rows.filter((r) => r.flow === "v3" && CLOSED.has(r.state)).map((r) => r.id) : [];
-  if (closed.length) v3 = v3.filter((id) => !closed.includes(id));
-  const progress = v3.length ? await byJob<{ job_id: string }>(db, v3, PROGRESS_COLS, "job_progress", "at, rowid") : new Map<string, { job_id: string }[]>();
+  const closed = rows.filter((r) => r.flow === "v3" && CLOSED.has(r.state)).map((r) => r.id);
+  const open = rows.filter((r) => r.flow === "v3" && !CLOSED.has(r.state)).map((r) => r.id);
+  const progress = new Map<string, { job_id: string }[]>();
   if (closed.length) {
     const { results } = await db.prepare(LATEST_SQL).bind(JSON.stringify(closed)).all<{ job_id: string }>();
     for (const r of results) progress.set(r.job_id, [r]);
   }
-  return rows.map((r) => shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], progress.get(r.id) ?? []));
+  // v3.47: and the latest PROGRESS_LIMIT entries of an open job (one more read tells whether it cut), in one round trip.
+  if (open.length) {
+    const pages = await db.batch(open.map((id) => db.prepare(LATEST_OPEN_SQL).bind(id, PROGRESS_LIMIT + 1)));
+    pages.forEach((p, k) => progress.set(open[k], (p.results as { job_id: string }[]).reverse()));
+  }
+  return rows.map((r) => {
+    const p = progress.get(r.id) ?? [];
+    const cut = p.length > PROGRESS_LIMIT;
+    return { ...shape(r, qs.get(r.id)!, flags.get(r.id) ?? [], cut ? p.slice(1) : p), ...(cut ? { progress_truncated: true } : {}) };
+  });
 }
 
 const CLOSED = new Set(["done", "failed", "dead", "cancelled"]);
 /** v3.44: the latest progress row of each job in JSON array ?1, through the (job_id, at) index. */
 const LATEST_SQL = `SELECT ${PROGRESS_COLS} FROM job_progress WHERE rowid IN
   (SELECT (SELECT p.rowid FROM job_progress p WHERE p.job_id = j.value ORDER BY p.at DESC, p.rowid DESC LIMIT 1) FROM json_each(?1) j)`;
+/** v3.47: a job list carries at most this many progress entries of an open job (its latest); GET /jobs/:id has them all. */
+const PROGRESS_LIMIT = 20;
+/** The latest ?2 progress rows of job ?1, newest first, on the (job_id, at) index. */
+const LATEST_OPEN_SQL = `SELECT ${PROGRESS_COLS} FROM job_progress WHERE job_id = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2`;
 
 /** Text that closes a question left open when its job leaves the run (failed, completed or lease expired). */
 export const CLOSED_ANSWER = "(closed: the job left this run unanswered)";

@@ -46,6 +46,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, PATCH /admin/auditors, /admin/findings*, /admin/target-notes, /admin/sweeps; POST /queue/claim `{stage: audit}`; POST /commands `kind: sweep` | New auditor backend: registry and kill switch, findings with dedupe and memory, fix jobs, sweep reports, the `audit` claim stage, the `sweep` command kind and `jobs.auditor`. Migration 0027. Old routes and bodies unchanged; see v3.42 | v3.42 |
 | GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.45 | v3.45 |
 | GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.46 | v3.46 |
+| GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1574,3 +1575,17 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   clock. It replaces each returned job by id and drops one that no longer matches its filter. A job that leaves the
   filter (say it becomes done under open=1) is not returned, so a poller using open=1 drops the ids it does not see on
   its next full read.
+
+## Contract v3.47: bounded list progress
+
+- **Latest 20 only.** In GET /jobs and GET /console/jobs (full jobs, without `progress_since`) an open v3 job carries
+  only its latest 20 progress entries, oldest first, and `progress_truncated: true` when it had more (the field is
+  absent otherwise). Closed jobs keep the v3.44 rule (the latest entry only, no `progress_truncated`). With
+  `progress_since` (v3.33) nothing changes. GET /jobs/:id and every other single-job response still carry the whole
+  log: use GET /jobs/:id for a job's full progress. A list of open jobs now reads at most 21 progress rows per job, one
+  index seek each in one D1 batch.
+- **Event polls.** GET /events?since=<id>&type=<type> reads only the events of that type after the id, on the
+  `events_type_id (type, id)` index (migration 0011), so a poller that keeps its cursor at the highest id it has seen
+  reads only new events. A poller that sends `since=0` each time reads every event of the type.
+- **Client 0.19.0.** `JobFilter` adds `open?: "1"` (v3.19) and `progress_since?: number` (v3.33); `Job` adds
+  `progress_truncated?: boolean`; new `changes(since?)` calls GET /changes (v3.43) and returns `Changes {seq, changed}`.

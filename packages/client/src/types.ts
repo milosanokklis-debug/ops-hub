@@ -76,6 +76,8 @@ export interface Job {
   created_by?: string | null;
   flags?: Flag[];
   progress?: ProgressEntry[];
+  /** v3.47: in a job list, true when progress holds only the latest 20 entries of an open job (GET /jobs/:id has them all). */
+  progress_truncated?: boolean;
   /** Multi-repo (v3 jobs only): other owner/name repos the job touches (at most 5). */
   related_repos?: string[];
   /** Every PR the job opened, one per repo; pr_url stays the primary repo's. */
@@ -119,7 +121,9 @@ export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
-export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string }
+/** v3.43: GET /changes, the hub's change stamp. */
+export interface Changes { seq: number; changed: boolean }
+export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
 /** v3.15 compact list item: only the fields below. */
 export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
