@@ -19,13 +19,13 @@ async function statements(run: () => Promise<unknown>): Promise<string[]> {
 
 /**
  * The plan lines that read a whole table: a SCAN of anything but a constant row, a subquery, a CTE or a bound JSON
- * array (json_each). `devices` (alias d) is the exception: the registry of a few PCs, and opsAlerts needs every
- * device's latest heartbeat; any other plan reads far more rows.
+ * array (json_each). `devices` (alias d), `device_usage` (one row per device, alias u) and `projects` are the
+ * exceptions: a few rows each, and opsAlerts needs every device's latest heartbeat; any other plan reads far more rows.
  */
 async function tableScans(sql: string): Promise<string[]> {
   const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
   const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
-  return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d$|devices\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
+  return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
 }
 
 async function expectNoScans(name: string, run: () => Promise<unknown>, mustSee: RegExp[]): Promise<void> {
@@ -80,6 +80,24 @@ describe("v3.43 hot queries never scan a table", () => {
     await expectNoScans("POST /commands/claim", async () => expect((await deviceCall(d, "POST", "/commands/claim", {})).status).toBeLessThan(300),
       [/FROM commands|UPDATE commands/]);
     await expectNoScans("GET /changes", async () => expect((await deviceCall(d, "GET", "/changes?since=0")).status).toBe(200), [/FROM kv/]);
+  });
+
+  it("GET /projects?state=active, GET /jobs/:id, queue claim and renew, PUT /usage/windows", async () => {
+    const d = await makeDevice("work");
+    await expectNoScans("GET /projects?state=active", async () => expect((await deviceCall(d, "GET", "/projects?state=active")).status).toBe(200), [/FROM projects/]);
+    const { id } = (await (await personCall("POST", "/jobs", jobBody("work"))).json()) as { id: string };
+    expect((await personCall("POST", `/jobs/${id}/submit`)).status).toBe(200);
+    await expectNoScans("GET /jobs/:id", async () => expect((await deviceCall(d, "GET", `/jobs/${id}`)).status).toBe(200), [/FROM jobs/]);
+    let claimed = "";
+    await expectNoScans("POST /queue/claim", async () => {
+      const r = await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" });
+      expect(r.status).toBe(200);
+      claimed = ((await r.json()) as { id: string }).id;
+    }, [/UPDATE jobs/]);
+    await expectNoScans("POST /queue/:id/renew", async () => expect((await deviceCall(d, "POST", `/queue/${claimed}/renew`)).status).toBe(200), [/lease_expires_at/]);
+    const windows = { five_hour: { pct: 1, resets_at: 1_796_000_000, status: "allowed" } };
+    await expectNoScans("PUT /usage/windows", async () => expect((await deviceCall(d, "PUT", "/usage/windows", { windows, source: "stream", observed_at: new Date().toISOString() })).status).toBe(200),
+      [/INTO device_usage/]);
   });
 
   it("expireLeases, opsAlerts and rollupUsage", async () => {

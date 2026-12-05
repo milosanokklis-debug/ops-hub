@@ -38,7 +38,8 @@ describe("v3.43 D1 quota errors", () => {
   });
 
   it("plain SQL errors stay 500 internal", async () => {
-    for (const msg of ["D1_ERROR: no such column: foo: SQLITE_ERROR", 'D1_ERROR: near "LIMIT": syntax error: SQLITE_ERROR']) {
+    for (const msg of ["D1_ERROR: no such column: foo: SQLITE_ERROR", 'D1_ERROR: near "LIMIT": syntax error: SQLITE_ERROR',
+      "D1_ERROR: Exceeded maximum DB size limit", "D1_ERROR: rate limit exceeded, retry"]) {
       const res = await failWith(new Error(msg));
       expect(res.status, msg).toBe(500);
       expect(((await res.json()) as { error: string }).error).toBe("internal");
