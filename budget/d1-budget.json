@@ -148,9 +148,9 @@
     },
     {
       "name": "GET /v1/jobs",
-      "runs_per_day": 300,
+      "runs_per_day": 16,
       "max_rows_read": 39003,
-      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one gated read, 96 timed (300 s) plus about 200 after hub changes allow_scan: the contract lists every job; the planner gates this read behind GET /changes.",
+      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one cached list, read in full every 1800 s. allow_scan: the contract lists every job.",
       "allow_scan": [
         "scan:jobs"
       ]
@@ -253,6 +253,12 @@
       "runs_per_day": 2880,
       "max_rows_read": 3,
       "note": "planner Work Mode, 8 visible hours a day: an open job chat every 10 s (2 s for a minute after a send)"
+    },
+    {
+      "name": "GET /v1/jobs?updated_since={recent}",
+      "runs_per_day": 200,
+      "max_rows_read": 100,
+      "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day)"
     }
   ]
 }

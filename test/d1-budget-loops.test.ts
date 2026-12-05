@@ -80,7 +80,8 @@ async function requestFor(name: string): Promise<Request> {
   const [method, path] = name.split(" ");
   if (path.startsWith("/d/v1/admin/")) return deviceReq(hub, method, path.slice(5));
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
-  return personReq(method, path.slice(3).replace("{since}", new Date(NOW - 7 * 86_400_000).toISOString()));
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  return personReq(method, path.slice(3).replace("{since}", at(7 * 86_400_000)).replace("{recent}", at(600_000)));
 }
 
 describe("D1 budget (budget/d1-budget.json)", () => {
