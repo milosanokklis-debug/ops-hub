@@ -35,10 +35,12 @@ function classify(value: number, baseline: number): "improved" | "no_change" | "
 }
 
 export async function afterFixLoop(db: D1Database, nowMs: number): Promise<void> {
+  // CROSS JOIN keeps findings the outer table (https://www.sqlite.org/optoverview.html#manctrl): otherwise SQLite walks
+  // every done job to look its findings up, thousands of D1 rows read every 5 minutes.
   const { results } = await db.prepare(
     `SELECT f.id, f.auditor, f.target, f.metric, f.baseline, j.id AS job_id, COALESCE(j.pr_url, (SELECT min(url) FROM job_prs WHERE job_id = j.id)) AS pr_url,
        COALESCE((SELECT max(merged_at) FROM job_prs WHERE job_id = j.id), j.updated_at) AS merged_at
-     FROM findings f JOIN jobs j ON j.id = f.fix_job_id
+     FROM findings f CROSS JOIN jobs j ON j.id = f.fix_job_id
      WHERE j.state = 'done' AND f.after_fix IS NULL AND f.metric IS NOT NULL AND f.baseline IS NOT NULL`,
   ).all<Candidate>();
   for (const f of results) await check(db, f, nowMs);
