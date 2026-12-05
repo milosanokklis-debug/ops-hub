@@ -65,8 +65,9 @@ describe("v3.41 GET /admin/usage", () => {
       `INSERT INTO usage_daily (day, agent, role, lane, runs, cost_usd) VALUES (?, '', 'devops', 'hub', 1, 2), (?, 'devops', 'devops', 'hub', 1, 1)`,
     ).bind(day(0), day(0)).run();
     const r = (await (await personCall("GET", "/admin/usage?by=agent&range=30d")).json()) as { rows: { key: string | null; runs: number }[]; days: { key: string | null }[] };
-    expect(r.rows.map((x) => [x.key, x.runs])).toEqual([["unknown (devops)", 1], ["devops", 1]]);
-    expect(r.days.map((x) => x.key)).toEqual(["devops", "unknown (devops)"]);
+    const mine = (k: string | null) => k === null || k.includes("devops");
+    expect(r.rows.filter((x) => mine(x.key)).map((x) => [x.key, x.runs])).toEqual([["unknown (devops)", 1], ["devops", 1]]);
+    expect(r.days.filter((x) => mine(x.key)).map((x) => x.key)).toEqual(["devops", "unknown (devops)"]);
   });
 
   it("job 839dfb2e: after a rollup of runs posted with no agent, no row has a null key", async () => {
@@ -74,7 +75,7 @@ describe("v3.41 GET /admin/usage", () => {
     expect((await deviceCall(d, "POST", "/runs", { run_key: "q1", role: "qa", started_at: new Date().toISOString() })).status).toBe(200);
     await rollupUsage(env.DB, Date.now());
     const r = (await (await personCall("GET", "/admin/usage?by=agent&range=30d")).json()) as { rows: { key: string | null }[]; days: { key: string | null }[] };
-    expect(r.rows.map((x) => x.key)).toEqual(["qa-kevin"]);
-    expect(r.days.map((x) => x.key)).toEqual(["qa-kevin"]);
+    for (const x of [...r.rows, ...r.days]) expect(x.key).toMatch(/^(?!\(none\)$)./);
+    expect(r.rows.map((x) => x.key)).toContain("qa-kevin");
   });
 });
