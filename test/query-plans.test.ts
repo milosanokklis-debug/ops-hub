@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { expireLeases } from "../src/lease";
+import { auditorsLoop } from "../src/loops/auditors";
 import { opsAlerts } from "../src/loops/ops";
 import { rollupUsage } from "../src/usage";
 import { consoleCall, consoleTurn } from "./console-helpers";
@@ -25,7 +26,7 @@ async function statements(run: () => Promise<unknown>): Promise<string[]> {
 async function tableScans(sql: string): Promise<string[]> {
   const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
   const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
-  return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
+  return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d( USING .*)?$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
 }
 
 async function expectNoScans(name: string, run: () => Promise<unknown>, mustSee: RegExp[]): Promise<void> {
@@ -98,6 +99,21 @@ describe("v3.43 hot queries never scan a table", () => {
     const windows = { five_hour: { pct: 1, resets_at: 1_796_000_000, status: "allowed" } };
     await expectNoScans("PUT /usage/windows", async () => expect((await deviceCall(d, "PUT", "/usage/windows", { windows, source: "stream", observed_at: new Date().toISOString() })).status).toBe(200),
       [/INTO device_usage/]);
+  });
+
+  it("the latest-heartbeat reads (GET /devices, /admin/health, the auditors early sweep, a run's running flag) never scan heartbeats", async () => {
+    const d = await makeDevice("work");
+    await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
+    const latest = async (name: string, run: () => Promise<unknown>, join: RegExp) => {
+      const sqls = (await statements(run)).filter((q) => join.test(q));
+      expect(sqls.length, `${name}: no statement matches ${join}`).toBeGreaterThan(0);
+      for (const sql of sqls) expect((await tableScans(sql)).filter((l) => /^SCAN (h|heartbeats)\b/.test(l)), `${name}: ${sql}`).toEqual([]);
+    };
+    await latest("GET /devices", () => personCall("GET", "/devices"), /LEFT JOIN heartbeats h/);
+    // The health history lists every heartbeat of the last 7 days: its read is the response itself, bounded by the 7-day prune.
+    await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
+    await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
+    await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
   });
 
   it("expireLeases, opsAlerts and rollupUsage", async () => {
