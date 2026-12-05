@@ -13,6 +13,8 @@ const job = async (id: string) => (await (await personCall("GET", `/jobs/${id}`)
 const setJob = (id: string, state: string, note: string | null = null) => env.DB.prepare("UPDATE jobs SET state = ?, note = ? WHERE id = ?").bind(state, note, id).run();
 const logged = (p: Project, text: string) => p.changes.filter((c) => c.text.startsWith(text)).length;
 const t0 = Date.parse("2026-12-02T12:00:00.000Z");
+/** v3.43: the projects loop runs every 5 minutes. */
+const TICK = 5 * 60_000;
 
 async function activeProject(sections: unknown[]) {
   const p = await newProject();
@@ -38,20 +40,20 @@ describe("v3.27 project ordering loop", () => {
     expect(logged(await getProject(p.id), "section a started as job")).toBe(1);
 
     await setJob(a.id, "done");
-    await tick(t0 + 60_000);
+    await tick(t0 + TICK);
     const second = await sectionJobs(p.id);
     expect(second).toHaveLength(2);
-    await tick(t0 + 120_000);
-    await tick(t0 + 180_000);
+    await tick(t0 + 2 * TICK);
+    await tick(t0 + 3 * TICK);
     let got = await getProject(p.id);
     expect(logged(got, "section a done")).toBe(1);
     expect(await sectionJobs(p.id)).toHaveLength(2);
 
     for (const j of second) await setJob(j.id, "done");
-    await tick(t0 + 240_000);
+    await tick(t0 + 4 * TICK);
     for (const j of await sectionJobs(p.id)) await setJob(j.id, "done");
-    await tick(t0 + 300_000);
-    await tick(t0 + 360_000);
+    await tick(t0 + 5 * TICK);
+    await tick(t0 + 6 * TICK);
     got = await getProject(p.id);
     expect(got.sections.map((s) => s.state)).toEqual(["done", "done", "done"]);
     expect(got.state).toBe("done");
@@ -66,22 +68,22 @@ describe("v3.27 project ordering loop", () => {
     expect(started).toHaveLength(1);
     const [a] = started;
     await setJob(a.id, "failed", "cancelled");
-    await tick(t0 + 60_000);
-    await tick(t0 + 120_000);
+    await tick(t0 + TICK);
+    await tick(t0 + 2 * TICK);
     let got = await getProject(p.id);
     expect(got.sections.map((s) => s.state)).toEqual(["failed", "blocked"]);
     expect(await sectionJobs(p.id)).toHaveLength(1);
     expect(logged(got, "section a failed")).toBe(1);
 
     expect((await personCall("POST", `/projects/${p.id}/sections/a/retry`, {})).status).toBe(200);
-    await tick(t0 + 180_000);
+    await tick(t0 + 3 * TICK);
     const again = (await sectionJobs(p.id)).filter((j) => j.id !== a.id);
     expect(again).toHaveLength(1);
     expect((await job(again[0].id)).section_key).toBe("a");
     await setJob(again[0].id, "failed");
-    await tick(t0 + 240_000);
+    await tick(t0 + 4 * TICK);
     expect((await personCall("POST", `/projects/${p.id}/sections/a/skip`, {})).status).toBe(200);
-    await tick(t0 + 300_000);
+    await tick(t0 + 5 * TICK);
     got = await getProject(p.id);
     expect(got.sections.map((s) => s.state)).toEqual(["skipped", "active"]);
   });
@@ -121,8 +123,8 @@ describe("v3.39 sections marked to start together", () => {
     await tick(t0);
     expect(await sectionJobs(p.id)).toHaveLength(1);
     await mark(p.id, ["b", "c"]);
-    await tick(t0 + 60_000);
-    await tick(t0 + 120_000);
+    await tick(t0 + TICK);
+    await tick(t0 + 2 * TICK);
     const got = await getProject(p.id);
     expect(got.sections.map((s) => s.state)).toEqual(["active", "active", "active", "ready"]);
     expect(await sectionJobs(p.id)).toHaveLength(3);
@@ -134,7 +136,7 @@ describe("v3.39 sections marked to start together", () => {
   it("step 1: with nothing marked the tick still starts one ready section", async () => {
     const p = await activeProject([sec("a"), sec("b"), sec("c")]);
     await tick(t0);
-    await tick(t0 + 60_000);
+    await tick(t0 + TICK);
     expect(await sectionJobs(p.id)).toHaveLength(1);
   });
 
@@ -169,7 +171,7 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     await tick(t0);
     const [a] = await sectionJobs(p.id);
     await waiting(a.id);
-    await tick(t0 + 60_000);
+    await tick(t0 + TICK);
     const got = (await job(a.id)) as Job & { decision_note: string };
     expect(got.state).toBe("approved");
     expect(got.decision_note).toBe(`auto-approved: project ${p.id} runs in AUTO drive`);
@@ -197,7 +199,7 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     const soloId = ((await solo.json()) as { id: string }).id;
     await waiting(soloId);
 
-    await tick(t0 + 60_000);
+    await tick(t0 + TICK);
     for (const id of [planSec.id, planChange, planJob.id, noAgent.id, soloId]) {
       expect((await job(id)).state, id).toBe("awaiting_approval");
       expect(await approvals(id)).toEqual([]);
@@ -209,9 +211,9 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     await tick(t0);
     const [a] = await sectionJobs(p.id);
     await waiting(a.id);
-    await tick(t0 + 60_000);
-    await tick(t0 + 120_000);
-    await tick(t0 + 180_000);
+    await tick(t0 + TICK);
+    await tick(t0 + 2 * TICK);
+    await tick(t0 + 3 * TICK);
     const log = (await getProject(p.id)).changes.filter((c) => c.text.includes("auto-approved"));
     expect(log).toEqual([expect.objectContaining({ text: `job ${a.id} auto-approved (project AUTO)`, job_id: a.id })]);
     expect(await approvals(a.id)).toHaveLength(1);
@@ -224,7 +226,7 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     await tick(t0);
     expect((await job(id)).state).toBe("awaiting_approval");
     expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
-    await tick(t0 + 60_000);
+    await tick(t0 + TICK);
     expect((await job(id)).state).toBe("approved");
   });
 });
