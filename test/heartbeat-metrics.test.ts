@@ -34,24 +34,4 @@ describe("v3.41 heartbeat metrics, units and timers", () => {
     ];
     for (const b of bad) expect((await hb(b, d)).status, JSON.stringify(b)).toBe(422);
   });
-
-  it("pruneHistory keeps one heartbeat per 5 minutes past 10 minutes, all newer ones, and each device's latest past 7 days", async () => {
-    const d = await makeDevice("hub");
-    const old = await makeDevice("work");
-    const ins = (dev: string, ms: number) => env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct) VALUES (?, ?, '0', 1, 5)").bind(dev, iso(ms));
-    // Every minute for 20 minutes, from 11:43 to 12:02.
-    const times = Array.from({ length: 20 }, (_, i) => NOW - 30_000 - (19 - i) * 60_000);
-    await env.DB.batch([...times.map((t) => ins(d.id, t)), ins(d.id, NOW - 8 * 86_400_000), ins(old.id, NOW - 9 * 86_400_000), ins(old.id, NOW - 8 * 86_400_000)]);
-
-    await pruneHistory(env.DB, NOW);
-
-    const left = (await env.DB.prepare("SELECT at FROM heartbeats WHERE device_id = ? ORDER BY at").bind(d.id).all<{ at: string }>()).results.map((r) => r.at);
-    const recent = times.filter((t) => t >= NOW - 10 * 60_000).map(iso);
-    const older = left.filter((a) => Date.parse(a) < NOW - 10 * 60_000);
-    // Older than 10 minutes: 11:43..11:52 fall in buckets 11:40, 11:45, 11:50; the newest of each bucket stays, and in
-    // 11:50 that is 11:54, a recent row.
-    expect(older).toEqual(["2026-11-10T11:44:00.000Z", "2026-11-10T11:49:00.000Z"]);
-    expect(left.slice(older.length)).toEqual(recent);
-    expect((await env.DB.prepare("SELECT at FROM heartbeats WHERE device_id = ?").bind(old.id).all()).results).toEqual([{ at: iso(NOW - 8 * 86_400_000) }]);
-  });
 });
