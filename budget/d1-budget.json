@@ -240,6 +240,12 @@
       ]
     },
     {
+      "name": "GET /v1/events?since=1&type=replan.requested",
+      "runs_per_day": 1440,
+      "max_rows_read": 2,
+      "note": "planner replan poll every 60 s from its stored cursor (the highest event id seen), on the events (type, id) index"
+    },
+    {
       "name": "GET /v1/changes?since=1",
       "runs_per_day": 1920,
       "max_rows_read": 2,

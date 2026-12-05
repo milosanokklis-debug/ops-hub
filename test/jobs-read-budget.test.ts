@@ -40,4 +40,24 @@ describe("D1 row budget of the hot list reads", () => {
     }
     expect(rows).toBeLessThanOrEqual(JOBS * 25 + 500);
   });
+
+  it("GET /events?since=&type= reads about as many rows as it returns, also past older events of that type", async () => {
+    const event = (type: string, n: number) =>
+      env.DB.prepare(`${series(n)} INSERT INTO events (at, actor, type, subject_id, data)
+        SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'hub', ?1, 'task-' || i, '{}' FROM s`).bind(type);
+    await event("replan.requested", 400).run();
+    await env.DB.batch([event("job.renewed", 2500), event("job.progress", 2500)]);
+    const cursor = (await env.DB.prepare("SELECT MAX(id) AS m FROM events").first<number>("m"))!;
+    await event("replan.requested", 3).run();
+    await env.DB.prepare("ANALYZE").run();
+
+    const fresh = await measured(`/events?since=${cursor}&type=replan.requested`);
+    const ids = (fresh.body as { id: number; type: string }[]).map((e) => e.id);
+    expect(ids).toEqual([cursor + 1, cursor + 2, cursor + 3]);
+    expect(fresh.rows).toBeLessThanOrEqual(10);
+
+    const all = await measured("/events?since=0&type=replan.requested");
+    expect((all.body as unknown[]).length).toBe(403);
+    expect(all.rows).toBeLessThanOrEqual(403 + 10);
+  });
 });
