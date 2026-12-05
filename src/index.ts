@@ -1,5 +1,5 @@
 import { authenticateDevice, authenticatePerson } from "./auth";
-import { errorResponse, HttpError, json, notFound } from "./http";
+import { d1QuotaResponse, errorResponse, HttpError, isD1Quota, json, notFound } from "./http";
 import { match, type Base } from "./router";
 import { routes } from "./routes/all";
 import { handlePublic } from "./routes/public";
@@ -50,6 +50,10 @@ export default {
       return await handle(request, env, ctx);
     } catch (e) {
       if (e instanceof HttpError) return errorResponse(e);
+      if (isD1Quota(e)) {
+        console.warn("d1 quota", e);
+        return d1QuotaResponse(Date.now());
+      }
       console.error("unhandled", e);
       return json({ error: "internal", detail: "unexpected error" }, 500);
     }

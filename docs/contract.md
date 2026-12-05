@@ -255,6 +255,7 @@ Paths are shown without the base path. "Both" means the route exists under /d/v1
 Errors are JSON with error and detail: 401 bad proof, 403 wrong lane, 404 unknown id or route (also person-only
 routes called under /d/v1), 405 a /p route with the wrong method, 409 lease lost, already decided, or progress on a
 closed task, 413 body over 1 MB, 422 bad body. 204 has no body (claim with no job).
+503 `d1_quota` when the hub's D1 database has used its daily read limit (v3.43, below).
 A once-a-day run (summary, check-in) that fails is tried again the next minute. A device reads proposals and settings only for its own lane (v3.13); only a person changes settings.
 Notifications and push tokens are personal: work-lane devices get 403 on /push/*, /notifications and /quick routes
 show them only their lane.
@@ -1506,3 +1507,11 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
 Client: `Job.auditor`; `CommandKind` (`update` | `sweep`) on `Command` and `CommandInput`; `ClaimStage` with `audit`;
 new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `FindingMetric`, `FindingInput`, `Finding`,
 `FindingsResponse`, `FixRequest`, `SweepReport`, `SweepReportInput`. No new client calls in this version.
+
+## Contract v3.43: D1 read limit
+
+- **503 `d1_quota`.** When a D1 call fails because the free-tier daily read limit is used up (the error text names
+  `rows_read`, `limit` or `7500`, or its cause has code 7500; a SQL syntax error stays 500 `internal`), every route
+  except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
+  with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
+  max(300 s, Retry-After) before the next call and log one line, no traceback.
