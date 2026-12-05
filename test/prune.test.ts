@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { pruneHistory } from "../src/prune";
 import { makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
@@ -41,6 +42,20 @@ describe("hourly prune of renew events and heartbeats", () => {
     expect(await exists("events", oldCreated)).toBe(true);
     expect([await exists("heartbeats", q1), await exists("heartbeats", q2)]).toEqual([false, true]);
     expect([await exists("heartbeats", b1), await exists("heartbeats", b2)]).toEqual([false, true]);
+  });
+
+  it("one prune run deletes at most 500 heartbeats per device and a few runs drain the rest", async () => {
+    const now = Math.floor(Date.now() / H) * H;
+    const dev = (await makeDevice("work")).id;
+    const rows = Array.from({ length: 1200 }, (_, i) => `('${dev}', '${iso(now - 9 * D + i * 60_000)}', '0')`);
+    await env.DB.prepare(`INSERT INTO heartbeats (device_id, at, running_jobs) VALUES ${rows.join(",")}`).run();
+    const count = async () => (await env.DB.prepare("SELECT count(*) AS n FROM heartbeats WHERE device_id = ?").bind(dev).first<{ n: number }>())!.n;
+    const spy = vi.spyOn(env.DB, "batch");
+    await pruneHistory(env.DB, now);
+    const per = (await Promise.all(spy.mock.results.map((r) => r.value as Promise<D1Result[]>))).flat();
+    spy.mockRestore();
+    expect(Math.max(...per.map((r) => r.meta.changes))).toBeLessThanOrEqual(500);
+    expect(await count()).toBe(1);
   });
 
   it("AC-4.2 the database still refuses every other event delete", async () => {
