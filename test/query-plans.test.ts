@@ -110,7 +110,6 @@ describe("v3.43 hot queries never scan a table", () => {
       for (const sql of sqls) expect((await tableScans(sql)).filter((l) => /^SCAN (h|heartbeats)\b/.test(l)), `${name}: ${sql}`).toEqual([]);
     };
     await latest("GET /devices", () => personCall("GET", "/devices"), /LEFT JOIN heartbeats h/);
-    // The health history lists every heartbeat of the last 7 days: its read is the response itself, bounded by the 7-day prune.
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);

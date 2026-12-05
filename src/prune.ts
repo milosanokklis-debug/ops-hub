@@ -6,7 +6,6 @@ const MAX_ROUNDS = 10;
 
 /**
  * Timer: job.renewed events and heartbeats older than 7 days go; each device keeps its latest heartbeat.
- * Deletes are LIMITed to BATCH rows per statement and MAX_ROUNDS rounds per run, so one run reads a bounded number of rows.
  */
 export async function pruneHistory(db: D1Database, nowMs: number): Promise<void> {
   const before = iso(nowMs - KEEP_MS);

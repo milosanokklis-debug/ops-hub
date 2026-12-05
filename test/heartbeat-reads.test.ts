@@ -19,7 +19,6 @@ async function reads(stmts: D1PreparedStatement[]): Promise<number> {
 beforeAll(async () => {
   const ids: string[] = [];
   for (let i = 0; i < DEVICES; i++) ids.push((await makeDevice("work")).id);
-  // One heartbeat a minute back from now - 1h; about half are older than 7 days.
   for (const id of ids) {
     const stmts: D1PreparedStatement[] = [];
     for (let i = 0; i < PER_DEVICE; i += 500) {
