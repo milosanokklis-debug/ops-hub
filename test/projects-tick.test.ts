@@ -230,3 +230,106 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     expect((await job(id)).state).toBe("approved");
   });
 });
+
+describe("v3.48 dead jobs of an AUTO project are retried", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const minsAgo = (m: number) => new Date(now - m * 60_000).toISOString();
+  const autoProject = async (sections: unknown[]) => {
+    const p = await activeProject(sections);
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
+    return p;
+  };
+  /** The project's first section job, approved once, then dead `mins` ago after `retries` auto-retries. */
+  const deadSection = async (p: Project, mins: number, retries = 0, approved = true) => {
+    await projectsLoop(env.DB, now - 3 * 86_400_000);
+    const [a] = await sectionJobs(p.id);
+    if (approved) await env.DB.prepare("INSERT INTO events (at, actor, type, subject_id) VALUES (?, 'person:o', 'job.approved', ?)").bind(minsAgo(mins + 60), a.id).run();
+    await env.DB.prepare("UPDATE jobs SET state = 'dead', attempts = 3, note = 'repo clone mismatch', auto_retries = ?, updated_at = ? WHERE id = ?").bind(retries, minsAgo(mins), a.id).run();
+    return a.id;
+  };
+  const row = (id: string) => env.DB.prepare("SELECT state, attempts, auto_retries FROM jobs WHERE id = ?").bind(id).first<{ state: string; attempts: number; auto_retries: number }>();
+  const progress = async (id: string) => (await env.DB.prepare("SELECT actor, text FROM job_progress WHERE job_id = ? AND text LIKE 'auto-retry%'").bind(id).all()).results;
+  const flags = async (id: string) => (await env.DB.prepare("SELECT reason, set_by FROM job_flags WHERE job_id = ? AND kind = 'helpmee'").bind(id).all<{ reason: string; set_by: string }>()).results;
+
+  it("AC-3.1 a section job dead 20 min ago is retried to its approved stage, logged on the job and the project", async () => {
+    const p = await autoProject([sec("a"), sec("b", ["a"])]);
+    const id = await deadSection(p, 20);
+    await projectsLoop(env.DB, now);
+    expect(await row(id)).toEqual({ state: "approved", attempts: 0, auto_retries: 1 });
+    const got = await getProject(p.id);
+    expect(got.sections.find((s) => s.key === "a")?.state).toBe("active");
+    expect(await progress(id)).toEqual([{ actor: "service:hub", text: "auto-retry 1/3 after dead: repo clone mismatch" }]);
+    expect(got.changes.filter((c) => c.text === `job ${id} auto-retried (1/3)`)).toEqual([expect.objectContaining({ kind: "job", section_key: "a", job_id: id })]);
+  });
+
+  it("AC-3.2 the backoff holds a retry back: 15 min before the first, 30 before the second", async () => {
+    const p = await autoProject([sec("a")]);
+    const id = await deadSection(p, 10);
+    await projectsLoop(env.DB, now);
+    expect((await row(id))?.state).toBe("dead");
+    await env.DB.prepare("UPDATE jobs SET auto_retries = 1, updated_at = ? WHERE id = ?").bind(minsAgo(20), id).run();
+    await projectsLoop(env.DB, now);
+    expect(await row(id)).toMatchObject({ state: "dead", auto_retries: 1 });
+    await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(minsAgo(31), id).run();
+    await projectsLoop(env.DB, now);
+    expect(await row(id)).toMatchObject({ state: "approved", auto_retries: 2 });
+  });
+
+  it("AC-3.3 a PLAN project's dead job, a section job no longer the section's and a dead plan job are untouched", async () => {
+    const plan = await activeProject([sec("a")]);
+    const planDead = await deadSection(plan, 60);
+    const auto = await autoProject([sec("a")]);
+    const dropped = await deadSection(auto, 60);
+    expect((await personCall("POST", `/projects/${auto.id}/sections/a/retry`, {})).status).toBe(200);
+    const planJob = (await getProject(auto.id)).jobs.find((j) => j.project_role === "plan")!;
+    await env.DB.prepare("UPDATE jobs SET state = 'dead', updated_at = ? WHERE id = ?").bind(minsAgo(60), planJob.id).run();
+    await projectsLoop(env.DB, now);
+    for (const id of [planDead, dropped, planJob.id]) expect(await row(id), id).toMatchObject({ state: "dead", auto_retries: 0 });
+  });
+
+  it("AC-3.4 a job dead for days with no retry yet (the 885de004 case) is retried on the first tick, to qualifying without an approval", async () => {
+    const p = await autoProject([sec("a")]);
+    const id = await deadSection(p, 3 * 24 * 60, 0, false);
+    await projectsLoop(env.DB, now);
+    expect(await row(id)).toEqual({ state: "qualifying", attempts: 0, auto_retries: 1 });
+  });
+
+  it("AC-3.5 once the retried job is done the dependent section starts", async () => {
+    const p = await autoProject([sec("a"), sec("b", ["a"])]);
+    const id = await deadSection(p, 20);
+    await projectsLoop(env.DB, now);
+    expect((await getProject(p.id)).sections.map((s) => s.state)).toEqual(["active", "blocked"]);
+    await setJob(id, "done");
+    await projectsLoop(env.DB, now + TICK);
+    const got = await getProject(p.id);
+    expect(got.sections.map((s) => s.state)).toEqual(["done", "active"]);
+  });
+
+  it("AC-3.6 at 3 retries the loop sets one HELPMEE with the last error and stops, even after the flag is cleared", async () => {
+    const p = await autoProject([sec("a")]);
+    const id = await deadSection(p, 600, 3);
+    await projectsLoop(env.DB, now);
+    expect(await row(id)).toMatchObject({ state: "dead", auto_retries: 4 });
+    const set = await flags(id);
+    expect(set).toEqual([{ set_by: "service:hub", reason: "auto-retry gave up after 3 retries; last error: repo clone mismatch" }]);
+    await env.DB.prepare("UPDATE job_flags SET cleared_at = ?, cleared_by = 'person:o' WHERE job_id = ?").bind(minsAgo(1), id).run();
+    await projectsLoop(env.DB, now + TICK);
+    await projectsLoop(env.DB, now + 100 * TICK);
+    expect(await flags(id)).toHaveLength(1);
+    expect((await row(id))?.state).toBe("dead");
+  });
+
+  it("AC-3.7 a dead change job is retried, and two overlapping loop runs retry once", async () => {
+    const p = await autoProject([sec("a")]);
+    const res = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Change", prompt: "p", idempotency_key: crypto.randomUUID() });
+    const change = ((await res.json()) as { id: string }).id;
+    await env.DB.prepare("UPDATE jobs SET state = 'dead', note = 'x', updated_at = ? WHERE id = ?").bind(minsAgo(20), change).run();
+    const id = await deadSection(p, 20);
+    await Promise.all([projectsLoop(env.DB, now), projectsLoop(env.DB, now)]);
+    for (const j of [id, change]) {
+      expect((await row(j))?.auto_retries, j).toBe(1);
+      expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'job.retried' AND subject_id = ?").bind(j).first<{ n: number }>())?.n).toBe(1);
+      expect(await progress(j)).toHaveLength(1);
+    }
+  });
+});
