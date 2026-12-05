@@ -64,7 +64,7 @@ describe("auditor test run (v3.48)", () => {
 
   it("answers 400 for lane-sweep and unknown keys, 422 for a bad body", async () => {
     expect((await post("lane-sweep")).status).toBe(400);
-    expect((await post("nope")).status).toBe(400);
+    for (const key of ["nope", "constructor", "toString", "__proto__"]) expect((await post(key)).status, key).toBe(400);
     for (const body of [{}, { target: "" }, { target: "x".repeat(301) }, { target: "a", other: 1 }])
       expect((await personCall("POST", "/admin/auditors/agent-audit/test", body)).status, JSON.stringify(body)).toBe(422);
     expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
