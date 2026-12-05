@@ -142,14 +142,13 @@ async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
 async function postTest(c: Ctx): Promise<Response> {
   assertOwner(c);
   const [key] = c.params;
-  const repos = AUDIT_REPOS[key];
+  const repos = Object.hasOwn(AUDIT_REPOS, key) ? AUDIT_REPOS[key] : undefined;
   if (!repos) throw new HttpError(400, "bad_request", `only ${Object.keys(AUDIT_REPOS).join(", ")} have a test run`);
   const b = jsonBody(c);
   onlyKeys(b, ["target"]);
   const target = reqStr(b.target, "target", 300);
   const db = c.env.DB;
   await assertHubRepos(db, "hub", repos);
-  await assertTestMayRun(db, key);
   const id = crypto.randomUUID();
   const title = `Audit test: ${key} on ${target}`;
   const [ins] = await db.batch(approvedJobInsert(db, {
