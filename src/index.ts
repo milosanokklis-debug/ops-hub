@@ -4,6 +4,7 @@ import { d1QuotaResponse, errorResponse, HttpError, isD1Quota, json, notFound } 
 import { match, type Base } from "./router";
 import { routes } from "./routes/all";
 import { handlePublic } from "./routes/public";
+import { flushUsage, meter } from "./d1-budget";
 import { tick } from "./tick";
 
 
@@ -48,7 +49,8 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      const res = await handle(request, env, ctx);
+      const res = await handle(request, meter(env), ctx);
+      ctx.waitUntil(flushUsage(env.DB, Date.now()).catch((e) => console.error("d1 usage not flushed", e)));
       if (changedBy(request.method, new URL(request.url).pathname, res.status))
         ctx.waitUntil(bumpChanges(env.DB).catch((e) => console.error("change stamp not bumped", e)));
       return res;
@@ -63,6 +65,7 @@ export default {
     }
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    await tick(env, controller.scheduledTime, controller.cron, (p) => ctx.waitUntil(p));
+    await tick(meter(env), controller.scheduledTime, controller.cron, (p) => ctx.waitUntil(p));
+    await flushUsage(env.DB, controller.scheduledTime, true).catch((e) => console.error("d1 usage not flushed", e));
   },
 } satisfies ExportedHandler<Env>;

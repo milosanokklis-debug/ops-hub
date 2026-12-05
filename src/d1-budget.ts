@@ -58,3 +58,52 @@ export function countingDb(db: D1Database, counter: D1Counter = { rows_read: 0, 
   });
   return { db: wrapped, counter };
 }
+
+/**
+ * The rows this isolate read and wrote since its last flush. Each fetch and tick counts through meter(); flushUsage()
+ * adds them to today's d1_usage row. Rows of an isolate that dies before its flush are lost, so the count is a floor:
+ * the guard at 80% of the limit leaves room for that.
+ */
+const pending: D1Counter = { rows_read: 0, rows_written: 0 };
+let flushedAt = 0;
+const FLUSH_EVERY_MS = 60_000;
+
+/** env with its DB counting into this isolate's pending totals. */
+export function meter(env: Env): Env {
+  return { ...env, DB: countingDb(env.DB, pending).db };
+}
+
+/** One UPSERT of the pending totals into today's row: at most once a minute, or now when forced (end of a tick). */
+export async function flushUsage(db: D1Database, nowMs: number, force = false): Promise<void> {
+  if (!force && nowMs - flushedAt < FLUSH_EVERY_MS) return;
+  const { rows_read: r, rows_written: w } = pending;
+  if (r === 0 && w === 0) return;
+  pending.rows_read = 0;
+  pending.rows_written = 0;
+  flushedAt = nowMs;
+  const at = new Date(nowMs).toISOString();
+  try {
+    await db.prepare(
+      `INSERT INTO d1_usage (day, rows_read, rows_written, updated_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (day) DO UPDATE SET rows_read = rows_read + ?2, rows_written = rows_written + ?3, updated_at = ?4`,
+    ).bind(at.slice(0, 10), r, w, at).run();
+  } catch (e) {
+    pending.rows_read += r;
+    pending.rows_written += w;
+    throw e;
+  }
+}
+
+export interface D1Day { day: string; rows_read: number; rows_written: number; limit: number; guard_pct: number; paused: boolean }
+
+/** Today's stored totals against the guard: paused once rows_read reaches guard_pct of the daily limit. */
+export async function d1Today(db: D1Database, nowMs: number, s: { d1_daily_read_limit: number; d1_guard_pct: number }): Promise<D1Day> {
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  const row = await db.prepare("SELECT rows_read, rows_written FROM d1_usage WHERE day = ?").bind(day)
+    .first<{ rows_read: number; rows_written: number }>();
+  const rows_read = row?.rows_read ?? 0;
+  return {
+    day, rows_read, rows_written: row?.rows_written ?? 0, limit: s.d1_daily_read_limit, guard_pct: s.d1_guard_pct,
+    paused: rows_read >= (s.d1_daily_read_limit * s.d1_guard_pct) / 100,
+  };
+}

@@ -30,6 +30,10 @@ export interface Settings {
   device_self_approve_hub: boolean;
   /** v3.38: the hub lane's project usage cap. */
   project_usage_cap_pct_hub: number;
+  /** v3.44: the D1 rows the hub may read per UTC day (the Free plan's limit). */
+  d1_daily_read_limit: number;
+  /** v3.44: the share (50..100 %) of d1_daily_read_limit at which the tick pauses its non-essential loops. */
+  d1_guard_pct: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -51,6 +55,8 @@ export const DEFAULT_SETTINGS: Settings = {
   device_answer_hub: false,
   device_self_approve_hub: false,
   project_usage_cap_pct_hub: 50,
+  d1_daily_read_limit: 5_000_000,
+  d1_guard_pct: 80,
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
@@ -138,6 +144,12 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     const n = int(b[k], k);
     if (n > 100) throw badBody(`${k} must be at most 100`);
     out[k] = n;
+  }
+  if ("d1_daily_read_limit" in b) out.d1_daily_read_limit = int(b.d1_daily_read_limit, "d1_daily_read_limit", 1);
+  if ("d1_guard_pct" in b) {
+    const n = int(b.d1_guard_pct, "d1_guard_pct", 50);
+    if (n > 100) throw badBody("d1_guard_pct must be at most 100");
+    out.d1_guard_pct = n;
   }
   return out;
 }

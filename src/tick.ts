@@ -11,7 +11,9 @@ import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
 import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
-import { deliver } from "./notify";
+import { d1Today } from "./d1-budget";
+import { deliver, enqueue } from "./notify";
+import { loadSettings } from "./settings";
 import { projectsLoop } from "./projects";
 import { bumpChanges } from "./changes";
 import { iso } from "./time";
@@ -29,13 +31,14 @@ export async function runLoops(loops: Loop[]): Promise<void> {
   }
 }
 
-export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
+/** The tick's loops in order; the D1 budget test (test/d1-budget-loops.test.ts) runs each one on its own. */
+export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown>) => void): Loop[] {
   // v3.43: the heavier loops run every 5 minutes to stay under the D1 daily read limit.
   const fiveMin = new Date(nowMs).getUTCMinutes() % 5 === 0;
   // v3.43: loops that changed what pollers read bump the change stamp once, after all loops.
   let changed = false;
   const note = (did: boolean) => { changed ||= did; };
-  await runLoops([
+  return [
     ["progress", () => progressCheck(env, nowMs)],
     ["warn", async () => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
     ["summary", () => morningSummary(env, nowMs)],
@@ -59,5 +62,30 @@ export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p
     ["deliver", () => deliver(env, nowMs)],
     ["changes", async () => { if (changed) await bumpChanges(env.DB); }],
     ["cron", () => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],
-  ]);
+  ];
+}
+
+/** v3.44: the loops that keep jobs, leases, commands and notifications moving; they run even past the D1 guard. */
+const ESSENTIAL = new Set(["github", "lease", "commands", "deliver", "changes", "summary", "checkin"]);
+
+/** Past d1_guard_pct of the daily read limit only the essential loops run, and the owner gets one warning a day.
+ * A failed guard read runs every loop (the limit fails open). */
+async function guarded(env: Env, nowMs: number, loops: Loop[]): Promise<Loop[]> {
+  try {
+    const d1 = await d1Today(env.DB, nowMs, await loadSettings(env.DB));
+    if (!d1.paused) return loops;
+    const pct = Math.round((d1.rows_read / d1.limit) * 100);
+    await env.DB.batch(enqueue(env.DB, {
+      kind: "warning", dedupe_key: `d1budget:${d1.day}`, title: "Hub D1 reads high",
+      body: `Hub D1 reads at ${pct}% of the daily limit; non-essential loops paused until 00:00 UTC`,
+    }, nowMs));
+    return loops.filter(([name]) => ESSENTIAL.has(name));
+  } catch (e) {
+    console.error("d1 guard failed; running every loop", e);
+    return loops;
+  }
+}
+
+export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
+  await runLoops(await guarded(env, nowMs, hubLoops(env, nowMs, waitUntil)));
 }

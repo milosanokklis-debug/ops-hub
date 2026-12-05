@@ -45,6 +45,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.41 | v3.41 |
 | GET, PATCH /admin/auditors, /admin/findings*, /admin/target-notes, /admin/sweeps; POST /queue/claim `{stage: audit}`; POST /commands `kind: sweep` | New auditor backend: registry and kill switch, findings with dedupe and memory, fix jobs, sweep reports, the `audit` claim stage, the `sweep` command kind and `jobs.auditor`. Migration 0027. Old routes and bodies unchanged; see v3.42 | v3.42 |
 
+| GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.44 | v3.44 |
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
@@ -1534,3 +1535,21 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   A poller calls GET /changes with the last seq it saw and does its full read (e.g. GET /jobs?open=1) only when
   `changed` is true, and in any case at least every 300 s: a change the stamp misses is then seen at most 5 minutes
   late. On 404 it keeps its full read every poll.
+
+## Contract v3.44: D1 read budget
+
+- **Own count.** Every request and every tick counts the rows D1 reports it read and wrote (`meta.rows_read`,
+  `meta.rows_written`). Each Worker isolate adds its counts to table `d1_usage` (migration 0028, one row per UTC
+  day) at most once a minute, and the tick adds its own at its end. Rows of an isolate that stops before its next
+  write are lost, so the count is a floor.
+- **Settings.** `d1_daily_read_limit` (an integer >= 1, default 5000000, the D1 Free daily read limit) and
+  `d1_guard_pct` (50..100, default 80). Other values are 422.
+- **Guard.** Once today's `rows_read` reaches `d1_guard_pct` % of `d1_daily_read_limit`, the minute tick runs only
+  its essential loops (GitHub deliveries, lease expiry, command sweep, notification delivery, change stamp, morning
+  summary, evening check-in) and pauses the rest until 00:00 UTC. The owner gets one `warning` notification a day
+  (dedupe key `d1budget:<YYYY-MM-DD>`): "Hub D1 reads at N% of the daily limit; non-essential loops paused until
+  00:00 UTC". If the guard cannot read its row, every loop runs.
+- **GET /admin/usage** adds `d1: {day, rows_read, rows_written, limit, guard_pct, paused}` for today (UTC).
+- **CI budget.** `budget/d1-budget.json` lists every tick loop and hot endpoint with its runs per day and its rows
+  read per run; `test/d1-budget-loops.test.ts` fails a change that reads more than its bound or adds an unindexed
+  scan, and the projected total must stay under 60% of the daily limit.

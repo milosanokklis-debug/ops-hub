@@ -210,6 +210,10 @@ export interface Settings {
   device_self_approve_hub?: boolean;
   /** v3.38: the hub lane's project usage cap (0..100 %, default 50). */
   project_usage_cap_pct_hub?: number;
+  /** v3.44: the D1 rows the hub may read per UTC day (default 5000000). */
+  d1_daily_read_limit?: number;
+  /** v3.44: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
+  d1_guard_pct?: number;
 }
 
 /** v3.38: GET and PATCH /settings/hub-repos (person only): the repos hub-lane work may use. */
@@ -292,6 +296,8 @@ export interface AdminUsage {
   totals: UsageSums;
   rows: (UsageSums & { key: string | null })[];
   days: { day: string; key: string | null; runs: number; tokens: number; cost_usd: number; failures: number }[];
+  /** v3.44: today's (UTC) D1 rows read and written against the guard; absent before v3.44. */
+  d1?: { day: string; rows_read: number; rows_written: number; limit: number; guard_pct: number; paused: boolean };
 }
 export interface MetricsSample { cpu_pct: number | null; mem_pct: number | null; swap_pct: number | null; disk_free_gb: number | null; load1: number | null }
 /** v3.41: GET /admin/health. */
