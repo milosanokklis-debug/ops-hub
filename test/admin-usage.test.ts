@@ -33,6 +33,7 @@ describe("v3.41 GET /admin/usage", () => {
         { day: day(1), key: "agent-b", runs: 1, tokens: 15, cost_usd: 8, failures: 1 },
         { day: day(0), key: "agent-a", runs: 1, tokens: 15, cost_usd: 1, failures: 1 },
       ],
+      d1: { day: day(0), rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: false },
     });
     const hub = (await (await personCall("GET", "/admin/usage?by=lane&range=1y&lane=hub")).json()) as { rows: { key: string; runs: number }[] };
     expect(hub.rows).toEqual([expect.objectContaining({ key: "hub", runs: 8 })]);
