@@ -4,29 +4,31 @@ import budget from "../budget/d1-budget.json";
 import { countingDb } from "../src/d1-budget";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { seedBudgetDb } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
 import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
 
-interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[] }
+interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
 interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
 
 // Minute 0 of an hour: every gated loop (5-minute, 15-minute, hourly) runs.
 const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const LARGE = new Set(Object.keys((budget as Budget).seed));
 
-/** Runs fn against env with a counting, SQL-recording DB; returns the rows read and every SQL text prepared. */
-async function measure(fn: (e: Env) => Promise<unknown>): Promise<{ rows: number; sqls: string[] }> {
+/** Runs fn against env with a counting, SQL-recording DB; returns the rows read, every SQL text prepared and the batch count. */
+async function measure(fn: (e: Env) => Promise<unknown>): Promise<{ rows: number; sqls: string[]; batches: number }> {
   const sqls: string[] = [];
+  let batches = 0;
   const recording = new Proxy(env.DB, {
     get(t, p) {
       if (p === "prepare") return (sql: string) => { sqls.push(sql); return t.prepare(sql); };
+      if (p === "batch") return (stmts: D1PreparedStatement[]) => { batches++; return t.batch(stmts); };
       const v = Reflect.get(t, p);
       return typeof v === "function" ? v.bind(t) : v;
     },
   });
   const { db, counter } = countingDb(recording);
   await fn({ ...env, DB: db });
-  return { rows: counter.rows_read, sqls };
+  return { rows: counter.rows_read, sqls, batches };
 }
 
 const NOT_ALIAS = new Set(["where", "join", "left", "inner", "cross", "on", "order", "group", "limit", "set", "using", "union", "as"]);
@@ -63,6 +65,10 @@ async function check(e: Entry, run: (env: Env) => Promise<unknown>) {
   const { rows, sqls } = await measure(run);
   console.log(`d1-budget ${e.name}: ${rows} rows read (bound ${e.max_rows_read})`);
   expect(rows, `${e.name} read ${rows} rows, over its bound ${e.max_rows_read} in budget/d1-budget.json`).toBeLessThanOrEqual(e.max_rows_read);
+  await checkPlans(e, sqls);
+}
+
+async function checkPlans(e: Entry, sqls: string[]) {
   const found = new Set<string>();
   for (const sql of new Set(sqls)) for (const f of await planFindings(env.DB, sql, LARGE)) found.add(f);
   const allowed = new Set(e.allow_scan ?? []);
@@ -71,6 +77,8 @@ async function check(e: Entry, run: (env: Env) => Promise<unknown>) {
 
 const b = budget as Budget;
 const loops = b.entries.filter((e) => e.name.startsWith("loop:"));
+const PRUNE = loops.find((e) => e.name === "loop:prune")!;
+const HOUR = 3_600_000;
 const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
@@ -96,11 +104,32 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(loops.map((e) => e.name).sort()).toEqual(names.sort());
   });
 
-  it.each(loops)("$name stays within its rows-read bound", async (e) => {
+  it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
     await check(e, async (cenv) => {
       const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
       await loop[1]();
     });
+  });
+
+  // The hourly prune is projected in steady state: the seed's stale backlog is cleared once under its own cap (an hour
+  // earlier: the events delete trigger checks 7 days against the real clock), then one hour of heartbeats and events
+  // crossing 7 days is seeded at the seed's rates and the next hour's run must stay within max_rows_read.
+  it("loop:prune clears the backlog within its one-off cap, then stays within its bound in steady state", async () => {
+    const prune = (nowMs: number) => (cenv: Env) => hubLoops(cenv, nowMs, () => {}).find(([n]) => n === "prune")![1]();
+    const backlog = await measure(prune(NOW - HOUR));
+    await checkPlans(PRUNE, backlog.sqls);
+    expect(backlog.rows, "backlog clear over one_off_max_rows_read").toBeLessThanOrEqual(PRUNE.one_off_max_rows_read!);
+    expect(backlog.batches, "backlog clear over one_off_max_rounds").toBeLessThanOrEqual(PRUNE.one_off_max_rounds!);
+
+    const weekAgo = NOW - 7 * 86_400_000;
+    const stale = async (table: "heartbeats" | "events", type: string) =>
+      (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE at < ?${type}`).bind(new Date(weekAgo).toISOString()).first<number>("n"))!;
+    await seedHourIntake(env.DB, weekAgo, b.seed);
+    expect(await stale("heartbeats", "")).toBeGreaterThanOrEqual(Math.floor(b.seed.heartbeats / (7 * 24)));
+    expect(await stale("events", " AND type = 'job.renewed'")).toBeGreaterThanOrEqual(Math.floor(b.seed.events / 2 / (14 * 24)));
+    await check(PRUNE, prune(NOW));
+    expect(await stale("heartbeats", "")).toBeLessThanOrEqual(DEVICES.length);
+    expect(await stale("events", " AND type = 'job.renewed'")).toBe(0);
   });
 
   it.each(endpoints)("$name stays within its rows-read bound", async (e) => {

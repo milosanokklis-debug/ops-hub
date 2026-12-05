@@ -82,11 +82,13 @@
     {
       "name": "loop:prune",
       "runs_per_day": 24,
-      "max_rows_read": 18851,
-      "note": "hourly allow_scan: each old heartbeat keeps its device's latest one: an index search per deleted row, hourly.",
+      "max_rows_read": 962,
+      "note": "hourly, projected in steady state: one hour of heartbeats and job.renewed events crossing 7 days at the seed's rates (measured 641). The seed's stale backlog clear is bounded on its own: one_off_max_rows_read (measured 12486 + 50%) and one_off_max_rounds (MAX_ROUNDS in src/prune.ts). allow_scan: each old heartbeat keeps its device's latest one: an index search per deleted row.",
       "allow_scan": [
         "correlated:heartbeats"
-      ]
+      ],
+      "one_off_max_rows_read": 18729,
+      "one_off_max_rounds": 10
     },
     {
       "name": "loop:projects",
