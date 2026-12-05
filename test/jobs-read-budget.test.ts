@@ -46,14 +46,14 @@ describe("D1 row budget of the hot list reads", () => {
       env.DB.prepare(`${series(n)} INSERT INTO events (at, actor, type, subject_id, data)
         SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'hub', ?1, 'task-' || i, '{}' FROM s`).bind(type);
     await event("replan.requested", 400).run();
-    await env.DB.batch([event("job.renewed", 2500), event("job.progress", 2500)]);
     const cursor = (await env.DB.prepare("SELECT MAX(id) AS m FROM events").first<number>("m"))!;
+    await env.DB.batch([event("job.renewed", 2500), event("job.progress", 2500)]);
     await event("replan.requested", 3).run();
     await env.DB.prepare("ANALYZE").run();
 
     const fresh = await measured(`/events?since=${cursor}&type=replan.requested`);
     const ids = (fresh.body as { id: number; type: string }[]).map((e) => e.id);
-    expect(ids).toEqual([cursor + 1, cursor + 2, cursor + 3]);
+    expect(ids).toEqual([cursor + 5001, cursor + 5002, cursor + 5003]);
     expect(fresh.rows).toBeLessThanOrEqual(10);
 
     const all = await measured("/events?since=0&type=replan.requested");
