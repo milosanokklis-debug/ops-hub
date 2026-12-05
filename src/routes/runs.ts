@@ -76,6 +76,11 @@ interface RunRow { ended_at: string | null; outcome: string | null; running: num
 
 async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null; running?: boolean; limit?: number; deviceId?: string; runKey?: string }) {
   const stale = iso(c.now - RUN_STALE_MS);
+  // A literal lane and ended_at predicate let SQLite use agent_runs_lane_ended; a bound-parameter OR never does. For
+  // running=1 the `+` keeps SQLite from walking agent_runs_lane_started for the sort past every ended run.
+  const lane = o.lane ? "r.lane = ?2" : "?2 IS NULL";
+  const open = o.running ? " AND r.ended_at IS NULL" : "";
+  const order = o.running ? "+started_at" : "started_at";
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM (
        SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.agent, r.job_id, j.title AS job_title, r.repo,
@@ -83,9 +88,9 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
          (r.ended_at IS NULL AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running
        FROM agent_runs r JOIN devices d ON d.id = r.device_id LEFT JOIN jobs j ON j.id = r.job_id
-       WHERE (?2 IS NULL OR r.lane = ?2) AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)
+       WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)
      ) WHERE ?6 = 0 OR running = 1
-     ORDER BY started_at DESC, id DESC LIMIT ?7`,
+     ORDER BY ${order} DESC, id DESC LIMIT ?7`,
   ).bind(stale, o.lane ?? null, o.since ?? null, o.deviceId ?? null, o.runKey ?? null, o.running ? 1 : 0, o.limit ?? 50).all<RunRow>();
   // An open row whose device went quiet is not running any more: it shows as unknown.
   return results.map((r) => ({ ...r, running: r.running === 1, outcome: r.ended_at === null && r.running !== 1 ? "unknown" : r.outcome }));
@@ -117,7 +122,7 @@ async function summary(c: Ctx): Promise<Response> {
   const lane = readLane(c);
   const db = c.env.DB;
   // Runs that ended in the window, summed on the hub (indexed by lane, ended_at).
-  const where = "WHERE (?1 IS NULL OR r.lane = ?1) AND r.ended_at >= ?2";
+  const where = `WHERE ${lane ? "r.lane = ?1" : "?1 IS NULL"} AND r.ended_at >= ?2`;
   const [totals, projects, byRole, byJob, byRepo] = await db.batch([
     db.prepare(`SELECT ${SUMS} FROM agent_runs r ${where}`).bind(lane, since),
     db.prepare(`SELECT ${SUMS} FROM agent_runs r JOIN jobs j ON j.id = r.job_id ${where} AND j.project_role IN ('plan', 'section')`).bind(lane, since),

@@ -1,6 +1,6 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
-import { onlyKeys, oneOf } from "../../validate";
+import { isoTime, onlyKeys, oneOf } from "../../validate";
 import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
@@ -20,11 +20,12 @@ function decodeCursor(s: string): [string, string] {
 
 /**
  * GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs;
- * progress_since (v3.33) returns only newer progress (ignored with fields=summary).
+ * progress_since (v3.33) returns only newer progress (ignored with fields=summary); updated_since (v3.46) lists only the
+ * jobs whose row, questions, flags or progress changed at or after that time.
  */
 export async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
-  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open", "progress_since"]);
+  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open", "progress_since", "updated_since"]);
   const since = progressSince(q);
   // v3.6: filter by an active flag and by state.
   const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
@@ -45,14 +46,21 @@ export async function list(c: Ctx): Promise<Response> {
   // for a literal match, never through a bound-parameter OR: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes
   const lane = openOnly && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
   const open = openOnly ? " AND state NOT IN ('done', 'failed', 'dead')" : "";
+  // v3.46: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
+  const updatedSince = q.updated_since === undefined ? null : isoTime(q.updated_since, "updated_since");
+  const changed = updatedSince === null ? "" : `
+         AND id IN (SELECT id FROM jobs WHERE updated_at >= ?7
+           UNION ALL SELECT job_id FROM questions WHERE asked_at >= ?7 OR answered_at >= ?7
+           UNION ALL SELECT job_id FROM job_flags WHERE set_at >= ?7 OR cleared_at >= ?7
+           UNION ALL SELECT job_id FROM job_progress WHERE at >= ?7)`;
   const { results } = await c.env.DB
     .prepare(
       `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
-         AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))
+         AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))${changed}
        ORDER BY created_at, id LIMIT ?6`,
     )
-    .bind(c.caller.lane, state, flag, cAt, cId, take)
+    .bind(c.caller.lane, state, flag, cAt, cId, take, ...(updatedSince === null ? [] : [updatedSince]))
     .all<JobRow & { created_at: string }>();
   const more = paging && results.length > limit;
   const page = more ? results.slice(0, limit) : results;

@@ -1,4 +1,6 @@
 /** v3.41: admin reads (usage totals and hub health) for the owner and hub-lane devices. */
+import { d1Today } from "../d1-budget";
+import { loadSettings } from "../settings";
 import { iso } from "../time";
 import { json } from "../http";
 import { loadHubRepos } from "../hub-repos";
@@ -40,11 +42,13 @@ async function usage(c: Ctx): Promise<Response> {
       FROM usage_daily ${where} GROUP BY day, ${by} ORDER BY day, key`).bind(since, lane),
   ]);
   const t = totals.results[0] as Record<string, number | null>;
+  const d1 = await d1Today(db, c.now, await loadSettings(db));
   return json({
     by, range, since_day: since,
     totals: t.runs === null ? ZERO : t,
     rows: keyed(rows.results as { key: string }[]),
     days: keyed(days.results as { key: string }[]),
+    d1,
   });
 }
 

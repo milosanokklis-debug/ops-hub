@@ -1,0 +1,149 @@
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import budget from "../budget/d1-budget.json";
+import { countingDb } from "../src/d1-budget";
+import worker from "../src/index";
+import { hubLoops } from "../src/tick";
+import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
+import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
+
+interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
+interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
+
+// Minute 0 of an hour: every gated loop (5-minute, 15-minute, hourly) runs.
+const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+const LARGE = new Set(Object.keys((budget as Budget).seed));
+
+/** Runs fn against env with a counting, SQL-recording DB; returns the rows read, every SQL text prepared and the batch count. */
+async function measure(fn: (e: Env) => Promise<unknown>): Promise<{ rows: number; sqls: string[]; batches: number }> {
+  const sqls: string[] = [];
+  let batches = 0;
+  const recording = new Proxy(env.DB, {
+    get(t, p) {
+      if (p === "prepare") return (sql: string) => { sqls.push(sql); return t.prepare(sql); };
+      if (p === "batch") return (stmts: D1PreparedStatement[]) => { batches++; return t.batch(stmts); };
+      const v = Reflect.get(t, p);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  const { db, counter } = countingDb(recording);
+  await fn({ ...env, DB: db });
+  return { rows: counter.rows_read, sqls, batches };
+}
+
+const NOT_ALIAS = new Set(["where", "join", "left", "inner", "cross", "on", "order", "group", "limit", "set", "using", "union", "as"]);
+
+/** Plan findings: `scan:<table>` (a full scan of a large table without an index) or `correlated:<table>` (a correlated
+ * scalar subquery that reads a large table, run once per outer row). */
+export async function planFindings(db: D1Database, sql: string, large: Set<string>): Promise<string[]> {
+  const alias = new Map<string, string>();
+  for (const m of sql.matchAll(/\b(?:FROM|JOIN|UPDATE|INTO)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi)) {
+    alias.set(m[1], m[1]);
+    if (m[2] && !NOT_ALIAS.has(m[2].toLowerCase())) alias.set(m[2], m[1]);
+  }
+  // The plan only, so every parameter is bound to null.
+  const numbered = [...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1]));
+  const params = numbered.length ? Math.max(...numbered) : (sql.match(/\?/g) ?? []).length;
+  const { results } = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(params).fill(null)).all<{ id: number; parent: number; detail: string }>();
+  const tableOf = (detail: string) => {
+    const m = /^(?:SCAN|SEARCH) (\w+)/.exec(detail);
+    return m ? alias.get(m[1]) ?? m[1] : null;
+  };
+  const out = new Set<string>();
+  const correlated = new Set<number>();
+  for (const r of results) {
+    if (r.detail.startsWith("CORRELATED SCALAR SUBQUERY") || correlated.has(r.parent)) correlated.add(r.id);
+    const t = tableOf(r.detail);
+    if (!t || !large.has(t)) continue;
+    if (r.detail.startsWith("SCAN ") && !r.detail.includes(" USING ")) out.add(`scan:${t}`);
+    if (correlated.has(r.parent)) out.add(`correlated:${t}`);
+  }
+  return [...out];
+}
+
+async function check(e: Entry, run: (env: Env) => Promise<unknown>) {
+  const { rows, sqls } = await measure(run);
+  console.log(`d1-budget ${e.name}: ${rows} rows read (bound ${e.max_rows_read})`);
+  expect(rows, `${e.name} read ${rows} rows, over its bound ${e.max_rows_read} in budget/d1-budget.json`).toBeLessThanOrEqual(e.max_rows_read);
+  await checkPlans(e, sqls);
+}
+
+async function checkPlans(e: Entry, sqls: string[]) {
+  const found = new Set<string>();
+  for (const sql of new Set(sqls)) for (const f of await planFindings(env.DB, sql, LARGE)) found.add(f);
+  const allowed = new Set(e.allow_scan ?? []);
+  expect([...found].filter((f) => !allowed.has(f)), `${e.name}: query plan findings not in its allow_scan`).toEqual([]);
+}
+
+const b = budget as Budget;
+const loops = b.entries.filter((e) => e.name.startsWith("loop:"));
+const PRUNE = loops.find((e) => e.name === "loop:prune")!;
+const HOUR = 3_600_000;
+const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
+let work: TestDevice;
+let hub: TestDevice;
+
+/** "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /v1/<path>" a person (the planner). */
+async function requestFor(name: string): Promise<Request> {
+  const [method, path] = name.split(" ");
+  if (path.startsWith("/d/v1/admin/")) return deviceReq(hub, method, path.slice(5));
+  if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  return personReq(method, path.slice(3).replace("{since}", at(7 * 86_400_000)).replace("{recent}", at(600_000)));
+}
+
+describe("D1 budget (budget/d1-budget.json)", () => {
+  beforeAll(async () => {
+    await seedBudgetDb(env.DB, NOW, b.seed);
+    work = await makeDevice("work");
+    hub = await makeDevice("hub");
+  });
+
+  it("every tick loop has a budget entry", () => {
+    const names = hubLoops(env, NOW, () => {}).map(([n]) => `loop:${n}`);
+    expect(loops.map((e) => e.name).sort()).toEqual(names.sort());
+  });
+
+  it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
+    await check(e, async (cenv) => {
+      const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
+      await loop[1]();
+    });
+  });
+
+  // The hourly prune is projected in steady state: the seed's stale backlog is cleared once under its own cap (an hour
+  // earlier: the events delete trigger checks 7 days against the real clock), then one hour of heartbeats and events
+  // crossing 7 days is seeded at the seed's rates and the next hour's run must stay within max_rows_read.
+  it("loop:prune clears the backlog within its one-off cap, then stays within its bound in steady state", async () => {
+    const prune = (nowMs: number) => (cenv: Env) => hubLoops(cenv, nowMs, () => {}).find(([n]) => n === "prune")![1]();
+    const backlog = await measure(prune(NOW - HOUR));
+    await checkPlans(PRUNE, backlog.sqls);
+    expect(backlog.rows, "backlog clear over one_off_max_rows_read").toBeLessThanOrEqual(PRUNE.one_off_max_rows_read!);
+    expect(backlog.batches, "backlog clear over one_off_max_rounds").toBeLessThanOrEqual(PRUNE.one_off_max_rounds!);
+
+    const weekAgo = NOW - 7 * 86_400_000;
+    const stale = async (table: "heartbeats" | "events", type: string) =>
+      (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE at < ?${type}`).bind(new Date(weekAgo).toISOString()).first<number>("n"))!;
+    await seedHourIntake(env.DB, weekAgo, b.seed);
+    expect(await stale("heartbeats", "")).toBeGreaterThanOrEqual(Math.floor(b.seed.heartbeats / (7 * 24)));
+    expect(await stale("events", " AND type = 'job.renewed'")).toBeGreaterThanOrEqual(Math.floor(b.seed.events / 2 / (14 * 24)));
+    await check(PRUNE, prune(NOW));
+    expect(await stale("heartbeats", "")).toBeLessThanOrEqual(DEVICES.length);
+    expect(await stale("events", " AND type = 'job.renewed'")).toBe(0);
+  });
+
+  it.each(endpoints)("$name stays within its rows-read bound", async (e) => {
+    await check(e, async (cenv) => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(await requestFor(e.name), cenv, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(res.status, `${e.name}: ${await res.clone().text()}`).toBeLessThan(300);
+    });
+  });
+
+  it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {
+    const e = { name: "loop:selftest", runs_per_day: 1, max_rows_read: 100, note: "" };
+    await expect(check(e, (cenv) => cenv.DB.prepare("SELECT * FROM heartbeats").all())).rejects.toThrow(/over its bound/);
+    expect(await planFindings(env.DB, "SELECT * FROM heartbeats", LARGE)).toEqual(["scan:heartbeats"]);
+  });
+});
