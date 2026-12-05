@@ -39,8 +39,8 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
 
 const KEEP_MS = 30 * 24 * 3_600_000;
 
-/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. */
-export async function processDeliveries(env: Env, nowMs: number): Promise<void> {
+/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. True when one was processed. */
+export async function processDeliveries(env: Env, nowMs: number): Promise<boolean> {
   const db = env.DB;
   const now = iso(nowMs);
   await db.prepare("DELETE FROM webhook_deliveries WHERE processed_at IS NOT NULL AND processed_at < ?").bind(iso(nowMs - KEEP_MS)).run();
@@ -57,6 +57,7 @@ export async function processDeliveries(env: Env, nowMs: number): Promise<void> 
       await db.prepare("UPDATE webhook_deliveries SET processed_at = ?, result = 'error' WHERE id = ?").bind(now, d.id).run();
     }
   }
+  return results.length > 0;
 }
 
 async function processOne(db: D1Database, d: { id: string; event: string; payload: string }, now: string): Promise<void> {

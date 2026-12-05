@@ -1,4 +1,5 @@
 import { authenticateDevice, authenticatePerson } from "./auth";
+import { bumpChanges, changedBy } from "./changes";
 import { d1QuotaResponse, errorResponse, HttpError, isD1Quota, json, notFound } from "./http";
 import { match, type Base } from "./router";
 import { routes } from "./routes/all";
@@ -47,7 +48,10 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      return await handle(request, env, ctx);
+      const res = await handle(request, env, ctx);
+      if (changedBy(request.method, new URL(request.url).pathname, res.status))
+        ctx.waitUntil(bumpChanges(env.DB).catch((e) => console.error("change stamp not bumped", e)));
+      return res;
     } catch (e) {
       if (e instanceof HttpError) return errorResponse(e);
       if (isD1Quota(e)) {

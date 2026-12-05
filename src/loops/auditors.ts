@@ -17,15 +17,16 @@ const EARLY_DISK_GB = 15;
 const EARLY_SWAP_PCT = 50;
 const EARLY_EVERY_MS = 3600_000;
 
-export async function auditorsLoop(db: D1Database, nowMs: number): Promise<void> {
-  if (await killSwitchOn(db)) return;
+export async function auditorsLoop(db: D1Database, nowMs: number): Promise<boolean> {
+  if (await killSwitchOn(db)) return false;
   const now = iso(nowMs);
   const { results } = await db.prepare(`SELECT * FROM improvement_agents a WHERE ${DUE} ORDER BY a.key = 'lane-sweep' DESC, a.key`).bind(now).all<AuditorRow>();
-  await earlySweeps(db, nowMs);
+  const swept = await earlySweeps(db, nowMs);
   for (const a of results) {
     if (a.key === "lane-sweep") await scheduledSweep(db, a, nowMs);
     else if (AUDIT_REPOS[a.key]) await openAudit(db, a, AUDIT_REPOS[a.key], nowMs);
   }
+  return swept || results.length > 0;
 }
 
 async function openAudit(db: D1Database, a: AuditorRow, repos: string[], nowMs: number): Promise<void> {
@@ -56,7 +57,7 @@ async function scheduledSweep(db: D1Database, a: AuditorRow, nowMs: number): Pro
 }
 
 /** A sweep for each device whose latest heartbeat shows low disk or high swap and that got no sweep in the last hour. */
-async function earlySweeps(db: D1Database, nowMs: number): Promise<void> {
+async function earlySweeps(db: D1Database, nowMs: number): Promise<boolean> {
   const { results } = await db.prepare(
     `SELECT d.id FROM devices d JOIN heartbeats h ON h.id = (SELECT id FROM heartbeats WHERE device_id = d.id ORDER BY at DESC, id DESC LIMIT 1)
      WHERE (h.disk_free_gb < ?1 OR h.swap_pct > ?2)
@@ -64,4 +65,5 @@ async function earlySweeps(db: D1Database, nowMs: number): Promise<void> {
        AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.device_id = d.id AND c.kind = 'sweep' AND c.created_at > ?3)`,
   ).bind(EARLY_DISK_GB, EARLY_SWAP_PCT, iso(nowMs - EARLY_EVERY_MS)).all<{ id: string }>();
   if (results.length) await db.batch(sweepTo(db, results.map((d) => d.id), iso(nowMs)));
+  return results.length > 0;
 }

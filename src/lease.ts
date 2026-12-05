@@ -11,11 +11,11 @@ const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FRO
  * approved, under the same attempts rule; their open questions stay unless the job went dead.
  * v3.26: a building job with an open owner question (the Builder waits on the owner) returns to approved with its
  * attempts unchanged, so a PC off while the owner thinks never kills it.
- * One batch, one event per changed job or question.
+ * One batch, one event per changed job or question. True when a lease expired.
  */
-export async function expireLeases(db: D1Database, nowMs: number): Promise<void> {
+export async function expireLeases(db: D1Database, nowMs: number): Promise<boolean> {
   const now = new Date(nowMs).toISOString();
-  if (!(await db.prepare(`SELECT 1 FROM jobs WHERE ${EXPIRED} LIMIT 1`).bind(now).first())) return;
+  if (!(await db.prepare(`SELECT 1 FROM jobs WHERE ${EXPIRED} LIMIT 1`).bind(now).first())) return false;
   const token = newToken();
   await db.batch([
     db.prepare(
@@ -27,4 +27,5 @@ export async function expireLeases(db: D1Database, nowMs: number): Promise<void>
     eventFor(db, "jobs", token, { at: now, actor: "hub", type: "job.lease_expired" }, JOB_DATA),
     ...closeQuestions(db, token, { at: now, actor: "hub", type: "question.closed" }),
   ]);
+  return true;
 }

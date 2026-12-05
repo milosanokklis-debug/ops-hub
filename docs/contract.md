@@ -1519,3 +1519,16 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   (with its early sweeps) and `afterfix` check run only at minutes divisible by 5, so they act up to 5 minutes later
   than before. Lease expiry, command sweep, GitHub deliveries, progress, summary, check-in and delivery stay every
   minute.
+- **Change stamp (kv `change_seq`).** A counter the hub raises after every non-GET request it answers 200 to 299
+  (not 204) on /v1, /d/v1 and /p, except these, which would move it every minute: POST /heartbeat, POST /runs, PUT
+  /usage/windows, POST /feeds/health, POST /console/claim, POST /console/renew, POST /queue/:id/renew and POST
+  /p/github. The minute loops raise it once when they changed rows: an expired lease, a timed-out command, a processed
+  GitHub delivery, a projects step or auto-approval, an auditor run or sweep.
+
+| Route | Caller | Body | Response |
+|---|---|---|---|
+| GET /changes | Both | none; query `since=<seq>` (an integer, optional) | 200 `{seq, changed}`: `seq` the current stamp (0 before the first change), `changed` true when `seq` differs from `since` or `since` is missing. Reads one kv row. A non-integer `since` is 422. A hub before v3.43 answers 404 |
+
+  A poller calls GET /changes with the last seq it saw and does its full read (e.g. GET /jobs?open=1) only when
+  `changed` is true, and in any case at least every 300 s: a change the stamp misses is then seen at most 5 minutes
+  late. On 404 it keeps its full read every poll.
