@@ -60,6 +60,6 @@ export async function list(c: Ctx): Promise<Response> {
   const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
     ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
-    : await withQuestions(c.env.DB, rows, since);
+    : await withQuestions(c.env.DB, rows, since, true);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }

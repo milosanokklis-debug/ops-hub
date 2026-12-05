@@ -1534,3 +1534,11 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   A poller calls GET /changes with the last seq it saw and does its full read (e.g. GET /jobs?open=1) only when
   `changed` is true, and in any case at least every 300 s: a change the stamp misses is then seen at most 5 minutes
   late. On 404 it keeps its full read every poll.
+
+## Contract v3.44: closed jobs in job lists
+
+- **Latest progress only.** In GET /jobs (both callers, full jobs, without `progress_since`) a v3 job that is done,
+  failed, cancelled or dead carries only its latest progress entry in `progress` (`[]` when it has none). Open jobs
+  keep every entry. GET /jobs/:id and every other single-job response still carry the whole log, so a client that
+  needs a closed job's full history reads it by id. With `progress_since` nothing changes. The shape is the same; a
+  list of closed jobs now reads about one progress row per job instead of the whole log.
