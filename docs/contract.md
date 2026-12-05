@@ -48,6 +48,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.46 | v3.46 |
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
 | POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
+| POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1403,7 +1404,8 @@ request field is optional: a current controller or PC agent keeps working unchan
   `range` required, else 422). The window is the last 1, 7, 30 or 365 UTC days including today; it reads usage_daily
   only. Response: `{by, range, since_day, totals: {runs, failures, tokens, input_tokens, output_tokens,
   cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms}, rows: [{key, ...same sums}] (by cost_usd
-  desc), days: [{day, key, runs, tokens, cost_usd, failures}] (by day, key)}`. A key of none reads as null.
+  desc), days: [{day, key, runs, tokens, cost_usd, failures}] (by day, key)}`. A key of none reads as null. (v3.50: for
+  `by=agent` an empty agent reads `unknown (<role>)`.)
 - **GET /admin/health**: `{at, cron: {last_run_at}, devices: [{id, name, lane, last_heartbeat_at, metrics: {cpu_pct,
   mem_pct, swap_pct, disk_free_gb, load1} | null, units: {} | null, timers: {clean, watchdog, update, sweep} | null,
   metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first)}], outbox:
@@ -1631,3 +1633,16 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **GET /admin/auditors** adds `running_test` per auditor: true when its running job (`running_job_id`) is a test run.
   Stats are unchanged.
 - **Client.** `Job` adds `test_target?: string | null`; `Auditor` adds `running_test: boolean`.
+
+## Contract v3.50: every run carries an agent
+
+- **POST /runs**: a missing agent is filled from the role. A post with no `agent` (absent, null) stores the role's
+  default: `qualifier` qualifier, `builder` ops-builder, `steven` bigbosssteven, `devops` devops, `console`
+  lane-console, `qa` qa-kevin, `planner` project-planner, `scribe` project-scribe, `auditor` agent-audit, `qol` qol.
+  A real `agent` always wins: it overwrites a filled-in default, and a later post without one keeps it.
+- **GET /admin/usage**: an empty agent reads `unknown (<role>)` for `by=agent`, in `rows` and `days`; no key is null.
+  Other `by` values are unchanged.
+- **Storage.** Migration 0032 (one-off) sets every agent_runs row with a NULL or empty agent to its role's default
+  and merges each usage_daily row with agent `''` into the default agent's row of the same day and key (sums added),
+  then deletes it. A `builder` run that really was ui-builder or ui-forge before controllers sent the agent is
+  credited to ops-builder.

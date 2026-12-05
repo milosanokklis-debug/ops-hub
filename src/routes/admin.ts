@@ -35,11 +35,12 @@ async function usage(c: Ctx): Promise<Response> {
   const since = iso(c.now - (RANGES[range] - 1) * 86_400_000).slice(0, 10);
   const db = c.env.DB;
   const where = "WHERE day >= ?1 AND (?2 IS NULL OR lane = ?2)";
+  const key = by === "agent" ? "CASE WHEN agent = '' THEN 'unknown (' || role || ')' ELSE agent END" : by;
   const [totals, rows, days] = await db.batch([
     db.prepare(`SELECT ${SUMS} FROM usage_daily ${where}`).bind(since, lane),
-    db.prepare(`SELECT ${by} AS key, ${SUMS} FROM usage_daily ${where} GROUP BY ${by} ORDER BY cost_usd DESC, key`).bind(since, lane),
-    db.prepare(`SELECT day, ${by} AS key, sum(runs) AS runs, sum(tokens) AS tokens, sum(cost_usd) AS cost_usd, sum(failures) AS failures
-      FROM usage_daily ${where} GROUP BY day, ${by} ORDER BY day, key`).bind(since, lane),
+    db.prepare(`SELECT ${key} AS key, ${SUMS} FROM usage_daily ${where} GROUP BY 1 ORDER BY cost_usd DESC, key`).bind(since, lane),
+    db.prepare(`SELECT day, ${key} AS key, sum(runs) AS runs, sum(tokens) AS tokens, sum(cost_usd) AS cost_usd, sum(failures) AS failures
+      FROM usage_daily ${where} GROUP BY day, 2 ORDER BY day, key`).bind(since, lane),
   ]);
   const t = totals.results[0] as Record<string, number | null>;
   const d1 = await d1Today(db, c.now, await loadSettings(db));
