@@ -8,6 +8,11 @@ import { wrongLane } from "./tasks";
 
 /** v3.41: qa, planner, scribe, auditor and qol join the roles. */
 export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol"] as const;
+/** The agent a role runs when a post names none; migration 0032 backfills old rows with the same table. */
+export const DEFAULT_AGENT: Record<(typeof RUN_ROLES)[number], string> = {
+  qualifier: "qualifier", builder: "ops-builder", steven: "bigbosssteven", devops: "devops", console: "lane-console",
+  qa: "qa-kevin", planner: "project-planner", scribe: "project-scribe", auditor: "agent-audit", qol: "qol",
+};
 const OUTCOMES = ["done", "error", "killed", "unknown"] as const;
 const COUNTS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "num_turns", "duration_ms"] as const;
 const RUN_KEYS = ["run_key", "role", "agent", "job_id", "started_at", "ended_at", "outcome", "model", ...COUNTS, "cost_usd"];
@@ -58,16 +63,16 @@ async function postRun(c: Ctx): Promise<Response> {
   await db.prepare(
     `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, repo, started_at, ended_at, outcome, model,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at, agent)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, COALESCE(?19, ?20))
      ON CONFLICT (device_id, run_key) DO UPDATE SET
-       role = excluded.role, agent = COALESCE(excluded.agent, agent), job_id = COALESCE(excluded.job_id, job_id), repo = COALESCE(excluded.repo, repo),
+       role = excluded.role, agent = COALESCE(?19, agent, ?20), job_id = COALESCE(excluded.job_id, job_id), repo = COALESCE(excluded.repo, repo),
        started_at = min(started_at, excluded.started_at), ended_at = COALESCE(excluded.ended_at, ended_at),
        outcome = COALESCE(excluded.outcome, outcome), model = COALESCE(excluded.model, model),
        input_tokens = COALESCE(excluded.input_tokens, input_tokens), output_tokens = COALESCE(excluded.output_tokens, output_tokens),
        cache_read_tokens = COALESCE(excluded.cache_read_tokens, cache_read_tokens), cache_write_tokens = COALESCE(excluded.cache_write_tokens, cache_write_tokens),
        num_turns = COALESCE(excluded.num_turns, num_turns), duration_ms = COALESCE(excluded.duration_ms, duration_ms),
        cost_usd = COALESCE(excluded.cost_usd, cost_usd), updated_at = excluded.updated_at`,
-  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent).run();
+  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent, DEFAULT_AGENT[role]).run();
   const [row] = await listRuns(c, { deviceId: c.caller.deviceId!, runKey: key });
   return json(row);
 }
