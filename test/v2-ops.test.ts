@@ -27,19 +27,21 @@ describe("ops alerts", () => {
     const pc = await makeDevice("work");
     await env.DB.prepare("UPDATE devices SET name = 'my-pc controller' WHERE id = ?").bind(pc.id).run();
     expect((await deviceCall(pc, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 })).status).toBe(200);
-    const t0 = Date.now();
-    await tick(t0 + 2 * M, { FCM_SERVICE_ACCOUNT: sa });
+    // v3.43: ops alerts run at minutes divisible by 5, so the ticks sit there and the heartbeat times are set.
+    const b = Math.ceil(Date.now() / (5 * M)) * 5 * M;
+    const beatAt = (at: number) => env.DB.prepare("UPDATE heartbeats SET at = ? WHERE id = (SELECT max(id) FROM heartbeats WHERE device_id = ?)").bind(iso(at), pc.id).run();
+    await beatAt(b - 2 * M);
+    await tick(b, { FCM_SERVICE_ACCOUNT: sa });
     const offline = () => fcm.to(token).filter((m) => m.data.kind === "offline" && m.data.body.includes("my-pc controller"));
     expect(offline().length).toBe(0);
-    await tick(t0 + 6 * M, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(b + 5 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(offline().length).toBe(1);
     expect(offline()[0].data.title).toBe("PC offline");
-    await tick(t0 + 8 * M, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(b + 10 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(offline().length).toBe(1);
-    await new Promise((r) => setTimeout(r, 5));
     expect((await deviceCall(pc, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 })).status).toBe(200);
-    const t1 = Date.now();
-    await tick(t1 + 6 * M, { FCM_SERVICE_ACCOUNT: sa });
+    await beatAt(b + 11 * M);
+    await tick(b + 20 * M, { FCM_SERVICE_ACCOUNT: sa });
     expect(offline().length).toBe(2);
   });
 
@@ -53,8 +55,9 @@ describe("ops alerts", () => {
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at)
        VALUES (?, 'work', 'r', '.', 'Upgrade wrangler', 'p', ?, 'dead', 3, ?, ?)`,
     ).bind(id, id, now, now).run();
-    await tick(Date.now(), { FCM_SERVICE_ACCOUNT: sa });
-    await tick(Date.now() + M, { FCM_SERVICE_ACCOUNT: sa });
+    const b = Math.ceil(Date.now() / (5 * M)) * 5 * M;
+    await tick(b, { FCM_SERVICE_ACCOUNT: sa });
+    await tick(b + 5 * M, { FCM_SERVICE_ACCOUNT: sa });
     const dead = fcm.to(token).filter((m) => m.data.kind === "dead");
     expect(dead.length).toBe(1);
     expect(dead[0].data.body).toContain("Upgrade wrangler");
