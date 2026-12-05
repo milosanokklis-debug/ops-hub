@@ -5,6 +5,7 @@ export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations");
   return {
     test: {
+      maxWorkers: Number(process.env.OPSCTL_CHECK_JOBS) || undefined,
       projects: [
         {
           plugins: [
