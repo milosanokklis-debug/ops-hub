@@ -1,4 +1,4 @@
--- v3.45: GET /jobs?updated_since finds the changed jobs through these indexes instead of reading every job.
+-- v3.46: GET /jobs?updated_since finds the changed jobs through these indexes instead of reading every job.
 CREATE INDEX jobs_updated ON jobs (updated_at);
 CREATE INDEX questions_asked ON questions (asked_at);
 CREATE INDEX questions_answered ON questions (answered_at);

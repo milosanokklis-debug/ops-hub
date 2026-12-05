@@ -20,7 +20,7 @@ function decodeCursor(s: string): [string, string] {
 
 /**
  * GET /jobs (v3.15): full jobs by default; optional fields=summary, limit and cursor; open=1 (v3.19) hides closed jobs;
- * progress_since (v3.33) returns only newer progress (ignored with fields=summary); updated_since (v3.45) lists only the
+ * progress_since (v3.33) returns only newer progress (ignored with fields=summary); updated_since (v3.46) lists only the
  * jobs whose row, questions, flags or progress changed at or after that time.
  */
 export async function list(c: Ctx): Promise<Response> {
@@ -46,7 +46,7 @@ export async function list(c: Ctx): Promise<Response> {
   // for a literal match, never through a bound-parameter OR: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes
   const lane = openOnly && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
   const open = openOnly ? " AND state NOT IN ('done', 'failed', 'dead')" : "";
-  // v3.45: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
+  // v3.46: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
   const updatedSince = q.updated_since === undefined ? null : isoTime(q.updated_since, "updated_since");
   const changed = updatedSince === null ? "" : `
          AND id IN (SELECT id FROM jobs WHERE updated_at >= ?7
@@ -68,6 +68,6 @@ export async function list(c: Ctx): Promise<Response> {
   const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
     ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
-    : await withQuestions(c.env.DB, rows, since);
+    : await withQuestions(c.env.DB, rows, since, true);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }

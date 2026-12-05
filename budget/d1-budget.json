@@ -82,7 +82,7 @@
     {
       "name": "loop:prune",
       "runs_per_day": 24,
-      "max_rows_read": 11267,
+      "max_rows_read": 18851,
       "note": "hourly allow_scan: each old heartbeat keeps its device's latest one: an index search per deleted row, hourly.",
       "allow_scan": [
         "correlated:heartbeats"
@@ -149,9 +149,10 @@
     {
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
-      "max_rows_read": 39003,
-      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one cached list, read in full every 1800 s. allow_scan: the contract lists every job.",
+      "max_rows_read": 34593,
+      "note": "planner Work Mode, 8 visible hours a day: board and dashboard share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
       "allow_scan": [
+        "correlated:job_progress",
         "scan:jobs"
       ]
     },
@@ -257,8 +258,11 @@
     {
       "name": "GET /v1/jobs?updated_since={recent}",
       "runs_per_day": 200,
-      "max_rows_read": 59,
-      "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day)"
+      "max_rows_read": 50,
+      "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day) correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
+      "allow_scan": [
+        "correlated:job_progress"
+      ]
     }
   ]
 }

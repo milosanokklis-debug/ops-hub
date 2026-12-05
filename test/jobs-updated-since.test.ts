@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { personCall } from "./helpers";
 
-// v3.45: GET /jobs?updated_since=<iso> lists only the jobs that changed at or after that time: the job row
+// v3.46: GET /jobs?updated_since=<iso> lists only the jobs that changed at or after that time: the job row
 // (updated_at) or a question, flag or progress row of it.
 const OLD = "2026-01-01T00:00:00.000Z";
 const SINCE = "2026-06-01T00:00:00.000Z";

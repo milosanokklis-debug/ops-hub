@@ -45,8 +45,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/usage, GET /admin/health | New admin reads for a person or a hub-lane device; others 403 `forbidden`; see v3.41 | v3.41 |
 | GET, PATCH /admin/auditors, /admin/findings*, /admin/target-notes, /admin/sweeps; POST /queue/claim `{stage: audit}`; POST /commands `kind: sweep` | New auditor backend: registry and kill switch, findings with dedupe and memory, fix jobs, sweep reports, the `audit` claim stage, the `sweep` command kind and `jobs.auditor`. Migration 0027. Old routes and bodies unchanged; see v3.42 | v3.42 |
 
-| GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.44 | v3.44 |
-| GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.45 | v3.45 |
+| GET /admin/usage; GET, PUT /settings | New `d1` field (today's D1 rows read and written, the limit and whether non-essential loops are paused); new settings `d1_daily_read_limit` and `d1_guard_pct`. Migration 0028. Old fields unchanged; see v3.45 | v3.45 |
+| GET /jobs (both bases) | New optional `updated_since=<ISO time with zone>`: only jobs whose row, questions, flags or progress changed at or after it; 422 when not an ISO time. Migration 0029 (indexes). Without it the response is unchanged; see v3.46 | v3.46 |
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
 `npm install ./ops-hub-client-0.7.0.tgz`). 0.6.0 still works against the v3.13 hub. Releases 0.2.0 and 0.3.0 still work against the v3 hub.
@@ -1537,7 +1537,15 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `changed` is true, and in any case at least every 300 s: a change the stamp misses is then seen at most 5 minutes
   late. On 404 it keeps its full read every poll.
 
-## Contract v3.44: D1 read budget
+## Contract v3.44: closed jobs in job lists
+
+- **Latest progress only.** In GET /jobs (both callers, full jobs, without `progress_since`) a v3 job that is done,
+  failed, cancelled or dead carries only its latest progress entry in `progress` (`[]` when it has none). Open jobs
+  keep every entry. GET /jobs/:id and every other single-job response still carry the whole log, so a client that
+  needs a closed job's full history reads it by id. With `progress_since` nothing changes. The shape is the same; a
+  list of closed jobs now reads about one progress row per job instead of the whole log.
+
+## Contract v3.45: D1 read budget
 
 - **Own count.** Every request and every tick counts the rows D1 reports it read and wrote (`meta.rows_read`,
   `meta.rows_written`). Each Worker isolate adds its counts to table `d1_usage` (migration 0028, one row per UTC
@@ -1555,7 +1563,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   read per run; `test/d1-budget-loops.test.ts` fails a change that reads more than its bound or adds an unindexed
   scan, and the projected total must stay under 60% of the daily limit.
 
-## Contract v3.45: changed jobs only
+## Contract v3.46: changed jobs only
 
 - **GET /jobs?updated_since=<ISO 8601 time with a zone>** (person and device bases, every other filter still applies)
   lists only the jobs that changed at or after that time: the job row (`updated_at`), or one of its questions (asked or

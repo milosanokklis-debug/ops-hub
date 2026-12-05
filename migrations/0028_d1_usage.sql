@@ -1,4 +1,4 @@
--- v3.44: the hub's own count of D1 rows read and written per UTC day (src/d1-budget.ts), for the daily read guard.
+-- v3.45: the hub's own count of D1 rows read and written per UTC day (src/d1-budget.ts), for the daily read guard.
 CREATE TABLE d1_usage (
   day           TEXT PRIMARY KEY,
   rows_read     INTEGER NOT NULL DEFAULT 0,

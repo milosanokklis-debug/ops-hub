@@ -65,7 +65,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
   ];
 }
 
-/** v3.44: the loops that keep jobs, leases, commands and notifications moving; they run even past the D1 guard. */
+/** v3.45: the loops that keep jobs, leases, commands and notifications moving; they run even past the D1 guard. */
 const ESSENTIAL = new Set(["github", "lease", "commands", "deliver", "changes", "summary", "checkin"]);
 
 /** Past d1_guard_pct of the daily read limit only the essential loops run, and the owner gets one warning a day.

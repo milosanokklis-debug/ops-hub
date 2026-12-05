@@ -119,7 +119,7 @@ export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
-export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.45: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string }
+export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string }
 /** v3.15 compact list item: only the fields below. */
 export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
@@ -210,9 +210,9 @@ export interface Settings {
   device_self_approve_hub?: boolean;
   /** v3.38: the hub lane's project usage cap (0..100 %, default 50). */
   project_usage_cap_pct_hub?: number;
-  /** v3.44: the D1 rows the hub may read per UTC day (default 5000000). */
+  /** v3.45: the D1 rows the hub may read per UTC day (default 5000000). */
   d1_daily_read_limit?: number;
-  /** v3.44: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
+  /** v3.45: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
   d1_guard_pct?: number;
 }
 
@@ -296,7 +296,7 @@ export interface AdminUsage {
   totals: UsageSums;
   rows: (UsageSums & { key: string | null })[];
   days: { day: string; key: string | null; runs: number; tokens: number; cost_usd: number; failures: number }[];
-  /** v3.44: today's (UTC) D1 rows read and written against the guard; absent before v3.44. */
+  /** v3.45: today's (UTC) D1 rows read and written against the guard; absent before v3.45. */
   d1?: { day: string; rows_read: number; rows_written: number; limit: number; guard_pct: number; paused: boolean };
 }
 export interface MetricsSample { cpu_pct: number | null; mem_pct: number | null; swap_pct: number | null; disk_free_gb: number | null; load1: number | null }
