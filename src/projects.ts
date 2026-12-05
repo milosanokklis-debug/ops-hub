@@ -109,7 +109,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
   if (projects.length === 0) return false;
   const all = await loadSections(db, projects.map((p) => p.id));
   const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
-  const { results: dead } = await db.prepare(`SELECT id, project_id, section_key, auto_retries, updated_at, note FROM jobs WHERE auto_retries <= ${AUTO_RETRY_MAX} AND ${AUTO_RETRYABLE}`).all<DeadJob>();
+  const { results: dead } = await db.prepare(`SELECT id, project_id, section_key, auto_retries, updated_at, note FROM jobs INDEXED BY jobs_auto_retry WHERE auto_retries <= ${AUTO_RETRY_MAX} AND ${AUTO_RETRYABLE}`).all<DeadJob>();
   const at = iso(nowMs);
   let wrote = false;
   for (const p of projects) {

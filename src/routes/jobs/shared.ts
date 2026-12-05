@@ -203,7 +203,7 @@ export async function oneJob(db: D1Database, id: string) {
   return (await withQuestions(db, [row]))[0];
 }
 
-/** v3.48: the read states a job may be retried from (the console, the board or the projects loop). */
+/** v3.48: the read states from which the board or the console may retry a job. */
 export const RETRYABLE = `${READ_STATE} IN ('dead', 'failed')`;
 
 /**
@@ -222,7 +222,7 @@ export function resetJob(db: D1Database, id: string, token: string, m: EventMeta
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id),
     eventFor(db, "jobs", token, { ...m, type: "job.retried" }, JOB_DATA),
-    db.prepare("UPDATE project_sections SET logged_state = NULL WHERE job_id = ? AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)").bind(id, id, token),
+    db.prepare("UPDATE project_sections SET logged_state = NULL WHERE (project_id, key) IN (SELECT project_id, section_key FROM jobs WHERE id = ? AND wtoken = ?) AND job_id = ?").bind(id, token, id),
   ];
 }
 
