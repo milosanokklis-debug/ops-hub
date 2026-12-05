@@ -80,7 +80,7 @@ describe("POST /console/jobs/:id/retry (v3.48)", () => {
   it("AC-2.6 a section job's retry resets the section's logged state", async () => {
     const id = await job("work", "dead");
     const pid = `rt-p-${id}`;
-    await env.DB.prepare("INSERT INTO projects (id, lane, title, proposal, state, repos, idempotency_key, created_by, created_at, updated_at) VALUES (?, 'work', 'P', 'p', 'active', '["owner/rt"]', ?, 'person:o', '2026-12-01', '2026-12-01')").bind(pid, pid).run();
+    await env.DB.prepare("INSERT INTO projects (id, lane, title, proposal, state, repos, idempotency_key, created_by, created_at, updated_at) VALUES (?, 'work', 'P', 'p', 'active', '[]', ?, 'person:o', '2026-12-01', '2026-12-01')").bind(pid, pid).run();
     await env.DB.prepare("INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, logged_state, created_at, updated_at) VALUES (?, ?, 's1', 0, 'S', 's', 'owner/rt', ?, 'failed', '2026-12-01', '2026-12-01')")
       .bind(`sec-${id}`, pid, id).run();
     await env.DB.prepare("UPDATE jobs SET project_id = ?, section_key = 's1', project_role = 'section' WHERE id = ?").bind(pid, id).run();
