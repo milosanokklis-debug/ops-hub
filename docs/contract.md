@@ -1644,5 +1644,5 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   Other `by` values are unchanged.
 - **Storage.** Migration 0032 (one-off) sets every agent_runs row with a NULL or empty agent to its role's default
   and merges each usage_daily row with agent `''` into the default agent's row of the same day and key (sums added),
-  then deletes it. A `builder` run that really was ui-builder or ui-forge before controllers sent the agent is
-  credited to ops-builder.
+  then deletes it. The role is all the hub knows: a `builder` run that really was ui-builder or ui-forge is credited
+  to ops-builder, and an `auditor` run that really was hub-audit to agent-audit.

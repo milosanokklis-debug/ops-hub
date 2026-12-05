@@ -59,7 +59,7 @@ async function postRun(c: Ctx): Promise<Response> {
     repo = job.repo;
   }
   // One row per device and run_key: a later post fills in what it carries and never clears what is there,
-  // so a late start post cannot reopen an ended run. The role's default agent (?20) fills only an empty agent.
+  // so a late start post cannot reopen an ended run.
   await db.prepare(
     `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, repo, started_at, ended_at, outcome, model,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at, agent)
