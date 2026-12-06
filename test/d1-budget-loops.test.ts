@@ -10,8 +10,9 @@ import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
 interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
 
-// Minute 0 of an hour: every gated loop (5-minute, 15-minute, hourly) runs.
-const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+// Minute 0 of the current UTC day: every gated loop (5-minute, 15-minute, hourly) runs, and the seeded rows do not
+// shift with the hour of the day (the rollup reads from yesterday 00:00 UTC, so an hour-relative seed grew after ~22:00).
+const NOW = Math.floor(Date.now() / 86_400_000) * 86_400_000;
 const LARGE = new Set(Object.keys((budget as Budget).seed));
 
 /** Runs fn against env with a counting, SQL-recording DB; returns the rows read, every SQL text prepared and the batch count. */
