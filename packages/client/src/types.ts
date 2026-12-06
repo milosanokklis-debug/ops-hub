@@ -131,7 +131,7 @@ export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only 
 export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate }
 export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
 /** The holder raises its job to critical; lowering is refused. */
 export interface RaiseModeInput { mode: "critical"; reason: string }
