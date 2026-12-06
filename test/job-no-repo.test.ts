@@ -93,3 +93,21 @@ describe("qualify sets the main repo of a job without one (v3.51)", () => {
     expect(((await ok.json()) as Job).repo).toBe("owner/main");
   });
 });
+
+describe("approval needs a main repo (v3.51)", () => {
+  it("a job qualified without a repo is 409 no_repo and stays awaiting_approval; a later qualify with a repo lets it pass", async () => {
+    const { d, id } = await qualifying("personal", { repo: undefined });
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, QUALIFY)).status).toBe(200);
+    const r = await personCall("POST", `/jobs/${id}/approve`, {});
+    expect(r.status).toBe(409);
+    const e = (await r.json()) as { error: string; detail: string };
+    expect(e).toEqual({ error: "no_repo", detail: "the job has no main repo; qualify it again with a repo" });
+    expect(((await (await personCall("GET", `/jobs/${id}`)).json()) as Job).state).toBe("awaiting_approval");
+    expect((await personCall("POST", `/jobs/${id}/reject`, { note: "pick a repo" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "me/site" })).status).toBe(200);
+    const ok = await personCall("POST", `/jobs/${id}/approve`, {});
+    expect(ok.status).toBe(200);
+    expect((await ok.json()) as Job).toMatchObject({ state: "approved", repo: "me/site" });
+  });
+});
