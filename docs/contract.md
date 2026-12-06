@@ -49,6 +49,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
 | POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 | POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
+| POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1646,3 +1647,22 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   and merges each usage_daily row with agent `''` into the default agent's row of the same day and key (sums added),
   then deletes it. The role is all the hub knows: a `builder` run that really was ui-builder or ui-forge is credited
   to ops-builder, and an `auditor` run that really was hub-audit to agent-audit.
+
+## Contract v3.51: jobs without a repo
+
+- **POST /jobs, POST /console/jobs**: `repo` is optional for flow v3 (a v1 job still needs it, 422). A job without one
+  is stored with the empty repo and read as `repo: null`; its `repos` lists only the related repos. `related_repos`
+  without a `repo` is 422 `bad_body` "related_repos needs a repo". The hub lane's `hub_repos` check covers the repos
+  given. A body with a repo is handled exactly as before.
+- **POST /queue/:id/qualify**: new optional `repo` (owner/name or a GitHub URL). On a job without a repo it sets the
+  main repo; `related_repos` must not contain it, and on the hub lane every repo set is checked against `hub_repos`
+  (403 `not_hub_repo`, nothing stored). On a job with a repo, the same repo (any case) is a no-op and another is 409
+  `bad_state` "the job's main repo is set; name other repos in related_repos". `related_repos` on a job that still
+  has no repo (and no `repo` in the body) is 422 "related_repos needs a repo". A qualify without `repo` on a job
+  without one is accepted; approval then refuses it.
+- **POST /jobs/:id/approve, /console/jobs/:id/approve**: an awaiting_approval job without a main repo is 409
+  `no_repo` "the job has no main repo; qualify it again with a repo"; it stays awaiting_approval (reject sends it
+  back to qualifying).
+- **Reads**: GET /jobs (full and `fields=summary`), GET /jobs/:id, the console job reads and the claim show the
+  empty repo as `null`. A run posted for such a job stores repo null.
+- No migration: the empty string in `jobs.repo` is the stored "no repo".

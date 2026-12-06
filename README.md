@@ -13,6 +13,10 @@ heartbeats. One Cloudflare Worker with one D1 database, at https://hub.example.c
 The API is the Shared contract in [docs/contract.md](docs/contract.md) (v3: coding jobs with qualifying, approval,
 building and review stages, flags, question audiences and a progress log; v1 jobs keep working unchanged).
 
+A v3 job may be created without a repo: the Qualifier picks the main repo at qualify (`repo` beside
+`related_repos`), reads show `repo: null` until then, and approving a job still without one is 409 `no_repo`
+(contract v3.51).
+
 ## Develop
 
 ```bash

@@ -111,3 +111,12 @@ describe("approval needs a main repo (v3.51)", () => {
     expect((await ok.json()) as Job).toMatchObject({ state: "approved", repo: "me/site" });
   });
 });
+
+describe("readers of a job without a repo (v3.51)", () => {
+  it("a qualifier run of it records repo null, not an empty name", async () => {
+    const { d, id } = await qualifying("personal", { repo: undefined });
+    const r = await deviceCall(d, "POST", "/runs", { run_key: `nr-${id}`, role: "qualifier", job_id: id, started_at: new Date(Date.now() - 60_000).toISOString() });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { repo: string | null }).repo).toBeNull();
+  });
+});
