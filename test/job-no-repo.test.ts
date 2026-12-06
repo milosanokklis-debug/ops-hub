@@ -45,3 +45,51 @@ describe("a v3 job without a repo (v3.51)", () => {
     expect(j).toMatchObject({ repo: "owner/main", repos: ["owner/main", "owner/api"], related_repos: ["owner/api"] });
   });
 });
+
+const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
+const HUB_OK = "milosanokklis-debug/ops-hub";
+const HUB_OK2 = "milosanokklis-debug/ops-controller";
+
+/** A job of `lane` claimed for qualifying by a fresh device of that lane. */
+async function qualifying(lane: "personal" | "hub", over: Record<string, unknown> = {}) {
+  const d = await makeDevice(lane);
+  const j = (await (await personCall("POST", "/jobs", body({ lane, ...over }))).json()) as Job;
+  expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
+  expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+  return { d, id: j.id };
+}
+
+describe("qualify sets the main repo of a job without one (v3.51)", () => {
+  it("records repo and related_repos", async () => {
+    const { d, id } = await qualifying("personal", { repo: undefined });
+    const r = await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "https://github.com/me/site", related_repos: ["me/api"] });
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect((await r.json()) as Job).toMatchObject({ repo: "me/site", related_repos: ["me/api"], repos: ["me/site", "me/api"], state: "awaiting_approval" });
+  });
+
+  it("related_repos must not repeat the picked repo", async () => {
+    const { d, id } = await qualifying("personal", { repo: undefined });
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "me/site", related_repos: ["Me/Site"] })).status).toBe(422);
+  });
+
+  it("on the hub lane a repo outside hub_repos is 403 not_hub_repo and nothing is stored", async () => {
+    const { d, id } = await qualifying("hub", { repo: undefined });
+    for (const over of [{ repo: "someone/other" }, { repo: HUB_OK, related_repos: ["someone/other"] }]) {
+      const r = await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, ...over });
+      expect(r.status).toBe(403);
+      expect(((await r.json()) as { error: string }).error).toBe("not_hub_repo");
+    }
+    expect(await env.DB.prepare("SELECT repo, state FROM jobs WHERE id = ?").bind(id).first()).toEqual({ repo: "", state: "qualifying" });
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: HUB_OK, related_repos: [HUB_OK2] })).status).toBe(200);
+  });
+
+  it("a job with a repo keeps it: another repo is 409, the same one passes", async () => {
+    const { d, id } = await qualifying("personal");
+    const r = await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "owner/other" });
+    expect(r.status).toBe(409);
+    expect(await r.text()).toContain("the job's main repo is set");
+    const ok = await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "OWNER/Main" });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as Job).repo).toBe("owner/main");
+  });
+});
