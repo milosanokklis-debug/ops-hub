@@ -56,6 +56,17 @@ describe("fix jobs (v3.42)", () => {
     expect((await personCall("POST", `/admin/findings/${id}/fix`, fix({ dry_run: true, agent: "agent-audit" }))).status).toBe(422);
   });
 
+  it("v3.50: validates a dry-run fix on an unknown finding (the self-test) and still 404s a real one", async () => {
+    const jobs = await countRows("jobs");
+    const r = await personCall("POST", "/admin/findings/selftest/fix", fix({ dry_run: true }));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ dry_run: true, finding: null, job: { lane: "hub", state: "approved", agent: "ops-builder", idempotency_key: "finding:selftest:fix:1" } });
+    expect(await countRows("jobs")).toBe(jobs);
+    expect((await personCall("POST", "/admin/findings/selftest/fix", fix({ dry_run: true, related_repos: ["someone/else"] }))).status).toBe(403);
+    expect((await personCall("POST", "/admin/findings/selftest/fix", fix({ dry_run: true, tier: "haiku" }))).status).toBe(422);
+    expect((await personCall("POST", "/admin/findings/selftest/fix", fix())).status).toBe(404);
+  });
+
   it("refuses a repo outside hub_repos (403 not_hub_repo), a bad body (422), an unknown finding (404) and a personal device (403)", async () => {
     const id = await finding();
     const r = await personCall("POST", `/admin/findings/${id}/fix`, fix({ repo: "someone/else" }));
