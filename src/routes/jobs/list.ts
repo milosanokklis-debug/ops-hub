@@ -1,10 +1,10 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { isoTime, onlyKeys, oneOf } from "../../validate";
-import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, STATES, withQuestions, type JobRow } from "./shared";
+import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
-export const SUMMARY_COLS = `id, lane, repo, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
+export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 

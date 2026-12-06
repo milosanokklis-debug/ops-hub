@@ -14,7 +14,8 @@ export async function create(c: Ctx): Promise<Response> {
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
-    repo: repoName(b.repo, "repo"),
+    // v3.51: a v3 job may leave its repo to the Qualifier; "" is the stored "no repo".
+    repo: b.repo === undefined && flow === "v3" ? "" : repoName(b.repo, "repo"),
     path: reqStr(b.path, "path", 1000),
     title: reqStr(b.title, "title", 1000),
     prompt: reqStr(b.prompt, "prompt", 100_000),
@@ -22,6 +23,7 @@ export async function create(c: Ctx): Promise<Response> {
   };
   if (b.drive !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "drive is for v3 jobs");
   if (b.related_repos !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "related_repos is for v3 jobs");
+  if (b.related_repos !== undefined && !j.repo) throw new HttpError(422, "bad_body", "related_repos needs a repo");
   const relatedList = b.related_repos === undefined ? null : relatedRepos(b.related_repos, j.repo);
   const related = relatedList && JSON.stringify(relatedList);
   // v3.1: a device creates only v3 drafts, in its own lane (a person still approves before anything builds).
@@ -29,7 +31,7 @@ export async function create(c: Ctx): Promise<Response> {
     if (flow !== "v3") throw notFound("a device creates only flow v3 jobs");
     if (j.lane !== c.caller.lane) throw wrongLane();
   }
-  await assertHubRepos(c.env.DB, j.lane, [j.repo, ...(relatedList ?? [])]);
+  await assertHubRepos(c.env.DB, j.lane, [j.repo, ...(relatedList ?? [])].filter(Boolean));
   const db = c.env.DB;
   const at = iso(c.now);
   const token = newToken();
