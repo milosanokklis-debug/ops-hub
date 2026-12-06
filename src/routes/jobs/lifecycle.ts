@@ -37,7 +37,6 @@ export async function approve(c: Ctx): Promise<Response> {
   const row = await c.env.DB.prepare(`SELECT state, drive, repo, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; repo: string; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
   if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
-  // v3.51: a Builder never starts without a main repo.
   if (row?.state === "awaiting_approval" && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
   // v3.4: approval starts a new stage, so the attempts count starts again.
   return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
