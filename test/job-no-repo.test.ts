@@ -25,7 +25,7 @@ describe("a v3 job without a repo (v3.51)", () => {
       expect(j).toMatchObject({ repo: null, repos: [], related_repos: [] });
       const got = (await (await personCall("GET", `/jobs/${j.id}`)).json()) as Job;
       expect(got).toMatchObject({ repo: null, repos: [] });
-      const list = (await (await personCall("GET", "/jobs?fields=summary")).json()) as { jobs: Job[] };
+      const list = (await (await personCall("GET", "/jobs?fields=summary&state=draft&limit=1000")).json()) as { jobs: Job[] };
       expect(list.jobs.find((x) => x.id === j.id)?.repo).toBeNull();
     }
   });
