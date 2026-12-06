@@ -56,7 +56,7 @@ describe("fix jobs (v3.42)", () => {
     expect((await personCall("POST", `/admin/findings/${id}/fix`, fix({ dry_run: true, agent: "agent-audit" }))).status).toBe(422);
   });
 
-  it("v3.50: validates a dry-run fix on an unknown finding (the self-test) and still 404s a real one", async () => {
+  it("v3.51: validates a dry-run fix on an unknown finding (the self-test) and still 404s a real one", async () => {
     const jobs = await countRows("jobs");
     const r = await personCall("POST", "/admin/findings/selftest/fix", fix({ dry_run: true }));
     expect(r.status).toBe(200);
