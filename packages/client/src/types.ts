@@ -48,7 +48,8 @@ export interface ProgressEntry { id: string; job_id: string; at: string; actor: 
 export interface Job {
   id: string;
   lane: Lane;
-  repo: string;
+  /** v3.51: null until the Qualifier picks it */
+  repo: string | null;
   path: string;
   title: string;
   prompt: string;
@@ -122,12 +123,12 @@ export interface JobChatSummary { last_seq: number; unread_owner: number; read_s
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; repo: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
+export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }
 export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
 /** v3.15 compact list item: only the fields below. */
-export interface JobSummary { id: string; lane: Lane; repo: string; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
+export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
 export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate }

@@ -28,7 +28,10 @@ export const PLAN_UNREAD = "(drive = 'plan' AND EXISTS (SELECT 1 FROM job_messag
 const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id = jobs.id), 0) AS chat_last_seq,
   (SELECT COUNT(*) FROM job_messages m WHERE m.job_id = jobs.id AND m.role = 'owner' AND m.seq > jobs.chat_read_seq) AS chat_unread,
   chat_read_seq`;
-export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => (k === "state" ? `${READ_STATE} AS state` : k)), CHAT_COLS].join(", ");
+/** v3.51: a job without a repo stores "" and reads as null. */
+export const REPO_COL = "NULLIF(repo, '') AS repo";
+const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, repo: REPO_COL };
+export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => READ_COLS[k] ?? k), CHAT_COLS].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
@@ -86,7 +89,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: [r.repo as string, ...related], chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
