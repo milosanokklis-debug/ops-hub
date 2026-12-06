@@ -1667,6 +1667,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Reads**: GET /jobs (full and `fields=summary`), GET /jobs/:id, the console job reads and the claim show the
   empty repo as `null`. A run posted for such a job stores repo null.
 - No migration: the empty string in `jobs.repo` is the stored "no repo".
+
 ## Contract v3.52: self-test dry-run fix
 
 - **POST /admin/findings/:id/fix** with `dry_run: true` and a finding id that does not exist (the controller's
