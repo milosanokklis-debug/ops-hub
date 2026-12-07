@@ -22,8 +22,12 @@ export async function auditorsLoop(db: D1Database, nowMs: number): Promise<boole
   const ready = results.filter((a) => a.reason === null);
   const swept = await earlySweeps(db, nowMs);
   for (const a of ready) {
-    if (a.key === "lane-sweep") await scheduledSweep(db, a, nowMs);
-    else if (AUDIT_REPOS[a.key]) await openAudit(db, a, AUDIT_REPOS[a.key], nowMs);
+    try {
+      if (a.key === "lane-sweep") await scheduledSweep(db, a, nowMs);
+      else if (Object.hasOwn(AUDIT_REPOS, a.key)) await openAudit(db, a, AUDIT_REPOS[a.key], nowMs);
+    } catch (e) {
+      console.error(`auditor ${a.key} failed to schedule`, e);
+    }
   }
   return swept || ready.length > 0 || skipped.length > 0;
 }

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { auditorsLoop } from "../src/loops/auditors";
+import { AUDIT_REPOS } from "../src/routes/auditors";
 import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
 
 const T = Date.parse("2026-12-01T10:00:00.000Z");
@@ -32,6 +33,22 @@ describe("auditor scheduler (v3.42)", () => {
     expect(await countRows("events", "subject_id = ? AND type = 'job.created'", j!.id)).toBe(1);
     expect(await db.prepare("SELECT last_run_at, next_run_at FROM improvement_agents WHERE key = 'agent-audit'").first())
       .toEqual({ last_run_at: new Date(T).toISOString(), next_run_at: new Date(T + 7 * 86_400_000).toISOString() });
+  });
+
+  it("keeps scheduling the other auditors when one cannot open its job, and logs it", async () => {
+    const saved = AUDIT_REPOS["agent-audit"];
+    AUDIT_REPOS["agent-audit"] = ["someone/not-a-hub-repo"];
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await setAuditor("hub-audit", `enabled = 1, next_run_at = '${new Date(T).toISOString()}'`);
+      await expect(auditorsLoop(db, T)).resolves.toBe(true);
+      expect(await auditJobs("agent-audit")).toBe(0);
+      expect(await auditJobs("hub-audit")).toBe(1);
+      expect(err).toHaveBeenCalledWith(expect.stringContaining("agent-audit"), expect.anything());
+    } finally {
+      AUDIT_REPOS["agent-audit"] = saved;
+      err.mockRestore();
+    }
   });
 
   it("gives hub-audit ops-controller with ops-hub related", async () => {

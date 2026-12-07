@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { auditorsLoop } from "../src/loops/auditors";
+import { AUDIT_REPOS } from "../src/routes/auditors";
 import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
@@ -50,6 +51,26 @@ describe("lane-sweep (v3.42)", () => {
     expect(await sweeps(low)).toBe(1);
     await auditorsLoop(db, T + 61 * MIN);
     expect(await sweeps(low)).toBe(2);
+  });
+
+  it("still returns true and keeps the early sweep when an auditor fails; ignores an inherited key like constructor", async () => {
+    const d = await makeDevice("work");
+    await beat(d, T - MIN, 10, 0);
+    const saved = AUDIT_REPOS["agent-audit"];
+    AUDIT_REPOS["agent-audit"] = ["someone/not-a-hub-repo"];
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await db.prepare("UPDATE improvement_agents SET enabled = 1, next_run_at = ? WHERE key = 'agent-audit'").bind(new Date(T - MIN).toISOString()).run();
+    await db.prepare("INSERT OR REPLACE INTO improvement_agents (key, enabled, cadence, next_run_at, updated_at) VALUES ('constructor', 1, 'weekly', ?1, ?1)").bind(new Date(T - MIN).toISOString()).run();
+    try {
+      await expect(auditorsLoop(db, T)).resolves.toBe(true);
+      expect(await sweeps(d)).toBe(1);
+      expect(await countRows("jobs", "auditor = 'constructor'")).toBe(0);
+    } finally {
+      AUDIT_REPOS["agent-audit"] = saved;
+      err.mockRestore();
+      await db.prepare("DELETE FROM improvement_agents WHERE key = 'constructor'").run();
+      await db.prepare("UPDATE improvement_agents SET enabled = 0 WHERE key = 'agent-audit'").run();
+    }
   });
 
   it("sends nothing while lane-sweep is disabled, its self-test failed or the kill switch is on", async () => {
