@@ -52,6 +52,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
 | POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
 | POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
+| GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0034. Shape unchanged; see v3.54 | v3.54 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1411,7 +1412,8 @@ request field is optional: a current controller or PC agent keeps working unchan
   `by=agent` an empty agent reads `unknown (<role>)`.)
 - **GET /admin/health**: `{at, cron: {last_run_at}, devices: [{id, name, lane, last_heartbeat_at, metrics: {cpu_pct,
   mem_pct, swap_pct, disk_free_gb, load1} | null, units: {} | null, timers: {clean, watchdog, update, sweep} | null,
-  metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first)}], outbox:
+  metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first; v3.54: one
+  point per hour)}], outbox:
   {pending, oldest_at} (notifications queued or held for a retry), feeds: [{device_id, device_name, feed,
   last_success_at, last_error_at, last_error, items, updated_at}], ci: [{repo, workflow, conclusion, run_url, updated_at,
   red}] (only repos in hub_repos; red = conclusion failure, timed_out or startup_failure), auditors: [{agent,
@@ -1700,3 +1702,14 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
   /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.53 answers 404.
+
+## Contract v3.54: hourly metrics history
+
+- **GET /admin/health**: each device's `metrics_history` holds one point per hour of the last 7 days (at most 168),
+  oldest first. `at` is the hour start (ISO, UTC); `cpu_pct`, `mem_pct`, `swap_pct` and `load1` are the hour's
+  averages and `disk_free_gb` its min (the worst case). A metric no heartbeat of the hour carried is null. The shape is
+  unchanged; `metrics` (the latest heartbeat) stays live.
+- **Rollup.** Migration 0034 adds `heartbeat_hourly` (device_id, hour, the five metrics; key (device_id, hour)) and
+  backfills it from the last 7 days of heartbeats. Every 15 minutes the hub recomputes the previous and the current
+  hour; older hours are frozen. The current hour can be up to 15 minutes stale. The hourly prune drops rows older than
+  7 days, as for heartbeats.

@@ -316,6 +316,7 @@ export interface AdminHealth {
     metrics: MetricsSample | null;
     units: Record<string, string> | null;
     timers: Record<TimerName, string | null> | null;
+    /** v3.54: one point per hour (`at` the hour start): averages, min of disk_free_gb; last 7 days, oldest first. */
     metrics_history: (MetricsSample & { at: string })[];
   }[];
   outbox: { pending: number; oldest_at: string | null };
