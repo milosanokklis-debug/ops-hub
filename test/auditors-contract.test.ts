@@ -28,3 +28,17 @@ describe("contract v3.42 (auditors)", () => {
     expect([kind, stage, auditor, a, l, f, fl, fx, s]).toHaveLength(9);
   });
 });
+
+describe("contract v3.54 (auditor refusals)", () => {
+  it("documents the run_now refusal reasons, last_skip_reason and migration 0034", () => {
+    const at = contract.indexOf("## Contract v3.54: auditor refusals");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.53"));
+    const v354 = contract.slice(at);
+    for (const s of ["PATCH /admin/auditors/:key", "run_now", "bad_state", "`kill_switch`", "`disabled`", "`selftest_failed`", "`job_open`",
+      "POST /commands", "last_skip_reason", "last_skip_at", "0034"])
+      expect(v354, s).toContain(s);
+    expect(contract).toMatch(/\| PATCH \/admin\/auditors\/:key.* \| v3\.54 \|/);
+    const a: Pick<Auditor, "last_skip_reason" | "last_skip_at"> = { last_skip_reason: "job_open", last_skip_at: null };
+    expect(a.last_skip_reason).toBe("job_open");
+  });
+});
