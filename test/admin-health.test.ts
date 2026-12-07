@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { rollupHeartbeats } from "../src/heartbeat-rollup";
@@ -69,6 +69,25 @@ describe("v3.41 GET /admin/health", () => {
       { at: new Date(prev).toISOString(), cpu_pct: 29.5, mem_pct: 40, swap_pct: null, disk_free_gb: 141, load1: 1 },
       { at: new Date(prev + H).toISOString(), cpu_pct: 89.5, mem_pct: 40, swap_pct: null, disk_free_gb: 81, load1: 1 },
     ]);
+  });
+
+  it("v3.54 metrics_history has at most 168 hourly points, also at an exact hour start", async () => {
+    const d = await makeDevice("hub");
+    const H = 3_600_000;
+    const now = Date.parse("2026-11-20T12:00:00.000Z");
+    await env.DB.batch(Array.from({ length: 170 }, (_, k) => env.DB.prepare("INSERT INTO heartbeat_hourly (device_id, hour, cpu_pct) VALUES (?, ?, ?)")
+      .bind(d.id, new Date(now - k * H).toISOString(), k)));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
+      const h = (await (await personCall("GET", "/admin/health")).json()) as { devices: { id: string; metrics_history: { at: string }[] }[] };
+      const points = h.devices.find((x) => x.id === d.id)!.metrics_history;
+      expect(points).toHaveLength(168);
+      expect(points[0].at).toBe(new Date(now - 167 * H).toISOString());
+      expect(points[167].at).toBe(new Date(now).toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("allows a person and a hub device; 403 for personal and work devices and a console turn", async () => {
