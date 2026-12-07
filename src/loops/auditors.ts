@@ -1,27 +1,31 @@
 /** v3.42: the auditor scheduler (minute loop): sweep commands for lane-sweep, audit jobs for the other auditors. */
 import { newToken } from "../events";
 import { assertHubRepos } from "../hub-repos";
-import { approvedJobInsert, AUDIT_REPOS, type AuditorRow, CADENCE_MS, FINISHED, killSwitchOn } from "../routes/auditors";
+import { approvedJobInsert, AUDIT_REPOS, type AuditorRow, BLOCKED_REASON, CADENCE_MS } from "../routes/auditors";
 import { iso } from "../time";
 
 const HUB = "service:hub";
-/** SQL on improvement_agents `a` with one bind, now: the auditor may run (enabled, due, self-test not failed, no job running). */
-const DUE = `a.enabled = 1 AND a.next_run_at <= ? AND a.selftest_state IS NOT 'failed'
-  AND NOT EXISTS (SELECT 1 FROM jobs WHERE auditor = a.key AND state NOT IN ${FINISHED})`;
+/** SQL on improvement_agents `a` with one bind, now: the auditor is due and nothing blocks it. */
+const DUE = `a.next_run_at <= ? AND (${BLOCKED_REASON}) IS NULL`;
 const EARLY_DISK_GB = 15;
 const EARLY_SWAP_PCT = 50;
 const EARLY_EVERY_MS = 3600_000;
 
+/** Runs each enabled, due auditor; one blocked records its reason as last_skip_reason (written only when it changes). */
 export async function auditorsLoop(db: D1Database, nowMs: number): Promise<boolean> {
-  if (await killSwitchOn(db)) return false;
   const now = iso(nowMs);
-  const { results } = await db.prepare(`SELECT * FROM improvement_agents a WHERE ${DUE} ORDER BY a.key = 'lane-sweep' DESC, a.key`).bind(now).all<AuditorRow>();
+  const { results } = await db.prepare(`SELECT a.*, ${BLOCKED_REASON} AS reason FROM improvement_agents a WHERE a.enabled = 1 AND a.next_run_at <= ?
+    ORDER BY a.key = 'lane-sweep' DESC, a.key`).bind(now).all<AuditorRow & { reason: string | null }>();
+  const skipped = results.filter((a) => a.reason !== null && a.reason !== a.last_skip_reason);
+  if (skipped.length) await db.batch(skipped.map((a) =>
+    db.prepare("UPDATE improvement_agents SET last_skip_reason = ?, last_skip_at = ?, updated_at = ? WHERE key = ?").bind(a.reason, now, now, a.key)));
+  const ready = results.filter((a) => a.reason === null);
   const swept = await earlySweeps(db, nowMs);
-  for (const a of results) {
+  for (const a of ready) {
     if (a.key === "lane-sweep") await scheduledSweep(db, a, nowMs);
     else if (AUDIT_REPOS[a.key]) await openAudit(db, a, AUDIT_REPOS[a.key], nowMs);
   }
-  return swept || results.length > 0;
+  return swept || ready.length > 0 || skipped.length > 0;
 }
 
 async function openAudit(db: D1Database, a: AuditorRow, repos: string[], nowMs: number): Promise<void> {
@@ -38,7 +42,8 @@ async function openAudit(db: D1Database, a: AuditorRow, repos: string[], nowMs: 
 }
 
 const advance = (db: D1Database, a: AuditorRow, nowMs: number) =>
-  db.prepare("UPDATE improvement_agents SET last_run_at = ?1, next_run_at = ?2, updated_at = ?1 WHERE key = ?3 AND next_run_at = ?4")
+  db.prepare(`UPDATE improvement_agents SET last_run_at = ?1, next_run_at = ?2, updated_at = ?1, last_skip_reason = NULL, last_skip_at = NULL
+    WHERE key = ?3 AND next_run_at = ?4`)
     .bind(iso(nowMs), iso(nowMs + CADENCE_MS[a.cadence]), a.key, a.next_run_at);
 
 /** One pending sweep per device; the commands_one_active index skips a device with a pending or running command. */
@@ -56,7 +61,7 @@ async function earlySweeps(db: D1Database, nowMs: number): Promise<boolean> {
   const { results } = await db.prepare(
     `SELECT d.id FROM devices d JOIN heartbeats h ON h.id = (SELECT id FROM heartbeats WHERE device_id = d.id ORDER BY at DESC, id DESC LIMIT 1)
      WHERE (h.disk_free_gb < ?1 OR h.swap_pct > ?2)
-       AND EXISTS (SELECT 1 FROM improvement_agents WHERE key = 'lane-sweep' AND enabled = 1 AND selftest_state IS NOT 'failed')
+       AND EXISTS (SELECT 1 FROM improvement_agents a WHERE a.key = 'lane-sweep' AND (${BLOCKED_REASON}) IS NULL)
        AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.device_id = d.id AND c.kind = 'sweep' AND c.created_at > ?3)`,
   ).bind(EARLY_DISK_GB, EARLY_SWAP_PCT, iso(nowMs - EARLY_EVERY_MS)).all<{ id: string }>();
   if (results.length) await db.batch(sweepTo(db, results.map((d) => d.id), iso(nowMs)));

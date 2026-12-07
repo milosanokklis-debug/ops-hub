@@ -455,11 +455,15 @@ export interface ProjectSummary {
 export type ClaimStage = "qualifying" | "approved" | "audit";
 export type AuditorKey = "agent-audit" | "hub-audit" | "lane-sweep";
 export type Cadence = "hourly" | "daily" | "weekly" | "monthly";
+/** v3.54: why an auditor cannot start: a run_now 409 detail starts with `<reason>:`. */
+export type AuditorBlockedReason = "kill_switch" | "disabled" | "selftest_failed" | "job_open";
 /** v3.42: one auditor of GET /admin/auditors. */
 export interface Auditor {
   key: AuditorKey; enabled: boolean; cadence: Cadence; targets: unknown; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
   /** the auditor's job not done, dead or failed */ running_job_id: string | null;
   /** v3.49: that job is a test run */ running_test: boolean;
+  /** v3.54: why the minute loop last skipped this due auditor; null once it runs or run_now is accepted */
+  last_skip_reason: AuditorBlockedReason | null; last_skip_at: string | null;
   selftest: { state: "passed" | "failed" | null; at: string | null; details: Record<string, unknown> | null };
   stats: { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number };
 }
