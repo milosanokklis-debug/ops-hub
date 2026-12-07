@@ -9,9 +9,9 @@ import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } fro
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
-/** Push tokens and notifications are personal: a work-lane or (v3.38) hub-lane device may not touch them. */
-export function personalOnly(c: Ctx): void {
-  if (c.caller.lane && c.caller.lane !== "personal") throw new HttpError(403, "wrong_lane", "push and notifications are personal-lane only");
+/** Push, notifications and conversations are personal: a work-lane or (v3.38) hub-lane device may not touch them. `feature` names the route in the 403 detail. */
+export function personalOnly(c: Ctx, feature: string): void {
+  if (c.caller.lane && c.caller.lane !== "personal") throw new HttpError(403, "wrong_lane", `${feature} are personal-lane only`);
 }
 
 /** True while `lane` is near_limit and the flag has not expired. */
@@ -104,7 +104,7 @@ async function getUsage(c: Ctx): Promise<Response> {
 }
 
 async function registerPush(c: Ctx): Promise<Response> {
-  personalOnly(c);
+  personalOnly(c, "push tokens");
   const b = jsonBody(c);
   onlyKeys(b, ["token", "platform", "name"]);
   const token = reqStr(b.token, "token", 4096);
@@ -119,7 +119,7 @@ async function registerPush(c: Ctx): Promise<Response> {
 }
 
 async function unregisterPush(c: Ctx): Promise<Response> {
-  personalOnly(c);
+  personalOnly(c, "push tokens");
   const b = jsonBody(c);
   onlyKeys(b, ["token"]);
   await c.env.DB.prepare("DELETE FROM push_tokens WHERE token = ?").bind(reqStr(b.token, "token", 4096)).run();
