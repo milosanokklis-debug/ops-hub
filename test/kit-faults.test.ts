@@ -21,7 +21,7 @@ const fault = (source: string, over: Record<string, unknown> = {}) => ({
 
 interface Out { sighting: boolean; job: Record<string, unknown> & { id: string } }
 
-describe("kit faults (v3.51)", () => {
+describe("kit faults (v3.53)", () => {
   it("a personal device files one hub-lane qualifying job; the same fingerprint again is a sighting on it", async () => {
     const d = await makeDevice("personal");
     const src = await ownJob(d);

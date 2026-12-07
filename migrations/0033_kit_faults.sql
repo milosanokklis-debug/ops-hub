@@ -1,4 +1,4 @@
--- v3.51: one row per POST /kit-faults that passed its checks: a new hub-lane job (sighting 0) or a sighting on one (1).
+-- v3.53: one row per POST /kit-faults that passed its checks: a new hub-lane job (sighting 0) or a sighting on one (1).
 CREATE TABLE kit_faults (
   id TEXT PRIMARY KEY,
   fingerprint TEXT NOT NULL,

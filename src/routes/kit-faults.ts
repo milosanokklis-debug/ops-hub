@@ -1,4 +1,4 @@
-/** v3.51: a device of any lane reports a fault in the kit; the hub files it as one hub-lane job or a sighting on the open one. */
+/** v3.53: a device of any lane reports a fault in the kit; the hub files it as one hub-lane job or a sighting on the open one. */
 import { iso } from "../time";
 import { newToken } from "../events";
 import { assertHubRepos } from "../hub-repos";
