@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleRow, resetConsoles } from "./console-helpers";
 
@@ -98,5 +98,19 @@ describe("person console routes (v3.16)", () => {
       expect(r.status).toBe(422);
       expect(((await r.json()) as { error: string }).error).toBe("bad_body");
     }
+  });
+});
+
+describe("console view reads (one D1 query)", () => {
+  it("GET a console runs one SELECT and reports last_seq", async () => {
+    await env.DB.prepare("DELETE FROM console_messages WHERE lane = 'personal'").run();
+    for (const t of ["a", "b", "c"]) await post("personal", t);
+    const spy = vi.spyOn(env.DB, "prepare");
+    const c = await get("personal");
+    const selects = spy.mock.calls.map((a) => a[0]).filter((q) => /^\s*SELECT/i.test(q));
+    spy.mockRestore();
+    expect(selects).toHaveLength(1);
+    expect(c.last_seq).toBe((await messages("personal")).at(-1)!.seq);
+    expect(c).not.toHaveProperty("turn_token_hash");
   });
 });

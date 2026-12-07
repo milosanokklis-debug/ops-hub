@@ -23,6 +23,11 @@ export interface ConsoleRow {
 export const loadConsole = (db: D1Database, lane: string) =>
   db.prepare("SELECT * FROM consoles WHERE lane = ?").bind(lane).first<ConsoleRow>() as Promise<ConsoleRow>;
 
+/** The console row with its lane's highest message seq, in one read. */
+export const loadConsoleWithSeq = (db: D1Database, lane: string) =>
+  db.prepare("SELECT *, (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane) AS last_seq FROM consoles WHERE lane = ?")
+    .bind(lane).first<ConsoleRow & { last_seq: number }>() as Promise<ConsoleRow & { last_seq: number }>;
+
 /** A turn is held while it has an id and has not expired. */
 export const held = (r: ConsoleRow, now: number) => !!r.turn_id && !!r.turn_expires_at && Date.parse(r.turn_expires_at) > now;
 
@@ -60,13 +65,9 @@ export function view(r: ConsoleRow, now: number, lastSeq: number) {
   };
 }
 
-export async function lastSeq(db: D1Database, lane: string): Promise<number> {
-  const r = await db.prepare("SELECT COALESCE(MAX(seq), 0) AS s FROM console_messages WHERE lane = ?").bind(lane).first<{ s: number }>();
-  return r?.s ?? 0;
-}
-
 export async function consoleView(db: D1Database, lane: string, now: number) {
-  return view(await loadConsole(db, lane), now, await lastSeq(db, lane));
+  const r = await loadConsoleWithSeq(db, lane);
+  return view(r, now, r.last_seq);
 }
 
 export interface MessageRow { seq: number; lane: string; role: string; kind: string; body: string; created_at: string }
