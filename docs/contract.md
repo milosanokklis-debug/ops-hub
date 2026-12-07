@@ -49,7 +49,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
 | POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 | POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
-| POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.51 | v3.51 |
+| POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
+| POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
+| POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1497,7 +1499,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), dry_run?}`.
   Order: 422 bad body, 404 unknown finding, 403 `not_hub_repo` (repos checked against hub_repos), 409 `duplicate` when
   the finding has an open or merged fix. With `dry_run: true`: 200 `{dry_run: true, job: <the row it would create>}`,
-  nothing written. Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
+  nothing written; an unknown finding id is not 404 there (v3.52). Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
   job), the handoff, agent, tier and mode, `created_by` the caller, idempotency key `finding:<id>:fix:<n>` (n = 1 + the
   earlier fixes of the finding) and a `job.created` event, sets the finding's `fix_job_id` and `state` `fixing`, and
   returns 201 `{finding, job}`. The `approved` claim stage builds it as any job.
@@ -1648,7 +1650,34 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   then deletes it. The role is all the hub knows: a `builder` run that really was ui-builder or ui-forge is credited
   to ops-builder, and an `auditor` run that really was hub-audit to agent-audit.
 
-## Contract v3.51: kit faults
+## Contract v3.51: jobs without a repo
+
+- **POST /jobs, POST /console/jobs**: `repo` is optional for flow v3 (a v1 job still needs it, 422). A job without one
+  is stored with the empty repo and read as `repo: null`; its `repos` lists only the related repos. `related_repos`
+  without a `repo` is 422 `bad_body` "related_repos needs a repo". The hub lane's `hub_repos` check covers the repos
+  given. A body with a repo is handled exactly as before.
+- **POST /queue/:id/qualify**: new optional `repo` (owner/name or a GitHub URL). On a job without a repo it sets the
+  main repo; `related_repos` must not contain it, and on the hub lane every repo set is checked against `hub_repos`
+  (403 `not_hub_repo`, nothing stored). On a job with a repo, the same repo (any case) is a no-op and another is 409
+  `bad_state` "the job's main repo is set; name other repos in related_repos". `related_repos` on a job that still
+  has no repo (and no `repo` in the body) is 422 "related_repos needs a repo". A qualify without `repo` on a job
+  without one is accepted; approval then refuses it.
+- **POST /jobs/:id/approve, /console/jobs/:id/approve**: an awaiting_approval job without a main repo is 409
+  `no_repo` "the job has no main repo; qualify it again with a repo"; it stays awaiting_approval (reject sends it
+  back to qualifying).
+- **Reads**: GET /jobs (full and `fields=summary`), GET /jobs/:id, the console job reads and the claim show the
+  empty repo as `null`. A run posted for such a job stores repo null.
+- No migration: the empty string in `jobs.repo` is the stored "no repo".
+
+## Contract v3.52: self-test dry-run fix
+
+- **POST /admin/findings/:id/fix** with `dry_run: true` and a finding id that does not exist (the controller's
+  `opsctl audit selftest` uses `selftest`): no 404 and no duplicate check. The body is still validated (422) and the
+  repos checked against hub_repos (403 `not_hub_repo`); the reply is 200 `{dry_run: true, job: <the row it would
+  create>, finding: null}` and nothing is written. Without `dry_run` an unknown finding is still 404. A dry run on a
+  stored finding is unchanged (no `finding` key).
+
+## Contract v3.53: kit faults
 
 - **POST /kit-faults** (device base only) `{repo, fingerprint, title, evidence, fix_wanted, source_job_id, related_repos?}`:
   Devops on a device of any lane reports a fault in the kit itself (opsctl, the listener, agents, skills, plugins, the
@@ -1670,4 +1699,4 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   at the same instant: one files, the other is 409 `bad_state` (retry: it becomes a sighting).
 - **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
-  /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.51 answers 404.
+  /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.53 answers 404.

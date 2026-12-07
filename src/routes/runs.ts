@@ -56,7 +56,7 @@ async function postRun(c: Ctx): Promise<Response> {
     const job = await db.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(jobId).first<{ lane: string; repo: string }>();
     if (!job) throw notFound("no such job");
     if (job.lane !== c.caller.lane) throw wrongLane();
-    repo = job.repo;
+    repo = job.repo || null;
   }
   // One row per device and run_key: a later post fills in what it carries and never clears what is there,
   // so a late start post cannot reopen an ended run.

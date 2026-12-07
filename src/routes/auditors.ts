@@ -360,9 +360,9 @@ async function postFix(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const [id] = c.params;
   const f = await db.prepare(`SELECT f.id, f.fix_job_id, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
-  if (!f) throw notFound("no such finding");
+  if (!f && !dry) throw notFound("no such finding");
   await assertHubRepos(db, "hub", [repo, ...related]);
-  if (f.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
+  if (f?.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
   const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();
   const key = `finding:${id}:fix:${tries!.n + 1}`;
   const now = iso(c.now);
@@ -370,7 +370,7 @@ async function postFix(c: Ctx): Promise<Response> {
     return json({ dry_run: true, job: {
       lane: "hub", flow: "v3", state: "approved", drive: "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
       created_by: c.caller.actor, idempotency_key: key, auditor: null,
-    } });
+    }, ...(f ? {} : { finding: null }) });
   }
   const token = newToken();
   const jobId = crypto.randomUUID();

@@ -4,7 +4,7 @@ import { assertHubRepos } from "../../hub-repos";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, reqStr, str } from "../../validate";
+import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
@@ -116,7 +116,7 @@ export function complete(c: Ctx): Promise<Response> {
 
 export async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "related_repos", "estimate"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "repo", "related_repos", "estimate"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
@@ -130,12 +130,19 @@ export async function qualify(c: Ctx): Promise<Response> {
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);
   // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
+  // v3.51: it sets the main repo of a job created without one ("" stored); a repo once set never changes.
+  const given = b.repo === undefined ? null : repoName(b.repo, "repo");
+  let repo: string | null = null;
   let related: string | null = null;
-  if (b.related_repos !== undefined) {
-    const row = await c.env.DB.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ lane: Lane; repo: string }>();
-    const list = relatedRepos(b.related_repos, row!.repo);
-    await assertHubRepos(c.env.DB, row!.lane, list);
-    related = JSON.stringify(list);
+  if (given !== null || b.related_repos !== undefined) {
+    const row = (await c.env.DB.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ lane: Lane; repo: string }>())!;
+    if (given !== null && row.repo && row.repo.toLowerCase() !== given.toLowerCase()) throw badState("the job's main repo is set; name other repos in related_repos");
+    if (!row.repo) repo = given;
+    const main = repo ?? row.repo;
+    if (!main) throw badBody("related_repos needs a repo");
+    const list = b.related_repos === undefined ? null : relatedRepos(b.related_repos, main);
+    await assertHubRepos(c.env.DB, row.lane, [...(repo ? [repo] : []), ...(list ?? [])]);
+    related = list && JSON.stringify(list);
   }
   const open = await c.env.DB.prepare("SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner' LIMIT 1").bind(c.params[0]).first();
   if (open) throw badState("an owner question is still open");
@@ -144,8 +151,8 @@ export async function qualify(c: Ctx): Promise<Response> {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
       guard: `NOT ${PLAN_UNREAD}`,
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, mode, reasoning, related, estimate],
+      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, brief, agent, tier, mode, reasoning, repo, related, estimate],
     };
   });
 }

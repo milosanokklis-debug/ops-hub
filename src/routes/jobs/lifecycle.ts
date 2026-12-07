@@ -1,5 +1,5 @@
 import { eventFor, newToken } from "../../events";
-import { json } from "../../http";
+import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
@@ -34,9 +34,10 @@ export async function approve(c: Ctx): Promise<Response> {
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
   const audit = await selfDecision(c, c.params[0], "approved", null);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
-  const row = await c.env.DB.prepare(`SELECT state, drive, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; ok: number | null }>();
+  const row = await c.env.DB.prepare(`SELECT state, drive, repo, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; repo: string; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
   if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
+  if (row?.state === "awaiting_approval" && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
   // v3.4: approval starts a new stage, so the attempts count starts again.
   return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
 }
