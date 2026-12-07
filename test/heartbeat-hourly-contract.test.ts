@@ -8,6 +8,6 @@ describe("contract v3.55 (hourly metrics history)", () => {
     const v354 = contract.slice(at);
     for (const s of ["GET /admin/health", "metrics_history", "hour start", "168", "min", "0035", "heartbeat_hourly", "15 minutes"])
       expect(v354, s).toContain(s);
-    expect(contract).toMatch(/\| GET \/admin\/health .* \| v3\.54 \|/);
+    expect(contract).toMatch(/\| GET \/admin\/health .* \| v3\.55 \|/);
   });
 });
