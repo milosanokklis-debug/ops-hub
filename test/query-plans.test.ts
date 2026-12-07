@@ -33,6 +33,11 @@ async function tableScans(sql: string): Promise<string[]> {
   return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d( USING .*)?$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
 }
 
+async function plan(sql: string): Promise<string[]> {
+  const n = (sql.match(/\?/g) ?? []).length;
+  return (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(n).fill(null)).all<{ detail: string }>()).results.map((r) => r.detail);
+}
+
 async function expectNoScans(name: string, run: () => Promise<unknown>, mustSee: RegExp[]): Promise<void> {
   const sqls = await statements(run);
   for (const re of mustSee) expect(sqls.some((s) => re.test(s)), `${name}: no statement matches ${re}`).toBe(true);
@@ -117,8 +122,11 @@ describe("v3.43 hot queries never scan a table", () => {
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
     const history = (await statements(() => personCall("GET", "/admin/health"))).filter((q) => /heartbeat/.test(q) && !/LEFT JOIN heartbeats h/.test(q));
     expect(history.length, "v3.54 GET /admin/health reads metrics_history from heartbeat_hourly only").toBe(1);
-    expect(history[0]).toMatch(/FROM devices d JOIN heartbeat_hourly/);
+    expect(history[0]).toMatch(/FROM devices d CROSS JOIN heartbeat_hourly/);
     expect(await tableScans(history[0]), history[0]).toEqual([]);
+    expect((await plan(history[0])).join("\n"), "the history read sorts nothing (a temp b-tree reads every row twice)").not.toMatch(/TEMP B-TREE/);
+    const auditors = (await statements(() => personCall("GET", "/admin/health"))).find((q) => /role = 'auditor'/.test(q))!;
+    expect((await plan(auditors)).join("\n"), "the auditors read seeks role through an index").toMatch(/SEARCH agent_runs USING (COVERING )?INDEX \w+ \(role=\?/);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
   });

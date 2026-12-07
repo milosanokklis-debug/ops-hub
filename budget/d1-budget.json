@@ -223,6 +223,13 @@
       "note": "an auditor run reads it once"
     },
     {
+      "name": "GET /d/v1/admin/health",
+      "runs_per_day": 480,
+      "max_rows_read": 560,
+      "note": "planner Hub admin pane, 8 visible hours a day: health at most every 60 s (server cache 60 s). v3.54: metrics_history from heartbeat_hourly, at most 168 rows per device (measured 526 on the seed; bound kept under the projection cap). allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "allow_scan": ["correlated:heartbeats"]
+    },
+    {
       "name": "GET /v1/jobs?fields=summary",
       "runs_per_day": 0,
       "max_rows_read": 15000,
