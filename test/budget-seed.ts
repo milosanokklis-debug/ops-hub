@@ -45,7 +45,7 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
   ]);
 }
 
-/** One hour of heartbeats and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */
+/** One hour of heartbeats, hourly rows and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */
 export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes): Promise<void> {
   const hb = Math.ceil(n.heartbeats / (7 * 24));
   const ev = Math.ceil(n.events / (14 * 24));
@@ -54,5 +54,7 @@ export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes
       SELECT ${device}, ${ago(HOUR, hb)}, '[]', 100, 10, 50, 0.5 FROM s`).bind(endMs),
     db.prepare(`${series(ev)} INSERT INTO events (at, actor, type, subject_id, data)
       SELECT ${ago(HOUR, ev)}, 'hub', CASE WHEN i % 2 = 0 THEN 'job.renewed' ELSE 'job.progress' END, 'job-' || (1 + i % ${n.jobs}), '{}' FROM s`).bind(endMs),
+    db.prepare(`${series(DEVICES.length)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct)
+      SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ${HOUR}) / 1000, 'unixepoch'), 10 FROM s`).bind(endMs),
   ]);
 }

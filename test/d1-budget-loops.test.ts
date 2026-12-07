@@ -131,6 +131,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     await check(PRUNE, prune(NOW));
     expect(await stale("heartbeats", "")).toBeLessThanOrEqual(DEVICES.length);
     expect(await stale("events", " AND type = 'job.renewed'")).toBe(0);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM heartbeat_hourly WHERE hour < ?").bind(new Date(weekAgo).toISOString()).first<number>("n")).toBe(0);
   });
 
   it.each(endpoints)("$name stays within its rows-read bound", async (e) => {
