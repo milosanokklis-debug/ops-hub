@@ -111,6 +111,7 @@ export const deviceRoutes: Route[] = [
       const b = jsonBody(c);
       onlyKeys(b, ["running_jobs", "disk_free_gb", "metrics", "units", "timers"]);
       const rj = b.running_jobs;
+      if (Array.isArray(rj) && rj.length > 100) throw badBody("running_jobs has at most 100 entries");
       const running = Array.isArray(rj)
         ? rj.map((x) => reqStr(x, "running_jobs[]", 200))
         : int(rj, "running_jobs");
