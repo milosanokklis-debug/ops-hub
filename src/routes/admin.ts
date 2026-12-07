@@ -70,7 +70,12 @@ async function health(c: Ctx): Promise<Response> {
        LEFT JOIN heartbeats h ON h.id = (SELECT id FROM heartbeats WHERE device_id = d.id ORDER BY at DESC, id DESC LIMIT 1)
        ORDER BY d.created_at, d.id`,
     ),
-    db.prepare(`SELECT ${BEAT} FROM heartbeats h WHERE h.at >= ? ORDER BY h.at, h.id`).bind(iso(c.now - 7 * 86_400_000)),
+    // v3.55: hourly points from heartbeat_hourly, at most 168 rows per device, about 500 rows a call (480 calls a day).
+    // CROSS JOIN keeps devices outer; each device's rows then come in primary-key (hour) order, with no sort.
+    db.prepare(
+      `SELECT r.device_id, r.hour AS at, r.cpu_pct, r.mem_pct, r.swap_pct, r.disk_free_gb, r.load1
+       FROM devices d CROSS JOIN heartbeat_hourly r ON r.device_id = d.id AND r.hour > ?`,
+    ).bind(iso(c.now - 7 * 86_400_000)),
     // Not yet delivered, as deliver() in notify.ts picks them up: queued, or held for a retry.
     db.prepare("SELECT count(*) AS pending, min(created_at) AS oldest_at FROM notifications WHERE state IN ('queued', 'held')"),
     db.prepare(

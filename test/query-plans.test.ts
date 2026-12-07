@@ -6,6 +6,8 @@ import { opsAlerts } from "../src/loops/ops";
 import { projectsLoop } from "../src/projects";
 import { newProject, sec } from "./project-helpers";
 import { rollupUsage } from "../src/usage";
+import { pruneHistory } from "../src/prune";
+import { rollupHeartbeats } from "../src/heartbeat-rollup";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
@@ -29,6 +31,11 @@ async function tableScans(sql: string): Promise<string[]> {
   const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
   const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
   return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d( USING .*)?$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
+}
+
+async function plan(sql: string): Promise<string[]> {
+  const n = (sql.match(/\?/g) ?? []).length;
+  return (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(n).fill(null)).all<{ detail: string }>()).results.map((r) => r.detail);
 }
 
 async function expectNoScans(name: string, run: () => Promise<unknown>, mustSee: RegExp[]): Promise<void> {
@@ -113,8 +120,24 @@ describe("v3.43 hot queries never scan a table", () => {
     };
     await latest("GET /devices", () => personCall("GET", "/devices"), /LEFT JOIN heartbeats h/);
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
+    const history = (await statements(() => personCall("GET", "/admin/health"))).filter((q) => /heartbeat/.test(q) && !/LEFT JOIN heartbeats h/.test(q));
+    expect(history.length, "v3.55 GET /admin/health reads metrics_history from heartbeat_hourly only").toBe(1);
+    expect(history[0]).toMatch(/FROM devices d CROSS JOIN heartbeat_hourly/);
+    expect(await tableScans(history[0]), history[0]).toEqual([]);
+    expect((await plan(history[0])).join("\n"), "the history read sorts nothing (a temp b-tree reads every row twice)").not.toMatch(/TEMP B-TREE/);
+    const auditors = (await statements(() => personCall("GET", "/admin/health"))).find((q) => /role = 'auditor'/.test(q))!;
+    expect((await plan(auditors)).join("\n"), "the auditors read seeks role through an index").toMatch(/SEARCH agent_runs USING (COVERING )?INDEX \w+ \(role=\?/);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
+  });
+
+  it("v3.55 rollupHeartbeats and the hourly prune range-read heartbeats and heartbeat_hourly through their indexes", async () => {
+    const d = await makeDevice("work");
+    await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
+    await expectNoScans("rollupHeartbeats", () => rollupHeartbeats(env.DB, Date.now()), [/JOIN heartbeats h ON h.device_id = d.id/]);
+    const sqls = (await statements(() => pruneHistory(env.DB, Date.now()))).filter((q) => /heartbeat_hourly/.test(q));
+    expect(sqls).toHaveLength(1);
+    expect(await tableScans(sqls[0])).toEqual([]);
   });
 
   it("expireLeases, opsAlerts and rollupUsage", async () => {

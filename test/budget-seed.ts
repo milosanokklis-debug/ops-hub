@@ -1,6 +1,6 @@
 /** Seeds the D1 budget test with production-like table sizes (budget/d1-budget.json `seed`). */
 
-export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number }
+export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
 
 export const DEVICES = ["seed-personal", "seed-work", "seed-hub"] as const;
 const LANES = ["personal", "work", "hub"] as const;
@@ -38,12 +38,14 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
       SELECT 'task-' || (1 + i % 200), ${ago(60 * DAY, n.progress)}, 'done', 'owner' FROM s`).bind(nowMs),
     db.prepare(`${series(n.notifications)} INSERT INTO notifications (id, kind, dedupe_key, title, body, state, created_at, sent_at)
       SELECT 'n-' || i, 'warning', 'seed:' || i, 'T', 'B', 'sent', ${ago(60 * DAY, n.notifications)}, ${ago(60 * DAY, n.notifications)} FROM s`).bind(nowMs),
+    db.prepare(`${series(n.heartbeat_hourly)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct, mem_pct, disk_free_gb, load1)
+      SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ((i + 2) / 3) * ${HOUR}) / 1000, 'unixepoch'), 10, 50, 100, 0.5 FROM s`).bind(nowMs),
     db.prepare(`${series(n.usage_daily)} INSERT OR IGNORE INTO usage_daily (day, agent, role, lane, repo, model, runs, tokens, cost_usd)
       SELECT substr(${ago(365 * DAY, n.usage_daily)}, 1, 10), 'ops-builder', 'builder', ${lane}, 'o/repo' || (i % 12), 'opus', 3, 1000, 1.5 FROM s`).bind(nowMs),
   ]);
 }
 
-/** One hour of heartbeats and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */
+/** One hour of heartbeats, hourly rows and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */
 export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes): Promise<void> {
   const hb = Math.ceil(n.heartbeats / (7 * 24));
   const ev = Math.ceil(n.events / (14 * 24));
@@ -52,5 +54,7 @@ export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes
       SELECT ${device}, ${ago(HOUR, hb)}, '[]', 100, 10, 50, 0.5 FROM s`).bind(endMs),
     db.prepare(`${series(ev)} INSERT INTO events (at, actor, type, subject_id, data)
       SELECT ${ago(HOUR, ev)}, 'hub', CASE WHEN i % 2 = 0 THEN 'job.renewed' ELSE 'job.progress' END, 'job-' || (1 + i % ${n.jobs}), '{}' FROM s`).bind(endMs),
+    db.prepare(`${series(DEVICES.length)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct)
+      SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ${HOUR}) / 1000, 'unixepoch'), 10 FROM s`).bind(endMs),
   ]);
 }

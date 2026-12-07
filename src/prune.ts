@@ -6,10 +6,12 @@ const MAX_ROUNDS = 10;
 
 /**
  * Timer: job.renewed events and heartbeats older than 7 days go; each device keeps its latest heartbeat.
+ * v3.55: heartbeat_hourly rows older than 7 days go too.
  */
 export async function pruneHistory(db: D1Database, nowMs: number): Promise<void> {
   const before = iso(nowMs - KEEP_MS);
   const { results: devices } = await db.prepare("SELECT id FROM devices").all<{ id: string }>();
+  await db.prepare("DELETE FROM heartbeat_hourly WHERE device_id IN (SELECT id FROM devices) AND hour < ?").bind(before).run();
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const res = await db.batch([
       db.prepare("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE type = 'job.renewed' AND at < ? LIMIT ?)").bind(before, BATCH),

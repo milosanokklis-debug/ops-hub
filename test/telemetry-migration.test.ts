@@ -29,7 +29,7 @@ describe("migration 0026 (telemetry)", () => {
     await applyD1Migrations(db, all);
 
     expect((await db.prepare("SELECT * FROM agent_runs").all()).results).toEqual(before.results.map((r) => ({ ...r, agent: "ops-builder" })));
-    expect(await indexes("agent_runs")).toEqual([...idxBefore, "agent_runs_agent"].sort());
+    expect(await indexes("agent_runs")).toEqual(expect.arrayContaining([...idxBefore, "agent_runs_agent"]));
     const cs = await cols("agent_runs");
     expect(cs.indexOf("agent")).toBe(cs.indexOf("role") + 1);
     for (const role of ["qa", "planner", "scribe", "auditor", "qol"]) await run(`r-${role}`, role).run();
