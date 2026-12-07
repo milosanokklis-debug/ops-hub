@@ -115,6 +115,10 @@ describe("v3.43 hot queries never scan a table", () => {
     };
     await latest("GET /devices", () => personCall("GET", "/devices"), /LEFT JOIN heartbeats h/);
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
+    const history = (await statements(() => personCall("GET", "/admin/health"))).filter((q) => /heartbeat/.test(q) && !/LEFT JOIN heartbeats h/.test(q));
+    expect(history.length, "v3.54 GET /admin/health reads metrics_history from heartbeat_hourly only").toBe(1);
+    expect(history[0]).toMatch(/FROM devices d JOIN heartbeat_hourly/);
+    expect(await tableScans(history[0]), history[0]).toEqual([]);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
   });
