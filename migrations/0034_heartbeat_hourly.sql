@@ -16,3 +16,6 @@ INSERT INTO heartbeat_hourly (device_id, hour, cpu_pct, mem_pct, swap_pct, disk_
 SELECT device_id, substr(at, 1, 13) || ':00:00.000Z', avg(cpu_pct), avg(mem_pct), avg(swap_pct), min(disk_free_gb), avg(load1)
 FROM heartbeats WHERE at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')
 GROUP BY 1, 2;
+
+-- GET /admin/health's latest auditor runs: seek role 'auditor' instead of walking every run.
+CREATE INDEX agent_runs_role_agent ON agent_runs (role, agent, started_at);

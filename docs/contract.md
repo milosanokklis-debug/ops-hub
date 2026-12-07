@@ -1710,6 +1710,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   averages and `disk_free_gb` its min (the worst case). A metric no heartbeat of the hour carried is null. The shape is
   unchanged; `metrics` (the latest heartbeat) stays live.
 - **Rollup.** Migration 0034 adds `heartbeat_hourly` (device_id, hour, the five metrics; key (device_id, hour)) and
-  backfills it from the last 7 days of heartbeats. Every 15 minutes the hub recomputes the previous and the current
+  backfills it from the last 7 days of heartbeats. It also indexes `agent_runs (role, agent, started_at)`, so the
+  `auditors` read seeks its rows instead of walking every run. Every 15 minutes the hub recomputes the previous and the current
   hour; older hours are frozen. The current hour can be up to 15 minutes stale. The hourly prune drops rows older than
   7 days, as for heartbeats.
