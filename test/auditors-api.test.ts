@@ -1,6 +1,7 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, personCall } from "./helpers";
+import worker from "../src/index";
+import { deviceCall, makeDevice, personCall, personReq } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
 interface Auditor {
@@ -51,6 +52,44 @@ describe("auditor registry (v3.42)", () => {
     expect((await list()).kill_switch).toBe(true);
     await personCall("PATCH", "/admin/auditors", { kill_switch: false });
     expect((await list()).kill_switch).toBe(false);
+  });
+
+  it("lists the kill switch with the stats unchanged", async () => {
+    const before = (await list()).auditors.map((a) => a.stats);
+    await personCall("PATCH", "/admin/auditors", { kill_switch: true });
+    const l = await list();
+    expect(l.kill_switch).toBe(true);
+    expect(l.auditors.map((a) => a.stats)).toEqual(before);
+    await personCall("PATCH", "/admin/auditors", { kill_switch: false });
+  });
+
+  it("reads the list, the running jobs and the kill switch in one D1 batch and no other call", async () => {
+    const calls: string[] = [];
+    const stmt = (st: D1PreparedStatement): D1PreparedStatement =>
+      new Proxy(st, {
+        get(t, p) {
+          const v = Reflect.get(t, p);
+          if (typeof v !== "function") return v;
+          return (...a: unknown[]) => {
+            if (p === "first" || p === "all" || p === "run" || p === "raw") calls.push(`statement.${String(p)}`);
+            const r = (v as (...x: unknown[]) => unknown).apply(t, a);
+            return p === "bind" ? stmt(r as D1PreparedStatement) : r;
+          };
+        },
+      });
+    const spy = new Proxy(env.DB, {
+      get(t, p) {
+        if (p === "prepare") return (sql: string) => stmt(t.prepare(sql));
+        if (p === "batch") return (stmts: D1PreparedStatement[]) => { calls.push("batch"); return t.batch(stmts); };
+        const v = Reflect.get(t, p);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(await personReq("GET", "/admin/auditors"), { ...env, DB: spy }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(["batch"]);
   });
 
   it("answers 404 for an unknown key and 422 for a bad body", async () => {
