@@ -117,4 +117,14 @@ describe("console archives (v3.22)", () => {
     const bad = await env.DB.prepare("SELECT COUNT(*) AS n FROM console_archives WHERE from_seq > to_seq").first<{ n: number }>();
     expect(bad!.n).toBe(0);
   });
+
+  it("a person reset with nothing after the last archive writes no archive", async () => {
+    await env.DB.prepare("INSERT INTO console_archives (id, lane, session_id, reason, from_seq, to_seq, created_at) SELECT 'ra', 'work', 'S0', 'idle', 1, COALESCE(MAX(seq), 0), ? FROM console_messages WHERE lane = 'work'")
+      .bind(new Date().toISOString()).run();
+    await env.DB.prepare("UPDATE consoles SET session_id = 'S9' WHERE lane = 'work'").run();
+    await personCall("POST", "/consoles/work/reset", {});
+    const bad = await env.DB.prepare("SELECT COUNT(*) AS n FROM console_archives WHERE from_seq > to_seq").first<{ n: number }>();
+    expect(bad!.n).toBe(0);
+    expect(((await (await personCall("GET", "/consoles/work/archives")).json()) as Archive[]).map((x) => x.id)).toEqual(["ra"]);
+  });
 });
