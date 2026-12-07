@@ -1,4 +1,3 @@
-/** v3.54: hourly heartbeat metrics (heartbeat_hourly) for GET /admin/health; pruned with heartbeats after 7 days. */
 import { iso } from "./time";
 
 const HOUR_MS = 3_600_000;

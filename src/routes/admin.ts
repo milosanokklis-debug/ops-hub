@@ -73,7 +73,7 @@ async function health(c: Ctx): Promise<Response> {
     // v3.54: hourly points from heartbeat_hourly (at most 168 per device), not every raw beat.
     db.prepare(
       `SELECT r.device_id, r.hour AS at, r.cpu_pct, r.mem_pct, r.swap_pct, r.disk_free_gb, r.load1
-       FROM devices d JOIN heartbeat_hourly r ON r.device_id = d.id AND r.hour >= ? ORDER BY d.id, r.hour`,
+       FROM devices d JOIN heartbeat_hourly r ON r.device_id = d.id AND r.hour > ? ORDER BY d.id, r.hour`,
     ).bind(iso(c.now - 7 * 86_400_000)),
     // Not yet delivered, as deliver() in notify.ts picks them up: queued, or held for a retry.
     db.prepare("SELECT count(*) AS pending, min(created_at) AS oldest_at FROM notifications WHERE state IN ('queued', 'held')"),
