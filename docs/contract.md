@@ -50,6 +50,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 | POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
 | POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
+| POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1497,7 +1498,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), dry_run?}`.
   Order: 422 bad body, 404 unknown finding, 403 `not_hub_repo` (repos checked against hub_repos), 409 `duplicate` when
   the finding has an open or merged fix. With `dry_run: true`: 200 `{dry_run: true, job: <the row it would create>}`,
-  nothing written. Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
+  nothing written; an unknown finding id is not 404 there (v3.52). Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
   job), the handoff, agent, tier and mode, `created_by` the caller, idempotency key `finding:<id>:fix:<n>` (n = 1 + the
   earlier fixes of the finding) and a `job.created` event, sets the finding's `fix_job_id` and `state` `fixing`, and
   returns 201 `{finding, job}`. The `approved` claim stage builds it as any job.
@@ -1666,3 +1667,11 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Reads**: GET /jobs (full and `fields=summary`), GET /jobs/:id, the console job reads and the claim show the
   empty repo as `null`. A run posted for such a job stores repo null.
 - No migration: the empty string in `jobs.repo` is the stored "no repo".
+
+## Contract v3.52: self-test dry-run fix
+
+- **POST /admin/findings/:id/fix** with `dry_run: true` and a finding id that does not exist (the controller's
+  `opsctl audit selftest` uses `selftest`): no 404 and no duplicate check. The body is still validated (422) and the
+  repos checked against hub_repos (403 `not_hub_repo`); the reply is 200 `{dry_run: true, job: <the row it would
+  create>, finding: null}` and nothing is written. Without `dry_run` an unknown finding is still 404. A dry run on a
+  stored finding is unchanged (no `finding` key).
