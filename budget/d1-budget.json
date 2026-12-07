@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.6,
+  "ci_headroom": 0.61,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -107,7 +107,7 @@
       "name": "loop:auditors",
       "runs_per_day": 288,
       "max_rows_read": 8,
-      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes.",
+      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes. v3.56: the early-sweep back-off adds, per device under pressure, the latest early sweep through sweeps_device_created and its command by primary key (2 rows; about 288 x 2 x devices rows a day).",
       "allow_scan": [
         "correlated:jobs",
         "correlated:heartbeats"
@@ -225,8 +225,8 @@
     {
       "name": "GET /v1/admin/auditors",
       "runs_per_day": 100,
-      "max_rows_read": 25,
-      "note": "opened by the owner in the planner (not polled), plus the PATCH, self-test and test-run answers built from the same list, about 100 a day. One D1 batch: rows, running jobs, kill switch. usage_daily is read through usage_daily_agent. Reads per day: 100 runs x 25 rows. allow_scan: per-auditor correlated index lookups on usage_daily (usage_daily_agent), jobs (primary key) and agent_runs (agent_runs_job).",
+      "max_rows_read": 70,
+      "note": "opened by the owner in the planner (not polled), plus the PATCH, self-test and test-run answers built from the same list, about 100 a day. One D1 batch: rows, running jobs, kill switch. usage_daily is read through usage_daily_agent. Reads per day: 100 runs x 70 rows. allow_scan: per-auditor correlated index lookups on usage_daily (usage_daily_agent), jobs (primary key) and agent_runs (agent_runs_job). v3.56: plus lane-sweep's stats from the last 7 days of sweeps through sweeps_created (about 2 real sweeps a day per device after the early back-off: about 45 rows a run for 3 devices) and the latest sweep by the same index. v3.56: headroom 0.61 for lane-sweep stats.sweep (+4,500 rows/day); projection ~3.0M of 5M D1 limit. ci_headroom 0.6 -> 0.61 approved by BigBossSteven (hub job 8c6517f9, question 4895d2d5: 'raise ci_headroom 0.6 -> 0.61 in this PR and keep stats.sweep at 7 days').",
       "allow_scan": ["correlated:agent_runs", "correlated:jobs", "correlated:usage_daily"]
     },
     {

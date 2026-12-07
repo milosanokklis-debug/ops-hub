@@ -9,7 +9,7 @@ export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
 const KEEP_UPDATES = 10;
 const LIST_CAP = 100;
 
-interface CommandRow { id: string; kind: string; device_id: string; device_name?: string; state: string; created_at: string; created_by: string; started_at: string | null; finished_at: string | null; result: string | null }
+interface CommandRow { id: string; kind: string; device_id: string; device_name?: string; state: string; created_at: string; created_by: string; started_at: string | null; finished_at: string | null; result: string | null; reason: string | null }
 
 const toCommand = (r: CommandRow) => ({ ...r, result: r.result === null ? null : JSON.parse(r.result) });
 
@@ -90,7 +90,7 @@ export const commandRoutes: Route[] = [
       const at = new Date(c.now).toISOString();
       // The partial unique index makes this a no-op for a device that already has a pending or running command.
       await db.batch(ids.map((id) =>
-        db.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by) VALUES (?, ?, ?, 'pending', ?, ?)")
+        db.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, reason) VALUES (?, ?, ?, 'pending', ?, ?, 'manual')")
           .bind(crypto.randomUUID(), kind, id, at, c.caller.actor)));
       // Each device's latest command: the active one (new or existing).
       const { results } = await db.prepare(

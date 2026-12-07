@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import contract from "../docs/contract.md?raw";
-import type { Auditor, AuditorsResponse, ClaimStage, CommandKind, Finding, FindingsResponse, FixRequest, Job, SweepReport } from "../packages/client/src/types";
+import type { Auditor, AuditorsResponse, ClaimStage, Command, CommandKind, Finding, FindingsResponse, FixRequest, Job, SweepReport, SweepStats } from "../packages/client/src/types";
 
 describe("contract v3.42 (auditors)", () => {
   it("documents every auditor route, the claim stage, the sweep command and the after-fix rules", () => {
@@ -40,5 +40,25 @@ describe("contract v3.54 (auditor refusals)", () => {
     expect(contract).toMatch(/\| PATCH \/admin\/auditors\/:key.* \| v3\.54 \|/);
     const a: Pick<Auditor, "last_skip_reason" | "last_skip_at"> = { last_skip_reason: "job_open", last_skip_at: null };
     expect(a.last_skip_reason).toBe("job_open");
+  });
+});
+
+describe("contract v3.56 (lane-sweep reasons, back-off and stats)", () => {
+  it("documents reason, trigger, the early back-off, stats.sweep and migration 0037", () => {
+    const at = contract.indexOf("## Contract v3.56: lane-sweep reasons, back-off and stats");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.55"));
+    const v356 = contract.slice(at);
+    for (const s of ["`reason`", "`trigger`", "`scheduled`", "`early`", "`manual`", "Back-off", "freed_count", "swap_after", "10 points", "5 GB",
+      "stats.sweep", "period_days", "GET /admin/auditors", "POST /admin/sweeps", "POST /commands", "0037"])
+      expect(v356, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/sweeps.* \| v3\.56 \|/);
+  });
+
+  it("client types carry reason, trigger and stats.sweep", () => {
+    const r: Command["reason"] = "early";
+    const t: SweepReport["trigger"] = "scheduled";
+    const st: Pick<SweepStats, "runs" | "period_days"> = { runs: 1, period_days: 7 };
+    const a: Auditor["stats"]["sweep"] = null;
+    expect([r, t, st, a]).toHaveLength(4);
   });
 });

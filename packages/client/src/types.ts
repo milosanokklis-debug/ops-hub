@@ -169,6 +169,7 @@ export type CommandKind = "update" | "sweep";
 export interface Command {
   id: string; kind: CommandKind; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
   created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h; v3.42: a sweep's report */ result: UpdateResult | SweepReport | null;
+  /** v3.56: why it was created; null on commands from before v3.56 */ reason?: "scheduled" | "early" | "manual" | null;
 }
 /** v3.13: `{lane}` targets every device of that lane. */
 export interface CommandInput { kind: CommandKind; devices: "all" | { lane: Lane } | string[] }
@@ -466,7 +467,15 @@ export interface Auditor {
   /** v3.54: why the minute loop last skipped this due auditor; null once it runs or run_now is accepted */
   last_skip_reason: AuditorBlockedReason | null; last_skip_at: string | null;
   selftest: { state: "passed" | "failed" | null; at: string | null; details: Record<string, unknown> | null };
-  stats: { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number };
+  stats: {
+    fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number;
+    /** v3.56: lane-sweep only (null for the others, and with no real sweep in the period) */ sweep?: SweepStats | null;
+  };
+}
+/** v3.56: lane-sweep's real (non-dry) sweeps of the last period_days; mem and swap from the latest one. Old reports without a trigger count only in runs. */
+export interface SweepStats {
+  last_run_at: string; runs: number; scheduled: number; early: number; manual: number; freed_count: number; freed_mb: number;
+  mem_before: number | null; mem_after: number | null; swap_before: number | null; swap_after: number | null; period_days: number;
 }
 export interface AuditorsResponse { kill_switch: boolean; auditors: Auditor[] }
 export interface AuditorPatch { enabled?: boolean; cadence?: Cadence; run_now?: true }
@@ -496,6 +505,7 @@ export interface FixRequest {
 export interface SweepReport {
   id: number; device_id: string; command_id: string | null; dry_run: boolean; freed_count: number | null; freed_mb: number | null;
   mem_before: number | null; mem_after: number | null; swap_before: number | null; swap_after: number | null; details: Record<string, unknown> | null; created_at: string;
+  /** v3.56: the reason of the sweep command it reports; null without one or from before v3.56 */ trigger?: "scheduled" | "early" | "manual" | null;
 }
 export interface SweepReportInput {
   command_id?: string | null; dry_run: boolean; freed_count?: number; freed_mb?: number; mem_before?: number; mem_after?: number; swap_before?: number; swap_after?: number;
