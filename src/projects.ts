@@ -63,7 +63,7 @@ export function findCycle(deps: Map<string, string[]>): string | null {
 
 export interface NewJob {
   id: string; lane: string; repo: string; related: string[]; title: string; prompt: string; key: string; drive: string;
-  projectId: string; role: ProjectRole; sectionKey: string | null; actor: string; at: string; token: string;
+  projectId: string | null; role: ProjectRole | null; sectionKey: string | null; actor: string; at: string; token: string;
 }
 
 /**
