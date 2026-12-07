@@ -77,6 +77,7 @@ describe("migration 0037 (sweep reason)", () => {
     await applyD1Migrations(db, all);
     expect(await cols("commands")).toContain("reason");
     expect(await cols("sweeps")).toContain("trigger");
+    expect(await indexes("sweeps")).toContain("sweeps_created");
     expect((await db.prepare("SELECT DISTINCT reason FROM commands").all()).results).toEqual([{ reason: null }]);
   });
 });
