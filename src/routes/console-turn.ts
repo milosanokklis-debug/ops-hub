@@ -187,11 +187,20 @@ async function archive(c: Ctx): Promise<Response> {
   const note = str(b.note, "note", { optional: true, nullable: true, max: 4000 }) ?? null;
   const row = await c.env.DB.prepare(
     `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
-     SELECT ?, lane, ?, ?, ?, ${ARCHIVE_FROM}, consumed_seq, ? FROM consoles WHERE lane = ? AND turn_id = ?
+     SELECT ?, lane, ?, ?, ?, ${ARCHIVE_FROM}, consumed_seq, ? FROM consoles WHERE lane = ? AND turn_id = ? AND ${ARCHIVE_FROM} <= consumed_seq
      RETURNING ${ARCHIVE_COLS}`,
   ).bind(crypto.randomUUID(), sid, reason, note, iso(c.now), t.lane, t.turn_id).first();
-  if (!row) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
-  return json(row, 201);
+  if (row) return json(row, 201);
+  const cur = await c.env.DB.prepare(
+    `SELECT c.turn_id, ${ARCHIVE_COLS.replace(/\b(\w+)\b/g, "a.$1")} FROM consoles c
+     LEFT JOIN console_archives a ON a.lane = c.lane AND a.session_id = ? AND a.to_seq = c.consumed_seq WHERE c.lane = ?`,
+  ).bind(sid, t.lane).first<{ turn_id: string | null; id: string | null } & Record<string, unknown>>();
+  if (cur?.turn_id !== t.turn_id) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
+  if (cur.id) {
+    const { turn_id: _t, ...stored } = cur;
+    return json(stored);
+  }
+  throw new HttpError(409, "nothing_to_archive", "no messages are left after the last archive for this turn");
 }
 
 async function archives(c: Ctx): Promise<Response> {

@@ -82,7 +82,8 @@ async function reset(c: Ctx): Promise<Response> {
     db.prepare(
       `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
        SELECT ?, lane, session_id, 'owner', NULL, ${ARCHIVE_FROM}, (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane), ?
-       FROM consoles WHERE lane = ? AND session_id IS NOT NULL`,
+       FROM consoles WHERE lane = ? AND session_id IS NOT NULL
+         AND ${ARCHIVE_FROM} <= (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane)`,
     ).bind(crypto.randomUUID(), at, lane),
     db.prepare("UPDATE consoles SET session_id = NULL, reset_at = ?, resets = resets + 1, updated_at = ? WHERE lane = ?").bind(at, at, lane),
     systemMessage(db, lane, "New conversation: the next turn starts a new session.", c.now),

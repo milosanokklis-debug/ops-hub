@@ -967,7 +967,7 @@ Archives (the device archives the owner session it leaves; the raw transcript st
 
 | Route | Token | Body | Result |
 |---|---|---|---|
-| POST /console/archive | yes | {session_id, reason: "idle" \| "context" \| "owner", note?} | Stores an archive of the lane: `from_seq` is the previous archive's `to_seq + 1` (or 1), `to_seq` the last message handed to this turn's claim. `note` up to 4000 chars. 201 with the ConsoleArchive |
+| POST /console/archive | yes | {session_id, reason: "idle" \| "context" \| "owner", note?} | Stores an archive of the lane: `from_seq` is the previous archive's `to_seq + 1` (or 1), `to_seq` the last message handed to this turn's claim. `note` up to 4000 chars. 201 with the ConsoleArchive. An empty range (nothing after the last archive) is 409 `nothing_to_archive`; a retry of the same `session_id` and range returns the stored archive with 200 (additive note on v3.22) |
 | GET /console/archives | yes | | The lane's newest 50 archives, newest first, without messages |
 | GET /console/archives/:id/messages?limit= | yes | | The archive range's `owner` and `console` `text` messages, oldest first (limit 1..500, default 200). Another lane's archive is 404 |
 | GET /consoles/:lane/archives | person | | As GET /console/archives for that lane |
@@ -975,7 +975,7 @@ Archives (the device archives the owner session it leaves; the raw transcript st
 
 - ConsoleArchive = `{id, lane, session_id, reason, note, from_seq, to_seq, created_at}`.
 - `POST /consoles/:lane/reset` also writes an archive with reason `owner` (range up to the lane's last message) when
-  a session was set.
+  a session was set and the range is not empty. No route stores an archive with `from_seq > to_seq`.
 - Only the owner's text and the console's final replies are read back; the note holds what the device chose to
   carry (recent owner text and replies, job ids, titles and states), never tool output, paths or tokens.
 - Client 0.10.0: turn `archive`, `archives`, `archiveMessages`; person `consoleArchives`, `consoleArchiveMessages`;
