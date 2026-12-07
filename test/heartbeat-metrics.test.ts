@@ -21,6 +21,16 @@ describe("v3.41 heartbeat metrics, units and timers", () => {
     expect((await hb({ running_jobs: 0, disk_free_gb: 5 }, d)).status).toBe(200);
   });
 
+  it("caps running_jobs at 100 entries", async () => {
+    const d = await makeDevice("work");
+    const jobs = (n: number) => Array.from({ length: n }, (_, i) => `job-${i}`);
+    const r = await hb({ running_jobs: jobs(101), disk_free_gb: 1 }, d);
+    expect(r.status).toBe(422);
+    expect(await r.json()).toMatchObject({ error: "bad_body" });
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM heartbeats WHERE device_id = ?").bind(d.id).first("n")).toBe(0);
+    expect((await hb({ running_jobs: jobs(100), disk_free_gb: 1 }, d)).status).toBe(200);
+  });
+
   it("rejects bad metrics, units and timers", async () => {
     const d = await makeDevice("work");
     const ok = { running_jobs: 0, disk_free_gb: 1 };
