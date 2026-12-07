@@ -191,7 +191,6 @@ async function archive(c: Ctx): Promise<Response> {
      RETURNING ${ARCHIVE_COLS}`,
   ).bind(crypto.randomUUID(), sid, reason, note, iso(c.now), t.lane, t.turn_id).first();
   if (row) return json(row, 201);
-  // No row: the turn ended, the same range was already archived (a retry), or nothing is left to archive.
   const cur = await loadConsole(c.env.DB, t.lane);
   if (cur.turn_id !== t.turn_id) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
   const stored = await c.env.DB.prepare(`SELECT ${ARCHIVE_COLS} FROM console_archives WHERE lane = ? AND session_id = ? AND to_seq = ?`)
