@@ -32,7 +32,7 @@ describe("migration 0027 (auditors)", () => {
       { key: "hub-audit", enabled: 0, cadence: "weekly", next_run_at: null },
       { key: "lane-sweep", enabled: 0, cadence: "daily", next_run_at: null },
     ]);
-    expect((await db.prepare("SELECT rowid AS rid, * FROM commands").all()).results).toEqual(before.results);
+    expect((await db.prepare("SELECT rowid AS rid, * FROM commands").all()).results).toEqual(before.results.map((r) => ({ ...r, reason: null })));
     expect(await indexes("commands")).toEqual(idxBefore);
     expect(idxBefore).toContain("commands_one_active");
     await cmd("s1", "sweep", "d2").run();
