@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
-  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, lastSeq, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
+  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -123,7 +123,7 @@ async function append(c: Ctx): Promise<Response> {
   });
   await db.batch(stmts);
   const r = await loadConsole(db, t.lane);
-  return json({ last_seq: await lastSeq(db, t.lane), state: stateOf(r, c.now), stop: stopOf(r, c.now) });
+  return json({ last_seq: r.last_seq, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
 /** SET part for an optional session_id: written only when no reset happened since the claim. */

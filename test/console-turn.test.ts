@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleRow, resetConsoles } from "./console-helpers";
 
@@ -188,5 +188,20 @@ describe("device console turns (v3.16)", () => {
     expect(r.stop).toBe(true);
     const f = (await (await dcall(w, "POST", "/console/finish", { outcome: "stopped" }, c.token)).json()) as { state: string };
     expect(f.state).toBe("idle");
+  });
+});
+
+describe("append reply reads (one D1 query)", () => {
+  it("a batch of 2 replies with the new last_seq and no separate MAX(seq) read", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    const spy = vi.spyOn(env.DB, "prepare");
+    const r = await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: { text: "1" } }, { kind: "text", body: { text: "2" } }] }, c.token);
+    const sqls = spy.mock.calls.map((a) => a[0]);
+    spy.mockRestore();
+    const max = (await env.DB.prepare("SELECT MAX(seq) AS s FROM console_messages WHERE lane = 'work'").first<{ s: number }>())!.s;
+    expect(((await r.json()) as { last_seq: number }).last_seq).toBe(max);
+    expect(sqls.filter((q) => /^\s*SELECT COALESCE\(MAX\(seq\)/i.test(q))).toHaveLength(0);
+    expect(sqls.filter((q) => /^\s*SELECT .*FROM consoles/is.test(q) && /last_seq/.test(q))).toHaveLength(1);
   });
 });
