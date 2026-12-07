@@ -55,8 +55,10 @@ export async function assertAuditorMayRun(db: D1Database, key: string): Promise<
   if (row.reason) throw conflict(`${row.reason}: ${BLOCKED_TEXT[row.reason]}`);
 }
 
+const killSwitchStatement = (db: D1Database) => db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`);
+
 async function killSwitchOn(db: D1Database): Promise<boolean> {
-  return (await db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`).first<{ value: string }>())?.value === "1";
+  return (await killSwitchStatement(db).first<{ value: string }>())?.value === "1";
 }
 
 interface ApprovedJob {
@@ -86,7 +88,7 @@ const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v))
 interface Stats { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number }
 
 async function auditorList(db: D1Database) {
-  const [rows, running] = await db.batch([
+  const [rows, running, kill] = await db.batch([
     db.prepare(
       `SELECT a.*,
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.fix_job_id IS NOT NULL) AS fix_jobs_started,
@@ -97,10 +99,11 @@ async function auditorList(db: D1Database) {
        FROM improvement_agents a ORDER BY key`,
     ),
     db.prepare(`SELECT auditor, min(id) AS id, max(test_target IS NOT NULL) AS test FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
+    killSwitchStatement(db),
   ]);
   const runningBy = new Map((running.results as { auditor: string; id: string; test: number }[]).map((r) => [r.auditor, r]));
   return {
-    kill_switch: await killSwitchOn(db),
+    kill_switch: (kill.results as { value: string }[])[0]?.value === "1",
     auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
       current_target: a.current_target, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,

@@ -62,3 +62,11 @@ describe("migration 0034 (auditor skip reason)", () => {
     expect((await db.prepare("SELECT DISTINCT last_skip_reason, last_skip_at FROM improvement_agents").all()).results).toEqual([{ last_skip_reason: null, last_skip_at: null }]);
   });
 });
+
+describe("migration 0036 (usage_daily by agent)", () => {
+  it("lets the per-agent cost sum use usage_daily_agent", async () => {
+    await applyD1Migrations(db, all);
+    const plan = await db.prepare("EXPLAIN QUERY PLAN SELECT sum(cost_usd) FROM usage_daily WHERE agent = 'hub-audit'").all<{ detail: string }>();
+    expect(plan.results.map((r) => r.detail).join("\n")).toContain("usage_daily_agent");
+  });
+});

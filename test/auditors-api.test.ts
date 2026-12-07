@@ -53,6 +53,15 @@ describe("auditor registry (v3.42)", () => {
     expect((await list()).kill_switch).toBe(false);
   });
 
+  it("lists the kill switch with the stats unchanged", async () => {
+    const before = (await list()).auditors.map((a) => a.stats);
+    await personCall("PATCH", "/admin/auditors", { kill_switch: true });
+    const l = await list();
+    expect(l.kill_switch).toBe(true);
+    expect(l.auditors.map((a) => a.stats)).toEqual(before);
+    await personCall("PATCH", "/admin/auditors", { kill_switch: false });
+  });
+
   it("answers 404 for an unknown key and 422 for a bad body", async () => {
     expect((await personCall("PATCH", "/admin/auditors/nope", { enabled: true })).status).toBe(404);
     for (const body of [{ cadence: "yearly" }, { enabled: "yes" }, { run_now: false }, { other: 1 }])
