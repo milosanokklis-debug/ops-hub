@@ -53,6 +53,26 @@ describe("lane-sweep (v3.42)", () => {
     expect(await sweeps(low)).toBe(2);
   });
 
+  it("marks scheduled, early and owner sweep commands with their reason, and the sweep report carries it as trigger", async () => {
+    const sched = await makeDevice("work");
+    const early = await makeDevice("personal");
+    await beat(early, T - MIN, 10, 0);
+    await laneSweep(`next_run_at = '${new Date(T - MIN).toISOString()}'`);
+    await auditorsLoop(db, T);
+    const reason = async (d: TestDevice) => (await db.prepare("SELECT id, reason FROM commands WHERE device_id = ? AND kind = 'sweep'").bind(d.id).first<{ id: string; reason: string }>())!;
+    expect((await reason(sched)).reason).toBe("scheduled");
+    expect((await reason(early)).reason).toBe("early");
+    const owner = await makeDevice("hub");
+    const posted = await (await personCall("POST", "/commands", { kind: "sweep", devices: [owner.id] })).json() as { id: string; reason: string }[];
+    expect(posted[0].reason).toBe("manual");
+    for (const [d, trigger] of [[sched, "scheduled"], [early, "early"], [owner, "manual"]] as const) {
+      const r = await deviceCall(d, "POST", "/admin/sweeps", { command_id: (await reason(d)).id, dry_run: false, freed_count: 0 });
+      expect(r.status).toBe(201);
+      expect(await r.json(), trigger).toMatchObject({ trigger });
+    }
+    expect(await (await deviceCall(owner, "POST", "/admin/sweeps", { dry_run: true })).json()).toMatchObject({ trigger: null });
+  });
+
   it("still returns true and keeps the early sweep when an auditor fails; ignores an inherited key like constructor", async () => {
     const d = await makeDevice("work");
     await beat(d, T - MIN, 10, 0);

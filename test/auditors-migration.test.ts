@@ -48,7 +48,7 @@ describe("migration 0027 (auditors)", () => {
     expect(await cols("target_notes")).toEqual(["id", "auditor", "target", "text", "actor", "created_at"]);
     expect(await indexes("target_notes")).toContain("target_notes_target");
     expect(await cols("sweeps")).toEqual(["id", "device_id", "command_id", "dry_run", "freed_count", "freed_mb", "mem_before", "mem_after",
-      "swap_before", "swap_after", "details", "created_at"]);
+      "swap_before", "swap_after", "details", "created_at", "trigger"]);
     await expect(db.prepare("UPDATE improvement_agents SET cadence = 'yearly' WHERE key = 'hub-audit'").run()).rejects.toThrow(/CHECK/);
     await expect(db.prepare("UPDATE improvement_agents SET selftest_state = 'maybe' WHERE key = 'hub-audit'").run()).rejects.toThrow(/CHECK/);
   });
@@ -68,5 +68,15 @@ describe("migration 0036 (usage_daily by agent)", () => {
     await applyD1Migrations(db, all);
     const plan = await db.prepare("EXPLAIN QUERY PLAN SELECT sum(cost_usd) FROM usage_daily WHERE agent = 'hub-audit'").all<{ detail: string }>();
     expect(plan.results.map((r) => r.detail).join("\n")).toContain("usage_daily_agent");
+  });
+});
+
+describe("migration 0037 (sweep reason)", () => {
+  it("adds commands.reason and sweeps.trigger, null for old rows", async () => {
+    expect(all.map((m) => m.name)).toContain("0037_sweep_reason.sql");
+    await applyD1Migrations(db, all);
+    expect(await cols("commands")).toContain("reason");
+    expect(await cols("sweeps")).toContain("trigger");
+    expect((await db.prepare("SELECT DISTINCT reason FROM commands").all()).results).toEqual([{ reason: null }]);
   });
 });
