@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { auditorsLoop } from "../src/loops/auditors";
 import { AUDIT_REPOS } from "../src/routes/auditors";
-import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
+import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
 const T = Date.parse("2026-12-01T10:00:00.000Z");
 const db = env.DB;
@@ -150,5 +150,73 @@ describe("auditor scheduler (v3.42)", () => {
     await auditorsLoop(db, T + 60_000);
     expect(await auditJobs()).toBe(1);
     expect(await skip()).toEqual({ reason: null, at: null });
+  });
+
+  describe("early lane-sweep back-off", () => {
+    const H = 3600_000;
+    const sweepsOf = (d: TestDevice) => countRows("commands", "device_id = ? AND kind = 'sweep'", d.id);
+    const beat = (d: TestDevice, at: number, disk: number, swap: number) =>
+      db.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, swap_pct) VALUES (?, ?, '[]', ?, ?)").bind(d.id, new Date(at).toISOString(), disk, swap).run();
+    /** A finished early sweep sent at `at` and its report. */
+    const early = async (d: TestDevice, at: number, freed: number, swapAfter: number) => {
+      const id = crypto.randomUUID();
+      await db.batch([
+        db.prepare("INSERT INTO commands (id, kind, device_id, state, created_at, created_by, reason) VALUES (?, 'sweep', ?, 'done', ?, 'service:hub', 'early')").bind(id, d.id, new Date(at).toISOString()),
+        db.prepare("INSERT INTO sweeps (device_id, command_id, dry_run, freed_count, swap_before, swap_after, created_at, trigger) VALUES (?, ?, 0, ?, ?, ?, ?, 'early')")
+          .bind(d.id, id, freed, swapAfter, swapAfter, new Date(at + 60_000).toISOString()),
+      ]);
+    };
+
+    beforeEach(async () => {
+      await db.batch([db.prepare("DELETE FROM commands"), db.prepare("DELETE FROM heartbeats"), db.prepare("DELETE FROM sweeps")]);
+      await setAuditor("agent-audit", "enabled = 0");
+      await setAuditor("lane-sweep", `enabled = 1, cadence = 'daily', next_run_at = '${new Date(T + 365 * 86_400_000).toISOString()}'`);
+    });
+
+    it("sends no new early sweep within the cadence after one that freed nothing, on the same pressure", async () => {
+      const d = await makeDevice("work");
+      await early(d, T - 2 * H, 0, 78);
+      await beat(d, T - 60_000, 100, 78);
+      await auditorsLoop(db, T);
+      expect(await sweepsOf(d)).toBe(1);
+      await beat(d, T + 5 * H, 100, 87);
+      await auditorsLoop(db, T + 5 * H + 60_000);
+      expect(await sweepsOf(d)).toBe(1);
+    });
+
+    it("sends one when swap rose 10 points or more", async () => {
+      const d = await makeDevice("work");
+      await early(d, T - 2 * H, 0, 78);
+      await beat(d, T - 60_000, 100, 90);
+      await auditorsLoop(db, T);
+      expect(await sweepsOf(d)).toBe(2);
+      expect(await db.prepare("SELECT reason FROM commands WHERE device_id = ? AND state = 'pending'").bind(d.id).first()).toEqual({ reason: "early" });
+    });
+
+    it("sends one when disk falls below 5 GB", async () => {
+      const d = await makeDevice("work");
+      await early(d, T - 2 * H, 0, 78);
+      await beat(d, T - 60_000, 4, 78);
+      await auditorsLoop(db, T);
+      expect(await sweepsOf(d)).toBe(2);
+    });
+
+    it("sends one once the saved cadence has elapsed", async () => {
+      const d = await makeDevice("work");
+      await early(d, T - 25 * H, 0, 78);
+      await beat(d, T - 60_000, 100, 78);
+      await auditorsLoop(db, T);
+      expect(await sweepsOf(d)).toBe(2);
+    });
+
+    it("keeps the one-hour gap after an early sweep that freed items", async () => {
+      const d = await makeDevice("work");
+      await early(d, T - 30 * 60_000, 4, 78);
+      await beat(d, T - 60_000, 100, 78);
+      await auditorsLoop(db, T);
+      expect(await sweepsOf(d)).toBe(1);
+      await auditorsLoop(db, T + 31 * 60_000);
+      expect(await sweepsOf(d)).toBe(2);
+    });
   });
 });
