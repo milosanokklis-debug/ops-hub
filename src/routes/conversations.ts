@@ -18,14 +18,14 @@ function convId(c: Ctx): string {
 }
 
 async function list(c: Ctx): Promise<Response> {
-  personalOnly(c);
+  personalOnly(c, "conversations");
   const { results } = await c.env.DB.prepare(`SELECT ${COLS} FROM conversation_messages WHERE conversation_id = ? ORDER BY seq`)
     .bind(convId(c)).all<Row>();
   return json(results.map(toMessage));
 }
 
 async function add(c: Ctx): Promise<Response> {
-  personalOnly(c);
+  personalOnly(c, "conversations");
   const conv = convId(c);
   const b = jsonBody(c);
   onlyKeys(b, ["role", "text", "data"]);

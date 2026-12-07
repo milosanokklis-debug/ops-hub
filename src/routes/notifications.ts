@@ -10,7 +10,7 @@ export const notificationRoutes: Route[] = [
     pattern: /^\/notifications$/,
     bases: ["device", "person"],
     handler: async (c) => {
-      personalOnly(c);
+      personalOnly(c, "push and notifications");
       const q = c.url.searchParams;
       onlyKeys(Object.fromEntries(q), ["since", "state"]);
       const since = q.has("since") ? isoTime(q.get("since")!.replace(" ", "+"), "since") : null;
@@ -23,7 +23,7 @@ export const notificationRoutes: Route[] = [
     pattern: /^\/notifications\/([^/]+)$/,
     bases: ["device", "person"],
     handler: async (c) => {
-      personalOnly(c);
+      personalOnly(c, "push and notifications");
       const [n] = await listNotifications(c.env, { id: c.params[0] });
       if (!n) throw notFound("no such notification");
       return json(n);
