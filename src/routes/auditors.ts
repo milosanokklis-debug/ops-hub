@@ -237,7 +237,8 @@ async function postSweep(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   if (!(await db.prepare("SELECT 1 FROM devices WHERE id = ?").bind(device).first())) throw notFound(`no device ${device}`);
   const now = iso(c.now);
-  const row = await db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`)
+  const row = await db.prepare(`INSERT INTO sweeps (device_id, command_id, dry_run, ${SWEEP_NUMS.join(", ")}, details, created_at, trigger)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, (SELECT reason FROM commands WHERE id = ?2 AND device_id = ?1 AND kind = 'sweep')) RETURNING *`)
     .bind(device, command, Number(dry), ...nums, details, now).first<SweepRow>();
   const report = sweepOf(row!);
   await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'sweep' AND state = 'running'")

@@ -51,13 +51,13 @@ const advance = (db: D1Database, a: AuditorRow, nowMs: number) =>
     .bind(iso(nowMs), iso(nowMs + CADENCE_MS[a.cadence]), a.key, a.next_run_at);
 
 /** One pending sweep per device; the commands_one_active index skips a device with a pending or running command. */
-const sweepTo = (db: D1Database, ids: string[], at: string) =>
-  ids.map((id) => db.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by) VALUES (?, 'sweep', ?, 'pending', ?, ?)")
-    .bind(crypto.randomUUID(), id, at, HUB));
+const sweepTo = (db: D1Database, ids: string[], at: string, reason: "scheduled" | "early") =>
+  ids.map((id) => db.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, reason) VALUES (?, 'sweep', ?, 'pending', ?, ?, ?)")
+    .bind(crypto.randomUUID(), id, at, HUB, reason));
 
 async function scheduledSweep(db: D1Database, a: AuditorRow, nowMs: number): Promise<void> {
   const { results } = await db.prepare("SELECT id FROM devices ORDER BY created_at, id").all<{ id: string }>();
-  await db.batch([...sweepTo(db, results.map((d) => d.id), iso(nowMs)), advance(db, a, nowMs)]);
+  await db.batch([...sweepTo(db, results.map((d) => d.id), iso(nowMs), "scheduled"), advance(db, a, nowMs)]);
 }
 
 /** A sweep for each device whose latest heartbeat shows low disk or high swap and that got no sweep in the last hour. */
@@ -68,6 +68,6 @@ async function earlySweeps(db: D1Database, nowMs: number): Promise<boolean> {
        AND EXISTS (SELECT 1 FROM improvement_agents a WHERE a.key = 'lane-sweep' AND (${BLOCKED_REASON}) IS NULL)
        AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.device_id = d.id AND c.kind = 'sweep' AND c.created_at > ?3)`,
   ).bind(EARLY_DISK_GB, EARLY_SWAP_PCT, iso(nowMs - EARLY_EVERY_MS)).all<{ id: string }>();
-  if (results.length) await db.batch(sweepTo(db, results.map((d) => d.id), iso(nowMs)));
+  if (results.length) await db.batch(sweepTo(db, results.map((d) => d.id), iso(nowMs), "early"));
   return results.length > 0;
 }
