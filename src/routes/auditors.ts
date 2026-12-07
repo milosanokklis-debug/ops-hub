@@ -32,6 +32,29 @@ function assertOwner(c: Ctx): void {
   if (k.kind !== "person" || k.console || k.turnToken !== undefined) throw forbidden("only the owner changes the auditors");
 }
 
+/**
+ * SQL on improvement_agents `a`, no binds: why the auditor cannot start now (kill_switch, disabled, selftest_failed,
+ * job_open, first that holds), or NULL when it may. The one rule for run_now, sweep commands and the minute loop.
+ */
+export const BLOCKED_REASON = `CASE
+  WHEN EXISTS (SELECT 1 FROM kv WHERE key = '${KILL_SWITCH}' AND value = '1') THEN 'kill_switch'
+  WHEN a.enabled = 0 THEN 'disabled'
+  WHEN a.selftest_state IS 'failed' THEN 'selftest_failed'
+  WHEN EXISTS (SELECT 1 FROM jobs WHERE auditor = a.key AND state NOT IN ${FINISHED}) THEN 'job_open' END`;
+const BLOCKED_TEXT: Record<string, string> = {
+  kill_switch: "the auditors' kill switch is on",
+  disabled: "the auditor is disabled: enable it first",
+  selftest_failed: "its self-test is failing: rerun the self-test (opsctl audit selftest) first",
+  job_open: "one of its jobs is still open",
+};
+
+/** 409 bad_state with a detail starting `<reason>:` when the auditor cannot start now; 404 for an unknown key. */
+export async function assertAuditorMayRun(db: D1Database, key: string): Promise<void> {
+  const row = await db.prepare(`SELECT ${BLOCKED_REASON} AS reason FROM improvement_agents a WHERE a.key = ?`).bind(key).first<{ reason: string | null }>();
+  if (!row) throw notFound(`no auditor ${key}`);
+  if (row.reason) throw conflict(`${row.reason}: ${BLOCKED_TEXT[row.reason]}`);
+}
+
 export async function killSwitchOn(db: D1Database): Promise<boolean> {
   return (await db.prepare(`SELECT value FROM kv WHERE key = '${KILL_SWITCH}'`).first<{ value: string }>())?.value === "1";
 }
@@ -57,6 +80,7 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
   ];
 }
 
+const conflict = (detail: string) => new HttpError(409, "bad_state", detail);
 const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
 
 interface Stats { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number }
@@ -114,6 +138,7 @@ async function patchOne(c: Ctx): Promise<Response> {
   const cadence = b.cadence === undefined ? null : oneOf(b.cadence, "cadence", CADENCES);
   if (b.run_now !== undefined && b.run_now !== true) throw badBody("run_now must be true");
   const db = c.env.DB;
+  if (b.run_now === true) await assertAuditorMayRun(db, key);
   const cur = await auditorRow(db, key);
   const now = iso(c.now);
   const cad = cadence ?? cur.cadence;
@@ -125,7 +150,6 @@ async function patchOne(c: Ctx): Promise<Response> {
   return oneAuditor(db, key);
 }
 
-const conflict = (detail: string) => new HttpError(409, "bad_state", detail);
 /** SQL with one bind, the auditor key: a test run may start (the checks of assertTestMayRun). */
 const TEST_GUARD = `NOT EXISTS (SELECT 1 FROM kv WHERE key = '${KILL_SWITCH}' AND value = '1')
   AND EXISTS (SELECT 1 FROM improvement_agents WHERE key = ? AND selftest_state IS NOT 'failed')
