@@ -2,7 +2,7 @@
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../validate";
-import { killSwitchOn } from "./auditors";
+import { assertAuditorMayRun } from "./auditors";
 
 /** A command running longer than this is done with result null, so a dead device never blocks a new update. */
 export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
@@ -83,9 +83,7 @@ export const commandRoutes: Route[] = [
       onlyKeys(b, ["kind", "devices"]);
       const kind = oneOf(b.kind, "kind", ["update", "sweep"]);
       const db = c.env.DB;
-      if (kind === "sweep" && (await killSwitchOn(db) || !(await db.prepare(
-        "SELECT 1 FROM improvement_agents WHERE key = 'lane-sweep' AND enabled = 1 AND selftest_state IS NOT 'failed'").first())))
-        throw new HttpError(409, "bad_state", "sweeps are off: lane-sweep is disabled, its self-test failed or the kill switch is on");
+      if (kind === "sweep") await assertAuditorMayRun(db, "lane-sweep");
       const ids = await resolveTargets(db, b.devices);
       if (!ids.length) return json([]);
       await sweepCommands(db, c.now);

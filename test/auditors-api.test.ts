@@ -31,10 +31,11 @@ describe("auditor registry (v3.42)", () => {
     expect(Date.parse(a.next_run_at!)).toBeLessThanOrEqual(Date.now());
 
     const t1 = Date.now();
-    expect((await personCall("PATCH", "/admin/auditors/agent-audit", { run_now: true })).status).toBe(200);
-    a = await one("agent-audit");
-    expect(a.enabled).toBe(false);
+    await env.DB.prepare("UPDATE improvement_agents SET next_run_at = '2027-01-01T00:00:00.000Z' WHERE key = 'hub-audit'").run();
+    expect((await personCall("PATCH", "/admin/auditors/hub-audit", { run_now: true })).status).toBe(200);
+    a = await one("hub-audit");
     expect(Date.parse(a.next_run_at!)).toBeGreaterThanOrEqual(t1 - 1000);
+    expect(Date.parse(a.next_run_at!)).toBeLessThanOrEqual(Date.now());
   });
 
   it("recomputes next_run_at from last_run_at when the cadence changes", async () => {
@@ -108,5 +109,56 @@ describe("auditor registry (v3.42)", () => {
     ]);
     expect((await one("agent-audit")).stats).toEqual({ fix_jobs_started: 2, fix_jobs_merged: 1, cost_usd: 3.5, fix_cost_usd: 0.75, findings_open: 1 });
     expect((await one("hub-audit")).stats).toEqual({ fix_jobs_started: 1, fix_jobs_merged: 1, cost_usd: 9, fix_cost_usd: 7, findings_open: 0 });
+  });
+});
+
+describe("run_now refuses an auditor that cannot start", () => {
+  const db = env.DB;
+  const reset = (key: string) => db.batch([
+    db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+    db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
+    db.prepare("UPDATE improvement_agents SET enabled = 1, selftest_state = 'passed', next_run_at = '2027-01-01T00:00:00.000Z' WHERE key = ?").bind(key),
+  ]);
+  const auditJob = (key: string) => db.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, auditor)
+    VALUES (?1, 'hub', 'milosanokklis-debug/ops-hub', '.', 't', 'p', ?1, 'building', '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', 'v3', ?2)`)
+    .bind(`busy-${key}`, key).run();
+  const cases: [string, (key: string) => Promise<unknown>][] = [
+    ["kill_switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
+    ["disabled", (key) => db.prepare("UPDATE improvement_agents SET enabled = 0 WHERE key = ?").bind(key).run()],
+    ["selftest_failed", (key) => db.prepare("UPDATE improvement_agents SET selftest_state = 'failed' WHERE key = ?").bind(key).run()],
+    ["job_open", auditJob],
+  ];
+
+  for (const key of ["agent-audit", "hub-audit", "lane-sweep"]) {
+    it(`${key}: answers 409 bad_state naming the reason and leaves next_run_at alone`, async () => {
+      for (const [reason, arrange] of cases) {
+        if (key === "lane-sweep" && reason === "job_open") continue;
+        await reset(key);
+        await arrange(key);
+        const r = await personCall("PATCH", `/admin/auditors/${key}`, { run_now: true });
+        expect(r.status, reason).toBe(409);
+        const b = (await r.json()) as { error: string; detail: string };
+        expect(b.error, reason).toBe("bad_state");
+        expect(b.detail.startsWith(`${reason}:`), b.detail).toBe(true);
+        expect((await one(key)).next_run_at, reason).toBe("2027-01-01T00:00:00.000Z");
+      }
+    });
+  }
+
+  it("names the first reason when several hold: kill_switch, disabled, selftest_failed, job_open", async () => {
+    await reset("agent-audit");
+    for (const [want, arrange] of [...cases].reverse()) {
+      await arrange("agent-audit");
+      const b = (await (await personCall("PATCH", "/admin/auditors/agent-audit", { run_now: true })).json()) as { detail: string };
+      expect(b.detail.startsWith(`${want}:`), b.detail).toBe(true);
+    }
+    await reset("agent-audit");
+  });
+
+  it("still accepts enabled and cadence changes on a blocked auditor", async () => {
+    await reset("agent-audit");
+    await db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run();
+    expect((await personCall("PATCH", "/admin/auditors/agent-audit", { cadence: "daily" })).status).toBe(200);
+    await reset("agent-audit");
   });
 });

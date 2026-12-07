@@ -48,7 +48,7 @@ describe("v3.41 GET /admin/health", () => {
       id: d.id, name: d.id, lane: "hub", last_heartbeat_at: expect.any(String),
       metrics: { cpu_pct: 20, mem_pct: 40, swap_pct: 1, disk_free_gb: 50, load1: 0.5 },
       units: { "ops-listener.service": "active" }, timers: { clean: null, watchdog: null, update: null, sweep: "2026-11-10T11:00:00.000Z" },
-      metrics_history: [], // v3.54: served from heartbeat_hourly, which no rollup has filled yet
+      metrics_history: [], // v3.55: served from heartbeat_hourly, which no rollup has filled yet
     });
     expect(h.devices.find((x) => x.id === quiet.id)).toEqual({
       id: quiet.id, name: quiet.id, lane: "work", last_heartbeat_at: null, metrics: null, units: null, timers: null, metrics_history: [],
@@ -56,7 +56,7 @@ describe("v3.41 GET /admin/health", () => {
     expect((h.outbox as { oldest_at: string }).oldest_at).toBe((await env.DB.prepare("SELECT created_at FROM notifications WHERE id = 'n2'").first<{ created_at: string }>())?.created_at);
   });
 
-  it("v3.54 metrics_history holds one hourly point per hour from heartbeat_hourly, oldest first", async () => {
+  it("v3.55 metrics_history holds one hourly point per hour from heartbeat_hourly, oldest first", async () => {
     const d = await makeDevice("hub");
     const H = 3_600_000;
     const prev = Math.floor(Date.now() / H) * H - H;
@@ -71,7 +71,7 @@ describe("v3.41 GET /admin/health", () => {
     ]);
   });
 
-  it("v3.54 metrics_history has at most 168 hourly points, also at an exact hour start", async () => {
+  it("v3.55 metrics_history has at most 168 hourly points, also at an exact hour start", async () => {
     const d = await makeDevice("hub");
     const H = 3_600_000;
     const now = Date.parse("2026-11-20T12:00:00.000Z");

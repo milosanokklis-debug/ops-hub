@@ -6,7 +6,7 @@ const MAX_ROUNDS = 10;
 
 /**
  * Timer: job.renewed events and heartbeats older than 7 days go; each device keeps its latest heartbeat.
- * v3.54: heartbeat_hourly rows older than 7 days go too.
+ * v3.55: heartbeat_hourly rows older than 7 days go too.
  */
 export async function pruneHistory(db: D1Database, nowMs: number): Promise<void> {
   const before = iso(nowMs - KEEP_MS);

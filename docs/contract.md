@@ -52,7 +52,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
 | POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
 | POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
-| GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0034. Shape unchanged; see v3.54 | v3.54 |
+| PATCH /admin/auditors/:key `run_now`; GET /admin/auditors; POST /commands `kind: sweep` | `run_now` on an auditor that cannot start is 409 `bad_state` whose detail starts with the reason; auditors carry `last_skip_reason` and `last_skip_at`. Migration 0034. Other patches and bodies unchanged; see v3.54 | v3.54 |
+| GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0035. Shape unchanged; see v3.55 | v3.55 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1412,7 +1413,7 @@ request field is optional: a current controller or PC agent keeps working unchan
   `by=agent` an empty agent reads `unknown (<role>)`.)
 - **GET /admin/health**: `{at, cron: {last_run_at}, devices: [{id, name, lane, last_heartbeat_at, metrics: {cpu_pct,
   mem_pct, swap_pct, disk_free_gb, load1} | null, units: {} | null, timers: {clean, watchdog, update, sweep} | null,
-  metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first; v3.54: one
+  metrics_history: [{at, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1}] (last 7 days, oldest first; v3.55: one
   point per hour)}], outbox:
   {pending, oldest_at} (notifications queued or held for a retry), feeds: [{device_id, device_name, feed,
   last_success_at, last_error_at, last_error, items, updated_at}], ci: [{repo, workflow, conclusion, run_url, updated_at,
@@ -1703,13 +1704,29 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
   /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.53 answers 404.
 
-## Contract v3.54: hourly metrics history
+## Contract v3.54: auditor refusals
+
+- **One rule.** An auditor cannot start when, checked in this order: the kill switch is on (`kill_switch`), it is not
+  enabled (`disabled`), its self-test failed (`selftest_failed`), or a job with `jobs.auditor` = the key is not `done`,
+  `dead` or `failed` (`job_open`). The minute loop, `run_now` and sweep commands use this one rule.
+- **PATCH /admin/auditors/:key** with `run_now: true` on a blocked auditor answers 409 `bad_state` with a `detail` that
+  starts with the reason and a colon (`job_open: one of its jobs is still open`) and changes nothing. Accepted, it sets
+  `next_run_at` to now and clears `last_skip_reason` and `last_skip_at`. Patches without `run_now` are unchanged.
+- **POST /commands** `kind: "sweep"` follows the same rule for `lane-sweep`: 409 `bad_state`, detail starting with the
+  reason.
+- **GET /admin/auditors** (and every route returning an auditor) adds `last_skip_reason` (`kill_switch`,
+  `selftest_failed`, `job_open` or null) and `last_skip_at`. The minute loop sets them when an enabled auditor is due
+  (`next_run_at <= now`) but blocked, writing only when the reason changes; a run clears both. A disabled auditor is never
+  due, so it records nothing.
+- **Storage.** Migration 0034 adds `improvement_agents.last_skip_reason` and `last_skip_at` (TEXT, null).
+
+## Contract v3.55: hourly metrics history
 
 - **GET /admin/health**: each device's `metrics_history` holds one point per hour of the last 7 days (at most 168),
   oldest first. `at` is the hour start (ISO, UTC); `cpu_pct`, `mem_pct`, `swap_pct` and `load1` are the hour's
   averages and `disk_free_gb` its min (the worst case). A metric no heartbeat of the hour carried is null. The shape is
   unchanged; `metrics` (the latest heartbeat) stays live.
-- **Rollup.** Migration 0034 adds `heartbeat_hourly` (device_id, hour, the five metrics; key (device_id, hour)) and
+- **Rollup.** Migration 0035 adds `heartbeat_hourly` (device_id, hour, the five metrics; key (device_id, hour)) and
   backfills it from the last 7 days of heartbeats. It also indexes `agent_runs (role, agent, started_at)`, so the
   `auditors` read seeks its rows instead of walking every run. Every 15 minutes the hub recomputes the previous and the current
   hour; older hours are frozen. The current hour can be up to 15 minutes stale. The hourly prune drops rows older than

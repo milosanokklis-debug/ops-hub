@@ -70,7 +70,7 @@ async function health(c: Ctx): Promise<Response> {
        LEFT JOIN heartbeats h ON h.id = (SELECT id FROM heartbeats WHERE device_id = d.id ORDER BY at DESC, id DESC LIMIT 1)
        ORDER BY d.created_at, d.id`,
     ),
-    // v3.54: hourly points from heartbeat_hourly, at most 168 rows per device, about 500 rows a call (480 calls a day).
+    // v3.55: hourly points from heartbeat_hourly, at most 168 rows per device, about 500 rows a call (480 calls a day).
     // CROSS JOIN keeps devices outer; each device's rows then come in primary-key (hour) order, with no sort.
     db.prepare(
       `SELECT r.device_id, r.hour AS at, r.cpu_pct, r.mem_pct, r.swap_pct, r.disk_free_gb, r.load1

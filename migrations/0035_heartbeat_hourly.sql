@@ -1,4 +1,4 @@
--- v3.54: hourly heartbeat metrics per device for GET /admin/health metrics_history, kept 7 days like heartbeats.
+-- v3.55: hourly heartbeat metrics per device for GET /admin/health metrics_history, kept 7 days like heartbeats.
 -- avg of cpu, mem, swap and load1; min of disk_free_gb (the worst case). hour is the hour start (ISO).
 CREATE TABLE heartbeat_hourly (
   device_id     TEXT NOT NULL,

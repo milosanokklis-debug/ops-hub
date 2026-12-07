@@ -121,7 +121,7 @@ describe("v3.43 hot queries never scan a table", () => {
     await latest("GET /devices", () => personCall("GET", "/devices"), /LEFT JOIN heartbeats h/);
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
     const history = (await statements(() => personCall("GET", "/admin/health"))).filter((q) => /heartbeat/.test(q) && !/LEFT JOIN heartbeats h/.test(q));
-    expect(history.length, "v3.54 GET /admin/health reads metrics_history from heartbeat_hourly only").toBe(1);
+    expect(history.length, "v3.55 GET /admin/health reads metrics_history from heartbeat_hourly only").toBe(1);
     expect(history[0]).toMatch(/FROM devices d CROSS JOIN heartbeat_hourly/);
     expect(await tableScans(history[0]), history[0]).toEqual([]);
     expect((await plan(history[0])).join("\n"), "the history read sorts nothing (a temp b-tree reads every row twice)").not.toMatch(/TEMP B-TREE/);
@@ -131,7 +131,7 @@ describe("v3.43 hot queries never scan a table", () => {
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
   });
 
-  it("v3.54 rollupHeartbeats and the hourly prune range-read heartbeats and heartbeat_hourly through their indexes", async () => {
+  it("v3.55 rollupHeartbeats and the hourly prune range-read heartbeats and heartbeat_hourly through their indexes", async () => {
     const d = await makeDevice("work");
     await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
     await expectNoScans("rollupHeartbeats", () => rollupHeartbeats(env.DB, Date.now()), [/JOIN heartbeats h ON h.device_id = d.id/]);

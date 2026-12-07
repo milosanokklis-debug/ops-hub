@@ -78,7 +78,7 @@
       "name": "loop:heartbeats",
       "runs_per_day": 96,
       "max_rows_read": 371,
-      "note": "v3.54: heartbeat_hourly rollup every 15 minutes: the heartbeats of the current and previous hour per device, through heartbeats_device_at (measured 247 + 50%)"
+      "note": "v3.55: heartbeat_hourly rollup every 15 minutes: the heartbeats of the current and previous hour per device, through heartbeats_device_at (measured 247 + 50%)"
     },
     {
       "name": "loop:runs",
@@ -107,7 +107,7 @@
       "name": "loop:auditors",
       "runs_per_day": 288,
       "max_rows_read": 8,
-      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes.",
       "allow_scan": [
         "correlated:jobs",
         "correlated:heartbeats"
@@ -226,7 +226,7 @@
       "name": "GET /d/v1/admin/health",
       "runs_per_day": 480,
       "max_rows_read": 560,
-      "note": "planner Hub admin pane, 8 visible hours a day: health at most every 60 s (server cache 60 s). v3.54: metrics_history from heartbeat_hourly, at most 168 rows per device (measured 526 on the seed; bound kept under the projection cap). allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "note": "planner Hub admin pane, 8 visible hours a day: health at most every 60 s (server cache 60 s). v3.55: metrics_history from heartbeat_hourly, at most 168 rows per device (measured 526 on the seed; bound kept under the projection cap). allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
       "allow_scan": ["correlated:heartbeats"]
     },
     {

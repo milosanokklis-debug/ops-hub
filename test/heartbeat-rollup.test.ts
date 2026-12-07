@@ -12,7 +12,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const rows = async (device: string) =>
   (await env.DB.prepare("SELECT hour, cpu_pct, mem_pct, swap_pct, disk_free_gb, load1 FROM heartbeat_hourly WHERE device_id = ? ORDER BY hour").bind(device).all()).results;
 
-describe("v3.54 heartbeat_hourly rollup", () => {
+describe("v3.55 heartbeat_hourly rollup", () => {
   it("rolls an hour of beats into one row (avg, min disk, null stays null), reruns without duplicates, prunes rows past 7 days", async () => {
     const d = (await makeDevice("hub")).id;
     const beat = (at: number, cpu: number, disk: number) => env.DB.prepare(

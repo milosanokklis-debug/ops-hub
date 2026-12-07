@@ -78,8 +78,8 @@ describe("lane-sweep (v3.42)", () => {
     await beat(low, T - MIN, 10, 0);
     const arrange: [string, () => Promise<unknown>][] = [
       ["disabled", () => laneSweep("enabled = 0")],
-      ["self-test failed", () => laneSweep("selftest_state = 'failed'")],
-      ["kill switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
+      ["selftest_failed", () => laneSweep("selftest_state = 'failed'")],
+      ["kill_switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
     ];
     for (const [name, a] of arrange) {
       await laneSweep(`enabled = 1, selftest_state = NULL, next_run_at = '${new Date(T - MIN).toISOString()}'`);
@@ -101,8 +101,8 @@ describe("lane-sweep (v3.42)", () => {
     const d = await makeDevice("work");
     const arrange: [string, () => Promise<unknown>][] = [
       ["disabled", () => laneSweep("enabled = 0")],
-      ["self-test failed", () => laneSweep("selftest_state = 'failed'")],
-      ["kill switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
+      ["selftest_failed", () => laneSweep("selftest_state = 'failed'")],
+      ["kill_switch", () => db.prepare("INSERT INTO kv (key, value) VALUES ('auditors_kill_switch', '1')").run()],
     ];
     for (const [name, a] of arrange) {
       await laneSweep("enabled = 1, selftest_state = NULL");
@@ -110,7 +110,7 @@ describe("lane-sweep (v3.42)", () => {
       await a();
       const r = await personCall("POST", "/commands", { kind: "sweep", devices: [d.id] });
       expect(r.status, name).toBe(409);
-      expect(((await r.json()) as { error: string }).error).toBe("bad_state");
+      expect(await r.json()).toMatchObject({ error: "bad_state", detail: expect.stringContaining(name) });
     }
     expect(await countRows("commands")).toBe(0);
     await db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'").run();

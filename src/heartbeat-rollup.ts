@@ -3,7 +3,7 @@ import { iso } from "./time";
 const HOUR_MS = 3_600_000;
 
 /**
- * v3.54: recomputes heartbeat_hourly for the previous and the current hour (UTC). Older hours are frozen, as in
+ * v3.55: recomputes heartbeat_hourly for the previous and the current hour (UTC). Older hours are frozen, as in
  * rollupUsage. Heartbeats are range-read per device through heartbeats_device_at.
  */
 export async function rollupHeartbeats(db: D1Database, nowMs: number): Promise<void> {
