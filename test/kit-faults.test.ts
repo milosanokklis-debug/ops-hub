@@ -87,7 +87,7 @@ describe("kit faults (v3.53)", () => {
     }
   });
 
-  it("refuses a console turn caller (403 forbidden) and a person (no such route)", async () => {
+  it("refuses a console turn caller (403 forbidden)", async () => {
     const d = await makeDevice("personal");
     const src = await ownJob(d);
     const r = await consoleCall(d, "POST", "/kit-faults", fault(src), await consoleTurn(d));
