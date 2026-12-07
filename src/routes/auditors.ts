@@ -92,7 +92,7 @@ async function auditorList(db: D1Database) {
     db.prepare(
       `SELECT a.*,
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.fix_job_id IS NOT NULL) AS fix_jobs_started,
-         (SELECT count(*) FROM findings f JOIN jobs j ON j.id = f.fix_job_id WHERE f.auditor = a.key AND j.state = 'done') AS fix_jobs_merged,
+         (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state = 'done')) AS fix_jobs_merged,
          (SELECT COALESCE(sum(cost_usd), 0) FROM usage_daily WHERE agent = a.key) AS cost_usd,
          (SELECT COALESCE(sum(cost_usd), 0) FROM agent_runs WHERE job_id IN (SELECT fix_job_id FROM findings WHERE auditor = a.key)) AS fix_cost_usd,
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.state = 'open') AS findings_open

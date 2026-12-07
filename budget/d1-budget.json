@@ -223,6 +223,13 @@
       "note": "an auditor run reads it once"
     },
     {
+      "name": "GET /v1/admin/auditors",
+      "runs_per_day": 100,
+      "max_rows_read": 25,
+      "note": "opened by the owner in the planner (not polled), plus the PATCH, self-test and test-run answers built from the same list, about 100 a day. One D1 batch: rows, running jobs, kill switch. usage_daily is read through usage_daily_agent. Reads per day: 100 runs x 25 rows. allow_scan: per-auditor correlated index lookups on usage_daily (usage_daily_agent), jobs (primary key) and agent_runs (agent_runs_job).",
+      "allow_scan": ["correlated:agent_runs", "correlated:jobs", "correlated:usage_daily"]
+    },
+    {
       "name": "GET /d/v1/admin/health",
       "runs_per_day": 480,
       "max_rows_read": 560,
