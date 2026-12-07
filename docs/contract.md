@@ -54,6 +54,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
 | PATCH /admin/auditors/:key `run_now`; GET /admin/auditors; POST /commands `kind: sweep` | `run_now` on an auditor that cannot start is 409 `bad_state` whose detail starts with the reason; auditors carry `last_skip_reason` and `last_skip_at`. Migration 0034. Other patches and bodies unchanged; see v3.54 | v3.54 |
 | GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0035. Shape unchanged; see v3.55 | v3.55 |
+| POST /commands; POST, GET /admin/sweeps; GET /admin/auditors; minute loop `auditors` | Commands carry `reason` (`scheduled`, `early`, `manual`), sweep reports `trigger`; an early sweep that freed nothing backs off; lane-sweep gets `stats.sweep`. Migration 0037. Old fields and bodies unchanged; see v3.56 | v3.56 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1470,7 +1471,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   `lane-sweep` inserts a pending `sweep` (created_by `service:hub`) for every device of every lane (a device with a
   pending or running command is skipped, as `commands_one_active` says), then advances `next_run_at`. Early trigger
   (done here, every minute): a device whose latest heartbeat has `disk_free_gb < 15` or `swap_pct > 50` and that got no
-  `sweep` command in the last hour gets one. No sweep, scheduled or early, is sent while lane-sweep is disabled, its
+  `sweep` command in the last hour gets one (v3.56: subject to the early back-off). No sweep, scheduled or early, is sent while lane-sweep is disabled, its
   self-test failed or the kill switch is on. The owner's `POST /commands {kind: "sweep"}` gets 409 `bad_state` then
   too. **An older controller** ignores an unknown kind and leaves the command
   `running` until the 6-hour command timeout, which blocks `update` commands for that device: enable lane-sweep only
@@ -1731,3 +1732,23 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `auditors` read seeks its rows instead of walking every run. Every 15 minutes the hub recomputes the previous and the current
   hour; older hours are frozen. The current hour can be up to 15 minutes stale. The hourly prune drops rows older than
   7 days, as for heartbeats.
+
+## Contract v3.56: lane-sweep reasons, back-off and stats
+
+- **`reason`.** Every command row carries `reason`: `scheduled` (a due lane-sweep), `early` (the early trigger) or
+  `manual` (the owner's `POST /commands`, any kind). Commands from before v3.56 have null. Command reads (`POST /commands`,
+  `GET /commands`, the device claim) return it.
+- **`trigger`.** `POST /admin/sweeps` copies the `reason` of the named command (that device's `sweep` command) into the
+  report's `trigger`; null without a `command_id` or for an old command. `GET /admin/sweeps` and the command `result` carry it.
+- **Back-off.** The early trigger skips a device when its latest real early sweep report (`dry_run` false, `trigger`
+  `early`) freed nothing (`freed_count` 0 or null), its command was created less than the lane-sweep cadence ago, and the
+  latest heartbeat is not clearly worse: `swap_pct` less than that report's `swap_after` + 10 points (unknown counts as not
+  worse), and `disk_free_gb` not below 5 GB. Otherwise the one-hour gap applies, also after an early sweep that freed
+  items. Scheduled sweeps are unchanged.
+- **GET /admin/auditors** (and every route returning an auditor): `stats.sweep` on `lane-sweep` is
+  `{last_run_at, runs, scheduled, early, manual, freed_count, freed_mb, mem_before, mem_after, swap_before, swap_after,
+  period_days: 7}` from the real (`dry_run` false) sweeps of the last 7 days: `runs` counts all of them, `scheduled`,
+  `early` and `manual` those with that trigger (old reports without one count only in `runs`), `freed_count` and
+  `freed_mb` are sums, and mem and swap come from the latest report. Null with no such sweep, and on every other
+  auditor. `cost_usd` is unchanged (lane-sweep uses no model, so it stays 0).
+- **Storage.** Migration 0037 adds `commands.reason` and `sweeps.trigger` (TEXT, null) and indexes `sweeps (created_at)`.

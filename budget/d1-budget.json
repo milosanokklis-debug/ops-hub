@@ -225,8 +225,8 @@
     {
       "name": "GET /v1/admin/auditors",
       "runs_per_day": 100,
-      "max_rows_read": 250,
-      "note": "opened by the owner in the planner (not polled), plus the PATCH, self-test and test-run answers built from the same list, about 100 a day. One D1 batch: rows, running jobs, kill switch. usage_daily is read through usage_daily_agent. Reads per day: 100 runs x 250 rows. allow_scan: per-auditor correlated index lookups on usage_daily (usage_daily_agent), jobs (primary key) and agent_runs (agent_runs_job). v3.56: plus lane-sweep's stats from the last 7 days of sweeps through sweeps_created (about 1-25 rows a day per device, so up to a few hundred rows a run) and the latest sweep by the same index.",
+      "max_rows_read": 70,
+      "note": "opened by the owner in the planner (not polled), plus the PATCH, self-test and test-run answers built from the same list, about 100 a day. One D1 batch: rows, running jobs, kill switch. usage_daily is read through usage_daily_agent. Reads per day: 100 runs x 70 rows. allow_scan: per-auditor correlated index lookups on usage_daily (usage_daily_agent), jobs (primary key) and agent_runs (agent_runs_job). v3.56: plus lane-sweep's stats from the last 7 days of sweeps through sweeps_created (about 2 real sweeps a day per device after the early back-off: about 45 rows a run for 3 devices) and the latest sweep by the same index.",
       "allow_scan": ["correlated:agent_runs", "correlated:jobs", "correlated:usage_daily"]
     },
     {
