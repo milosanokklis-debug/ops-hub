@@ -85,10 +85,15 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
 const conflict = (detail: string) => new HttpError(409, "bad_state", detail);
 const parse = (v: string | null): unknown => (v === null ? null : JSON.parse(v));
 
+const SWEEP_STATS_DAYS = 7;
+interface SweepStats {
+  runs: number; last_run_at: string | null; scheduled: number; early: number; manual: number; freed_count: number; freed_mb: number;
+  mem_before: number | null; mem_after: number | null; swap_before: number | null; swap_after: number | null;
+}
 interface Stats { fix_jobs_started: number; fix_jobs_merged: number; cost_usd: number; fix_cost_usd: number; findings_open: number }
 
 async function auditorList(db: D1Database) {
-  const [rows, running, kill] = await db.batch([
+  const [rows, running, kill, sweepStats] = await db.batch([
     db.prepare(
       `SELECT a.*,
          (SELECT count(*) FROM findings f WHERE f.auditor = a.key AND f.fix_job_id IS NOT NULL) AS fix_jobs_started,
@@ -100,7 +105,16 @@ async function auditorList(db: D1Database) {
     ),
     db.prepare(`SELECT auditor, min(id) AS id, max(test_target IS NOT NULL) AS test FROM jobs WHERE auditor IS NOT NULL AND state NOT IN ${FINISHED} GROUP BY auditor`),
     killSwitchStatement(db),
+    db.prepare(
+      `SELECT g.*, l.mem_before, l.mem_after, l.swap_before, l.swap_after
+       FROM (SELECT count(*) AS runs, max(created_at) AS last_run_at, sum(trigger IS 'scheduled') AS scheduled, sum(trigger IS 'early') AS early,
+               sum(trigger IS 'manual') AS manual, COALESCE(sum(freed_count), 0) AS freed_count, COALESCE(sum(freed_mb), 0) AS freed_mb
+             FROM sweeps WHERE dry_run = 0 AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${SWEEP_STATS_DAYS} days')) g
+       LEFT JOIN sweeps l ON l.id = (SELECT id FROM sweeps WHERE dry_run = 0 ORDER BY created_at DESC, id DESC LIMIT 1)`,
+    ),
   ]);
+  const s = (sweepStats.results as SweepStats[])[0];
+  const sweep = s.runs ? { ...s, period_days: SWEEP_STATS_DAYS } : null;
   const runningBy = new Map((running.results as { auditor: string; id: string; test: number }[]).map((r) => [r.auditor, r]));
   return {
     kill_switch: (kill.results as { value: string }[])[0]?.value === "1",
@@ -108,7 +122,8 @@ async function auditorList(db: D1Database) {
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
       current_target: a.current_target, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
-      stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open },
+      stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open,
+        sweep: a.key === "lane-sweep" ? sweep : null },
     })),
   };
 }
