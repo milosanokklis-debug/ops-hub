@@ -53,3 +53,12 @@ describe("migration 0027 (auditors)", () => {
     await expect(db.prepare("UPDATE improvement_agents SET selftest_state = 'maybe' WHERE key = 'hub-audit'").run()).rejects.toThrow(/CHECK/);
   });
 });
+
+describe("migration 0034 (auditor skip reason)", () => {
+  it("adds last_skip_reason and last_skip_at, both null", async () => {
+    expect(all.map((m) => m.name)).toContain("0034_auditor_skip_reason.sql");
+    await applyD1Migrations(db, all);
+    expect(await cols("improvement_agents")).toEqual(expect.arrayContaining(["last_skip_reason", "last_skip_at"]));
+    expect((await db.prepare("SELECT DISTINCT last_skip_reason, last_skip_at FROM improvement_agents").all()).results).toEqual([{ last_skip_reason: null, last_skip_at: null }]);
+  });
+});

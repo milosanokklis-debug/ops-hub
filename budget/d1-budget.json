@@ -100,7 +100,7 @@
       "name": "loop:auditors",
       "runs_per_day": 288,
       "max_rows_read": 8,
-      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row.",
+      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes.",
       "allow_scan": [
         "correlated:jobs",
         "correlated:heartbeats"

@@ -52,6 +52,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
 | POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
 | POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
+| PATCH /admin/auditors/:key `run_now`; GET /admin/auditors; POST /commands `kind: sweep` | `run_now` on an auditor that cannot start is 409 `bad_state` whose detail starts with the reason; auditors carry `last_skip_reason` and `last_skip_at`. Migration 0034. Other patches and bodies unchanged; see v3.54 | v3.54 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1700,3 +1701,19 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
   /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.53 answers 404.
+
+## Contract v3.54: auditor refusals
+
+- **One rule.** An auditor cannot start when, checked in this order: the kill switch is on (`kill_switch`), it is not
+  enabled (`disabled`), its self-test failed (`selftest_failed`), or a job with `jobs.auditor` = the key is not `done`,
+  `dead` or `failed` (`job_open`). The minute loop, `run_now` and sweep commands use this one rule.
+- **PATCH /admin/auditors/:key** with `run_now: true` on a blocked auditor answers 409 `bad_state` with a `detail` that
+  starts with the reason and a colon (`job_open: one of its jobs is still open`) and changes nothing. Accepted, it sets
+  `next_run_at` to now and clears `last_skip_reason` and `last_skip_at`. Patches without `run_now` are unchanged.
+- **POST /commands** `kind: "sweep"` follows the same rule for `lane-sweep`: 409 `bad_state`, detail starting with the
+  reason.
+- **GET /admin/auditors** (and every route returning an auditor) adds `last_skip_reason` (`kill_switch`,
+  `selftest_failed`, `job_open` or null) and `last_skip_at`. The minute loop sets them when an enabled auditor is due
+  (`next_run_at <= now`) but blocked, writing only when the reason changes; a run clears both. A disabled auditor is never
+  due, so it records nothing.
+- **Storage.** Migration 0034 adds `improvement_agents.last_skip_reason` and `last_skip_at` (TEXT, null).
