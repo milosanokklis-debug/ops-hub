@@ -51,6 +51,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
 | POST /jobs, POST /console/jobs; POST /queue/:id/qualify; POST /jobs/:id/approve, /console/jobs/:id/approve; job reads | A v3 job may omit `repo` (reads show `repo: null`, `repos` without it); qualify takes an optional `repo` that sets it; approving a job without one is 409 `no_repo`. Bodies with a repo unchanged; see v3.51 | v3.51 |
 | POST /admin/findings/:id/fix | With `dry_run: true` an unknown finding id is no longer 404: the body and repos are still checked and the reply is `{dry_run: true, job, finding: null}`, nothing written (the auditor self-test). Without `dry_run` unchanged; see v3.52 | v3.52 |
+| POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.53 | v3.53 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1675,3 +1676,27 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   repos checked against hub_repos (403 `not_hub_repo`); the reply is 200 `{dry_run: true, job: <the row it would
   create>, finding: null}` and nothing is written. Without `dry_run` an unknown finding is still 404. A dry run on a
   stored finding is unchanged (no `finding` key).
+
+## Contract v3.53: kit faults
+
+- **POST /kit-faults** (device base only) `{repo, fingerprint, title, evidence, fix_wanted, source_job_id, related_repos?}`:
+  Devops on a device of any lane reports a fault in the kit itself (opsctl, the listener, agents, skills, plugins, the
+  hub, setup settings, update tooling). `repo` is `owner/name`; `fingerprint` 1-200 characters, a stable slug for the
+  fault, compared lower-cased; `title` at most 200; `evidence` at most 20000 (stored as written, as data); `fix_wanted`
+  at most 5000; `source_job_id` the Devops job; `related_repos` as on POST /jobs. Another key or a bad value is 422
+  `bad_body`.
+- **Checks, in order.** A console turn (an `X-Console-Token`) is 403 `forbidden`. `repo` and `related_repos` must be in
+  hub_repos, else 403 `not_hub_repo`. The source job must exist and be in the device's lane, else 403 `wrong_lane`. A
+  device with 10 reports in the last 24 hours gets 429 `rate_limited` with `Retry-After` (seconds until its oldest
+  report in the window is 24 hours old).
+- **Dedupe.** When a kit-fault job with the same fingerprint is open (not `done`, `failed`, `dead` or `cancelled`), the
+  report adds a progress entry to it, `kit-fault sighting from <lane>/<device id>: job <source_job_id>: <evidence, first
+  2000 characters>`, and answers 200 `{sighting: true, job}`.
+- **New job.** Otherwise it answers 201 `{sighting: false, job}`: a hub-lane v3 job in `qualifying` (never approved),
+  AUTO drive, path `.`, `created_by` the device, idempotency key `kit-fault:<fingerprint>:<n>` (n counts the jobs filed
+  for that fingerprint), a `job.created` event, and a prompt holding the lane, device, source job, fingerprint, the
+  evidence and the fix wanted. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
+  at the same instant: one files, the other is 409 `bad_state` (retry: it becomes a sighting).
+- **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
+  created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
+  /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.53 answers 404.
