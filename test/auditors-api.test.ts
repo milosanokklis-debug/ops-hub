@@ -6,7 +6,7 @@ import { consoleCall, consoleTurn } from "./console-helpers";
 
 interface Auditor {
   key: string; enabled: boolean; cadence: string; targets: unknown; last_run_at: string | null; next_run_at: string | null; current_target: string | null;
-  running_job_id: string | null; selftest: { state: string | null; at: string | null; details: unknown }; stats: Record<string, number>;
+  running_job_id: string | null; selftest: { state: string | null; at: string | null; details: unknown }; stats: Record<string, unknown>;
 }
 interface List { kill_switch: boolean; auditors: Auditor[] }
 
@@ -146,8 +146,35 @@ describe("auditor registry (v3.42)", () => {
       usage("2026-11-01", "agent-audit", "auditor", 1.5), usage("2026-12-01", "agent-audit", "auditor", 2.0), usage("2026-12-01", "hub-audit", "auditor", 9),
       run("s1", "stat-j1", 0.25), run("s2", "stat-j2", 0.5), run("s3", "stat-j3", 7),
     ]);
-    expect((await one("agent-audit")).stats).toEqual({ fix_jobs_started: 2, fix_jobs_merged: 1, cost_usd: 3.5, fix_cost_usd: 0.75, findings_open: 1 });
-    expect((await one("hub-audit")).stats).toEqual({ fix_jobs_started: 1, fix_jobs_merged: 1, cost_usd: 9, fix_cost_usd: 7, findings_open: 0 });
+    expect((await one("agent-audit")).stats).toEqual({ fix_jobs_started: 2, fix_jobs_merged: 1, cost_usd: 3.5, fix_cost_usd: 0.75, findings_open: 1, sweep: null });
+    expect((await one("hub-audit")).stats).toEqual({ fix_jobs_started: 1, fix_jobs_merged: 1, cost_usd: 9, fix_cost_usd: 7, findings_open: 0, sweep: null });
+  });
+
+  it("gives lane-sweep stats.sweep from its real sweeps of the last 7 days, and null with none", async () => {
+    const db = env.DB;
+    await db.prepare("DELETE FROM sweeps").run();
+    expect((await one("lane-sweep")).stats.sweep).toBeNull();
+    const d = await makeDevice("work");
+    const now = Date.now();
+    const ago = (h: number) => new Date(now - h * 3600_000).toISOString();
+    const sweep = (at: string, trigger: string | null, dry: number, freed: number, mb: number, mem: [number, number], swap: [number, number]) =>
+      db.prepare(`INSERT INTO sweeps (device_id, dry_run, freed_count, freed_mb, mem_before, mem_after, swap_before, swap_after, created_at, trigger)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(d.id, dry, freed, mb, ...mem, ...swap, at, trigger);
+    await db.batch([
+      sweep(ago(8 * 24), "scheduled", 0, 100, 1000, [90, 10], [90, 10]),
+      sweep(ago(48), "scheduled", 0, 2, 100.5, [60, 50], [80, 70]),
+      sweep(ago(30), null, 0, 0, 0, [55, 55], [79, 79]),
+      sweep(ago(24), "scheduled", 0, 1, 50, [55, 54], [79, 78]),
+      sweep(ago(2), "scheduled", 1, 9, 900, [10, 10], [10, 10]),
+      sweep(ago(1), "early", 0, 0, 0, [54, 54], [78, 78]),
+    ]);
+    expect((await one("lane-sweep")).stats.sweep).toEqual({
+      last_run_at: ago(1),
+      runs: 4, scheduled: 2, early: 1, manual: 0, freed_count: 3, freed_mb: 150.5,
+      mem_before: 54, mem_after: 54, swap_before: 78, swap_after: 78, period_days: 7,
+    });
+    expect((await one("agent-audit")).stats.sweep).toBeNull();
+    await db.prepare("DELETE FROM sweeps").run();
   });
 });
 
