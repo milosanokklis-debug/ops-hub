@@ -8,6 +8,7 @@ import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
 import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
+
 /** Push, notifications and conversations are personal: a work-lane or (v3.38) hub-lane device may not touch them. `feature` names the route in the 403 detail. */
 export function personalOnly(c: Ctx, feature: string): void {
   if (c.caller.lane && c.caller.lane !== "personal") throw new HttpError(403, "wrong_lane", `${feature} are personal-lane only`);
