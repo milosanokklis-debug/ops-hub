@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleRow, resetConsoles } from "./console-helpers";
 
@@ -78,6 +78,20 @@ describe("person console routes (v3.16)", () => {
     expect(c.reset_at).toBeTruthy();
     expect((await messages("personal")).at(-1)).toMatchObject({ role: "system", kind: "text" });
     expect((await consoleRow("personal"))?.resets).toBe(1);
+  });
+
+  it("history paging reads seq < before from the (lane, seq) index", async () => {
+    for (let i = 1; i <= 10; i++) await post("personal", `m${i}`);
+    const seqs = async (q: string) => (await messages("personal", q)).map((m) => m.seq);
+    const all = await seqs("");
+    const prepare = vi.spyOn(env.DB, "prepare");
+    const older = await seqs(`?before=${all[5]}&limit=3`);
+    const sql = prepare.mock.calls.map((c) => String(c[0])).filter((q) => q.includes("FROM console_messages"));
+    prepare.mockRestore();
+    expect(older).toEqual(all.slice(2, 5));
+    expect(await seqs("?limit=3")).toEqual(all.slice(-3));
+    expect(sql.some((q) => q.includes("lane = ? AND seq < ? ORDER BY seq DESC LIMIT ?"))).toBe(true);
+    expect(sql.some((q) => q.includes("IS NULL"))).toBe(false);
   });
 
   it("AC-3.5 bad bodies and queries are 422 bad_body", async () => {
