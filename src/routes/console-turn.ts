@@ -191,11 +191,15 @@ async function archive(c: Ctx): Promise<Response> {
      RETURNING ${ARCHIVE_COLS}`,
   ).bind(crypto.randomUUID(), sid, reason, note, iso(c.now), t.lane, t.turn_id).first();
   if (row) return json(row, 201);
-  const cur = await loadConsole(c.env.DB, t.lane);
-  if (cur.turn_id !== t.turn_id) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
-  const stored = await c.env.DB.prepare(`SELECT ${ARCHIVE_COLS} FROM console_archives WHERE lane = ? AND session_id = ? AND to_seq = ?`)
-    .bind(t.lane, sid, cur.consumed_seq).first();
-  if (stored) return json(stored);
+  const cur = await c.env.DB.prepare(
+    `SELECT c.turn_id, ${ARCHIVE_COLS.replace(/\b(\w+)\b/g, "a.$1")} FROM consoles c
+     LEFT JOIN console_archives a ON a.lane = c.lane AND a.session_id = ? AND a.to_seq = c.consumed_seq WHERE c.lane = ?`,
+  ).bind(sid, t.lane).first<{ turn_id: string | null; id: string | null } & Record<string, unknown>>();
+  if (cur?.turn_id !== t.turn_id) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
+  if (cur.id) {
+    const { turn_id: _t, ...stored } = cur;
+    return json(stored);
+  }
   throw new HttpError(409, "nothing_to_archive", "no messages are left after the last archive for this turn");
 }
 
