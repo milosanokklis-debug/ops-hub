@@ -110,4 +110,22 @@ describe("kit faults (v3.51)", () => {
     expect(r.status).toBe(403);
     expect(((await r.json()) as { error: string }).error).toBe("wrong_lane");
   });
+  it("allows 10 reports per device in 24 hours; the 11th is 429 rate_limited with Retry-After, and another device still files", async () => {
+    const d = await makeDevice("work");
+    const src = await ownJob(d);
+    for (let i = 0; i < 10; i++) expect((await deviceCall(d, "POST", "/kit-faults", fault(src))).status).toBe(201);
+    const jobs = await countRows("jobs", "lane = 'hub'");
+    const r = await deviceCall(d, "POST", "/kit-faults", fault(src));
+    expect(r.status).toBe(429);
+    expect(((await r.json()) as { error: string }).error).toBe("rate_limited");
+    const retry = Number(r.headers.get("retry-after"));
+    expect(retry).toBeGreaterThan(86_000);
+    expect(retry).toBeLessThanOrEqual(86_400);
+    expect(await countRows("jobs", "lane = 'hub'")).toBe(jobs);
+    expect(await countRows("kit_faults", "device_id = ?", d.id)).toBe(10);
+    await env.DB.prepare("UPDATE kit_faults SET created_at = '2020-01-01T00:00:00.000Z' WHERE device_id = ?").bind(d.id).run();
+    expect((await deviceCall(d, "POST", "/kit-faults", fault(src))).status).toBe(201);
+    const other = await makeDevice("work");
+    expect((await deviceCall(other, "POST", "/kit-faults", fault(await ownJob(other)))).status).toBe(201);
+  });
 });
