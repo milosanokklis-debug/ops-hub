@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
-  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
+  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, loadConsoleWithSeq, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -122,7 +122,7 @@ async function append(c: Ctx): Promise<Response> {
     ).bind(t.lane, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
   });
   await db.batch(stmts);
-  const r = await loadConsole(db, t.lane);
+  const r = await loadConsoleWithSeq(db, t.lane);
   return json({ last_seq: r.last_seq, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 

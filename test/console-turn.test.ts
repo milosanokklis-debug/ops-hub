@@ -205,3 +205,13 @@ describe("append reply reads (one D1 query)", () => {
     expect(sqls.filter((q) => /^\s*SELECT .*FROM consoles/is.test(q) && /last_seq/.test(q))).toHaveLength(1);
   });
 });
+
+describe("pending poll reads", () => {
+  it("GET /console/pending reads no console_messages", async () => {
+    const spy = vi.spyOn(env.DB, "prepare");
+    await pending(w);
+    const sqls = spy.mock.calls.map((a) => a[0]);
+    spy.mockRestore();
+    expect(sqls.filter((q) => /console_messages/.test(q))).toHaveLength(0);
+  });
+});
