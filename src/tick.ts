@@ -18,6 +18,7 @@ import { projectsLoop } from "./projects";
 import { bumpChanges } from "./changes";
 import { iso } from "./time";
 import { pruneUsage, rollupUsage } from "./usage";
+import { rollupHeartbeats } from "./heartbeat-rollup";
 
 export type Loop = [name: string, run: () => Promise<unknown>];
 
@@ -53,6 +54,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
       if (min % 15 === 0) await rollupUsage(env.DB, nowMs);
       if (min === 0) await pruneUsage(env.DB, nowMs);
     }],
+    ["heartbeats", async () => { if (new Date(nowMs).getUTCMinutes() % 15 === 0) await rollupHeartbeats(env.DB, nowMs); }],
     ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
     ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
     ["projects", async () => { if (fiveMin) note(await projectsLoop(env.DB, nowMs)); }],

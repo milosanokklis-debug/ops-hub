@@ -9,7 +9,8 @@
     "job_progress": 10000,
     "progress": 10000,
     "notifications": 2000,
-    "usage_daily": 3000
+    "usage_daily": 3000,
+    "heartbeat_hourly": 504
   },
   "entries": [
     {
@@ -72,6 +73,12 @@
       "runs_per_day": 96,
       "max_rows_read": 3765,
       "note": "rollup every 15 minutes (measured at minute 0, with the hourly prune)"
+    },
+    {
+      "name": "loop:heartbeats",
+      "runs_per_day": 96,
+      "max_rows_read": 371,
+      "note": "v3.54: heartbeat_hourly rollup every 15 minutes: the heartbeats of the current and previous hour per device, through heartbeats_device_at (measured 247 + 50%)"
     },
     {
       "name": "loop:runs",

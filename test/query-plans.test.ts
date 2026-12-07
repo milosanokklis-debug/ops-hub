@@ -6,6 +6,8 @@ import { opsAlerts } from "../src/loops/ops";
 import { projectsLoop } from "../src/projects";
 import { newProject, sec } from "./project-helpers";
 import { rollupUsage } from "../src/usage";
+import { pruneHistory } from "../src/prune";
+import { rollupHeartbeats } from "../src/heartbeat-rollup";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
@@ -115,6 +117,15 @@ describe("v3.43 hot queries never scan a table", () => {
     await latest("GET /admin/health", () => personCall("GET", "/admin/health"), /LEFT JOIN heartbeats h/);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
     await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
+  });
+
+  it("v3.54 rollupHeartbeats and the hourly prune range-read heartbeats and heartbeat_hourly through their indexes", async () => {
+    const d = await makeDevice("work");
+    await deviceCall(d, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 50 });
+    await expectNoScans("rollupHeartbeats", () => rollupHeartbeats(env.DB, Date.now()), [/JOIN heartbeats h ON h.device_id = d.id/]);
+    const sqls = (await statements(() => pruneHistory(env.DB, Date.now()))).filter((q) => /heartbeat_hourly/.test(q));
+    expect(sqls).toHaveLength(1);
+    expect(await tableScans(sqls[0])).toEqual([]);
   });
 
   it("expireLeases, opsAlerts and rollupUsage", async () => {

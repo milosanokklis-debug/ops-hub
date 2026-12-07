@@ -1,6 +1,6 @@
 /** Seeds the D1 budget test with production-like table sizes (budget/d1-budget.json `seed`). */
 
-export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number }
+export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
 
 export const DEVICES = ["seed-personal", "seed-work", "seed-hub"] as const;
 const LANES = ["personal", "work", "hub"] as const;
@@ -38,6 +38,8 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
       SELECT 'task-' || (1 + i % 200), ${ago(60 * DAY, n.progress)}, 'done', 'owner' FROM s`).bind(nowMs),
     db.prepare(`${series(n.notifications)} INSERT INTO notifications (id, kind, dedupe_key, title, body, state, created_at, sent_at)
       SELECT 'n-' || i, 'warning', 'seed:' || i, 'T', 'B', 'sent', ${ago(60 * DAY, n.notifications)}, ${ago(60 * DAY, n.notifications)} FROM s`).bind(nowMs),
+    db.prepare(`${series(n.heartbeat_hourly)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct, mem_pct, disk_free_gb, load1)
+      SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ((i + 2) / 3) * ${HOUR}) / 1000, 'unixepoch'), 10, 50, 100, 0.5 FROM s`).bind(nowMs),
     db.prepare(`${series(n.usage_daily)} INSERT OR IGNORE INTO usage_daily (day, agent, role, lane, repo, model, runs, tokens, cost_usd)
       SELECT substr(${ago(365 * DAY, n.usage_daily)}, 1, 10), 'ops-builder', 'builder', ${lane}, 'o/repo' || (i % 12), 'opus', 3, 1000, 1.5 FROM s`).bind(nowMs),
   ]);
