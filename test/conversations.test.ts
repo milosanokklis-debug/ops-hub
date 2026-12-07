@@ -34,8 +34,13 @@ describe("conversations", () => {
   it("AC-1.3 a work-lane device gets 403 on both routes and stores nothing", async () => {
     const w = await makeDevice("work");
     const c = cid();
-    expect((await deviceCall(w, "GET", `/conversations/${c}`)).status).toBe(403);
-    expect((await deviceCall(w, "POST", `/conversations/${c}/messages`, { role: "user", text: "x" })).status).toBe(403);
+    for (const r of [await deviceCall(w, "GET", `/conversations/${c}`), await deviceCall(w, "POST", `/conversations/${c}/messages`, { role: "user", text: "x" })]) {
+      expect(r.status).toBe(403);
+      const body = await r.json() as { error: string; detail: string };
+      expect(body.error).toBe("wrong_lane");
+      expect(body.detail).toContain("conversations");
+      expect(body.detail).not.toContain("push");
+    }
     expect(await countRows("conversation_messages", "conversation_id = ?", c)).toBe(0);
   });
 
