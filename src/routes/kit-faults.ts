@@ -9,7 +9,16 @@ import { onlyKeys, relatedRepos, repoName, reqStr } from "../validate";
 import { forbidden, oneJob } from "./jobs/shared";
 import { wrongLane } from "./tasks";
 
+/** Kit-fault reports one device may make in a rolling 24 hours. */
+export const KIT_FAULT_DAILY_LIMIT = 10;
+const DAY_MS = 86_400_000;
 const CLOSED = "('done', 'failed', 'dead', 'cancelled')";
+
+function rateLimited(retryMs: number): Response {
+  const res = json({ error: "rate_limited", detail: `at most ${KIT_FAULT_DAILY_LIMIT} kit-fault reports per device in 24 hours` }, 429);
+  res.headers.set("retry-after", String(Math.max(1, Math.ceil(retryMs / 1000))));
+  return res;
+}
 
 async function postKitFault(c: Ctx): Promise<Response> {
   const k = c.caller;
@@ -27,6 +36,10 @@ async function postKitFault(c: Ctx): Promise<Response> {
   await assertHubRepos(db, "hub", [repo, ...related]);
   const src = await db.prepare("SELECT lane FROM jobs WHERE id = ?").bind(source).first<{ lane: string }>();
   if (src?.lane !== k.lane) throw wrongLane();
+
+  const recent = await db.prepare("SELECT count(*) AS n, min(created_at) AS oldest FROM kit_faults WHERE device_id = ? AND created_at > ?")
+    .bind(k.deviceId, iso(c.now - DAY_MS)).first<{ n: number; oldest: string | null }>();
+  if (recent!.n >= KIT_FAULT_DAILY_LIMIT) return rateLimited(Date.parse(recent!.oldest!) + DAY_MS - c.now);
 
   const at = iso(c.now);
   const open = await db.prepare(

@@ -49,6 +49,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /console/jobs | Without `progress_since`, an open v3 job lists only its latest 20 progress entries and adds `progress_truncated: true` when it had more; GET /jobs/:id unchanged; see v3.47 | v3.47 |
 | POST /admin/auditors/:key/test; GET /admin/auditors; jobs | New owner-only one-shot test run of `agent-audit` or `hub-audit` on one target; auditors carry `running_test`; jobs carry `test_target`. Migration 0031. Old routes and bodies unchanged; see v3.49 | v3.49 |
 | POST /runs; GET /admin/usage | A missing agent is filled from the role; `by=agent` reads an empty agent as `unknown (<role>)`, never null. Migration 0032 backfills stored runs and usage. Bodies unchanged; see v3.50 | v3.50 |
+| POST /kit-faults | New device route of any lane: a kit fault becomes one hub-lane `qualifying` job, or a sighting on the open one; rate-limited per device. Migration 0033. Other routes and lane rules unchanged; see v3.51 | v3.51 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1646,3 +1647,27 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   and merges each usage_daily row with agent `''` into the default agent's row of the same day and key (sums added),
   then deletes it. The role is all the hub knows: a `builder` run that really was ui-builder or ui-forge is credited
   to ops-builder, and an `auditor` run that really was hub-audit to agent-audit.
+
+## Contract v3.51: kit faults
+
+- **POST /kit-faults** (device base only) `{repo, fingerprint, title, evidence, fix_wanted, source_job_id, related_repos?}`:
+  Devops on a device of any lane reports a fault in the kit itself (opsctl, the listener, agents, skills, plugins, the
+  hub, setup settings, update tooling). `repo` is `owner/name`; `fingerprint` 1-200 characters, a stable slug for the
+  fault, compared lower-cased; `title` at most 200; `evidence` at most 20000 (stored as written, as data); `fix_wanted`
+  at most 5000; `source_job_id` the Devops job; `related_repos` as on POST /jobs. Another key or a bad value is 422
+  `bad_body`.
+- **Checks, in order.** A console turn (an `X-Console-Token`) is 403 `forbidden`. `repo` and `related_repos` must be in
+  hub_repos, else 403 `not_hub_repo`. The source job must exist and be in the device's lane, else 403 `wrong_lane`. A
+  device with 10 reports in the last 24 hours gets 429 `rate_limited` with `Retry-After` (seconds until its oldest
+  report in the window is 24 hours old).
+- **Dedupe.** When a kit-fault job with the same fingerprint is open (not `done`, `failed`, `dead` or `cancelled`), the
+  report adds a progress entry to it, `kit-fault sighting from <lane>/<device id>: job <source_job_id>: <evidence, first
+  2000 characters>`, and answers 200 `{sighting: true, job}`.
+- **New job.** Otherwise it answers 201 `{sighting: false, job}`: a hub-lane v3 job in `qualifying` (never approved),
+  AUTO drive, path `.`, `created_by` the device, idempotency key `kit-fault:<fingerprint>:<n>` (n counts the jobs filed
+  for that fingerprint), a `job.created` event, and a prompt holding the lane, device, source job, fingerprint, the
+  evidence and the fix wanted. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
+  at the same instant: one files, the other is 409 `bad_state` (retry: it becomes a sighting).
+- **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
+  created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
+  /jobs, POST /console/jobs and their lane rules are unchanged. A hub before v3.51 answers 404.
