@@ -25,10 +25,13 @@ async function listMessages(c: Ctx): Promise<Response> {
   const lane = c.params[0];
   const db = c.env.DB;
   // Forward reads go oldest first from `after`; history reads take the newest before `before` (or overall), then flip.
+  const hist = `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ?`;
   const rows = after !== null
-    ? (await db.prepare(`SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND seq > ? ORDER BY seq LIMIT ?`).bind(lane, after, limit).all<MessageRow>()).results
-    : (await db.prepare(`SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND (? IS NULL OR seq < ?) ORDER BY seq DESC LIMIT ?`)
-      .bind(lane, before, before, limit).all<MessageRow>()).results.reverse();
+    ? (await db.prepare(`${hist} AND seq > ? ORDER BY seq LIMIT ?`).bind(lane, after, limit).all<MessageRow>()).results
+    : (before !== null
+      ? await db.prepare(`${hist} AND seq < ? ORDER BY seq DESC LIMIT ?`).bind(lane, before, limit).all<MessageRow>()
+      : await db.prepare(`${hist} ORDER BY seq DESC LIMIT ?`).bind(lane, limit).all<MessageRow>()
+    ).results.reverse();
   return json(rows.map(shapeMessage));
 }
 
