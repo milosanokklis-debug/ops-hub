@@ -5,9 +5,9 @@ describe("contract v3.55 (hourly metrics history)", () => {
   it("documents hourly metrics_history points, the rollup and migration 0035", () => {
     const at = contract.indexOf("## Contract v3.55: hourly metrics history");
     expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.53"));
-    const v354 = contract.slice(at);
+    const v355 = contract.slice(at);
     for (const s of ["GET /admin/health", "metrics_history", "hour start", "168", "min", "0035", "heartbeat_hourly", "15 minutes"])
-      expect(v354, s).toContain(s);
+      expect(v355, s).toContain(s);
     expect(contract).toMatch(/\| GET \/admin\/health .* \| v3\.55 \|/);
   });
 });
