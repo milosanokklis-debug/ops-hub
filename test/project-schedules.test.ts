@@ -15,6 +15,11 @@ const add = async (pid: string, b: Record<string, unknown> = daily) => personCal
 const dueNow = (sid: string) => db.prepare("UPDATE project_schedules SET next_run_at = ? WHERE id = ?").bind(new Date(T).toISOString(), sid).run();
 const sched = (sid: string) => db.prepare("SELECT * FROM project_schedules WHERE id = ?").bind(sid).first<Sched>();
 const changeJobs = (pid: string) => countRows("jobs", "project_id = ? AND project_role = 'change'", pid);
+const activeProject = async (extra: Record<string, unknown> = {}) => {
+  const p = await newProject(extra);
+  await db.prepare("UPDATE projects SET state = 'active' WHERE id = ?").bind(p.id).run();
+  return p;
+};
 
 describe("project schedules (step 4)", () => {
   it("creates a daily schedule due at the next 09:00 Eastern, lists it, and refuses a bad one", async () => {
@@ -33,7 +38,7 @@ describe("project schedules (step 4)", () => {
   });
 
   it("adds exactly one change job per due run and moves next_run_at to tomorrow 09:00 Eastern", async () => {
-    const p = await newProject();
+    const p = await activeProject();
     const s = (await (await add(p.id)).json()) as Sched;
     await dueNow(s.id);
     await scheduledLoop(db, T);
@@ -44,6 +49,18 @@ describe("project schedules (step 4)", () => {
     expect(j!.prompt).toContain("Check the thing");
     expect((await sched(s.id))!.next_run_at).toBe("2026-12-09T14:00:00.000Z");
     expect(await countRows("project_changes", "project_id = ? AND kind = 'job' AND text LIKE ?", p.id, `%schedule ${s.id}%`)).toBe(1);
+  });
+
+  it("makes no job while the project is planning or paused, and moves to the next run", async () => {
+    for (const state of ["planning", "paused"]) {
+      const p = await newProject();
+      const s = (await (await add(p.id)).json()) as Sched;
+      await dueNow(s.id);
+      await db.prepare("UPDATE projects SET state = ? WHERE id = ?").bind(state, p.id).run();
+      await scheduledLoop(db, T);
+      expect(await changeJobs(p.id), state).toBe(0);
+      expect(await sched(s.id), state).toMatchObject({ next_run_at: "2026-12-09T14:00:00.000Z", ended_at: null });
+    }
   });
 
   it("ends the schedule instead of running it once the project is done or archived", async () => {
@@ -89,7 +106,7 @@ describe("project schedules (step 4)", () => {
   });
 
   it("applies the hub repo rules on each run: a repo no longer in hub_repos makes no job", async () => {
-    const p = await newProject({ lane: "hub", repos: ["milosanokklis-debug/ops-hub"] });
+    const p = await activeProject({ lane: "hub", repos: ["milosanokklis-debug/ops-hub"] });
     const s = (await (await add(p.id)).json()) as Sched;
     await dueNow(s.id);
     await db.prepare("INSERT INTO kv (key, value) VALUES ('hub_repos', '[\"milosanokklis-debug/ops-controller\"]') ON CONFLICT (key) DO UPDATE SET value = excluded.value").run();
