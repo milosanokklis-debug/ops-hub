@@ -76,7 +76,6 @@ export async function createProject(c: Ctx): Promise<Response> {
   const lane = oneOf(b.lane, "lane", LANES);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
-  // v3.58: no repos leaves them to the Qualifier; the planning job gets repo "" (the stored "no repo").
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
