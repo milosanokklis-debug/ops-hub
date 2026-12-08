@@ -56,6 +56,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0035. Shape unchanged; see v3.55 | v3.55 |
 | POST /commands; POST, GET /admin/sweeps; GET /admin/auditors; minute loop `auditors` | Commands carry `reason` (`scheduled`, `early`, `manual`), sweep reports `trigger`; an early sweep that freed nothing backs off; lane-sweep gets `stats.sweep`. Migration 0037. Old fields and bodies unchanged; see v3.56 | v3.56 |
 | POST /jobs, POST /console/jobs; PATCH /jobs/:id/schedule, /console/jobs/:id/schedule; GET /jobs?scheduled=1; job reads; POST, GET /projects/:id/schedules, PATCH, DELETE /projects/:id/schedules/:sid (and /console/projects/...) | Optional `start_at` or `after` holds a new v3 job as a draft until it is due; reads carry `scheduled`; repeating schedules on projects. Migration 0038. Bodies without the new fields unchanged; see v3.57 | v3.57 |
+| GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.58 | v3.58 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1809,3 +1810,33 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `trigger_failed_at` (null) with partial indexes on held drafts, and the table `project_schedules`, indexed on
   `next_run_at` while not ended. No job state was added. A hub before v3.57 answers 422 `bad_body` to the new fields and
   404 to the new routes.
+
+## Contract v3.58: lane console terminals
+
+- **Terminals.** A lane console has terminals, numbered per lane. Terminal 1 is the v3.16 console: always open, it
+  cannot be closed, and it is the only one that gets `event` messages and event turns (the event wake and its debounce
+  are unchanged). A lane has at most 3 open terminals (`MAX_TERMINALS`), terminal 1 included. A new terminal gets the
+  lane's highest terminal + 1, so a number is never reused. Each has an optional `name` (1 to 40 chars; shown as
+  `Terminal <n>` while unset), its own messages, `session_id`, `resets`, waiting work and turn.
+- **Console fields.** The Console gains `terminal` and `name`; ConsoleMessage and ConsoleArchive gain `terminal`.
+- **Person routes.** `?terminal=<n>` (default 1) on GET /consoles/:lane, GET and POST /consoles/:lane/messages,
+  POST /consoles/:lane/stop and POST /consoles/:lane/reset scopes them to that terminal; a terminal that is not open is
+  404, a bad value 422 `bad_body`.
+
+| Route | Body | Effect |
+|---|---|---|
+| GET /consoles/:lane/terminals | | 200 the open terminals' Consoles, terminal 1 first |
+| POST /consoles/:lane/terminals | `{name?}` | 201 the new terminal's Console; 409 `terminal_cap` when 3 are open |
+| POST /consoles/:lane/terminals/:n | `{name}` | Renames an open terminal; 200 its Console |
+| POST /consoles/:lane/terminals/:n/close | {} | n >= 2 (terminal 1 is 422 `bad_body`). 409 `turn_running` while a turn is held (stop it first). Drops the terminal's waiting messages, archives its session (reason `owner`, note `closed from the page`, range: that terminal's messages after its last archive), sets `closed_at` and adds a `system` message to terminal 1. 200 the open terminals |
+
+- **Device routes.** GET /console/pending stays one read: its top-level fields are terminal 1's (as before), plus
+  `terminals: [{terminal, state, turn, stop, turn_id, holder}]` for every open terminal. POST /console/claim takes
+  `{terminal?}` (an integer >= 1, default 1); `200` adds `terminal`; a closed or unknown terminal is 204. The turn
+  token names its terminal: messages, state, finish, renew and archive act only on that terminal's row and messages.
+  GET /console/archives lists the archives of every terminal of the lane, each with its `terminal`; an archive's
+  messages are its terminal's only.
+- **Back-compat.** A listener that claims with `{}` and a website that sends no `?terminal=` work on terminal 1 exactly
+  as before. Migration 0039 rebuilds `consoles` with primary key `(lane, terminal)` and the columns `terminal`, `name`,
+  `opened_at`, `closed_at`; every existing row is terminal 1 with its session, `consumed_seq` and `resets`. Existing
+  messages and archives are terminal 1. The `console_events` trigger updates terminal 1 only.
