@@ -214,6 +214,20 @@ describe("pending poll reads", () => {
     spy.mockRestore();
     expect(sqls.filter((q) => /console_messages/.test(q))).toHaveLength(0);
   });
+
+  it("v3.58 closed terminals add no reads to the pending poll", async () => {
+    for (let i = 0; i < 8; i++) {
+      const t = ((await (await personCall("POST", "/consoles/work/terminals", {})).json()) as { terminal: number }).terminal;
+      expect((await personCall("POST", `/consoles/work/terminals/${t}/close`, {})).status).toBe(200);
+    }
+    const spy = vi.spyOn(env.DB, "prepare");
+    await pending(w);
+    const sqls = spy.mock.calls.map((a) => a[0]);
+    spy.mockRestore();
+    let rows = 0;
+    for (const q of sqls) rows += (await env.DB.prepare(q).bind("work").all()).meta.rows_read;
+    expect(rows).toBeLessThanOrEqual(2);
+  });
 });
 
 describe("console terminals on the device routes (v3.58)", () => {
