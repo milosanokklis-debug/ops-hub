@@ -76,7 +76,8 @@ export async function createProject(c: Ctx): Promise<Response> {
   const lane = oneOf(b.lane, "lane", LANES);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
-  const repos = repoList(b.repos, MAX_REPOS);
+  // v3.58: no repos leaves them to the Qualifier; the planning job gets repo "" (the stored "no repo").
+  const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
@@ -92,7 +93,7 @@ export async function createProject(c: Ctx): Promise<Response> {
     eventFor(db, "projects", token, m, PROJECT_DATA),
     logChange(db, "projects", token, { kind: "plan", text: "project created" }, m.actor, m.at),
     ...jobInsert(db, {
-      id: crypto.randomUUID(), lane, repo: repos[0], related: repos.slice(1, 6), title: `Plan project: ${title}`, prompt: `${proposal}\n\nProject: ${id}`,
+      id: crypto.randomUUID(), lane, repo: repos[0] ?? "", related: repos.slice(1, 6), title: `Plan project: ${title}`, prompt: `${proposal}\n\nProject: ${id}`,
       key: `project:${id}:plan`, drive: "plan", projectId: id, role: "plan", sectionKey: null, actor: m.actor, at: m.at, token: newToken(),
     }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
     db.prepare(`SELECT ${PROJECT_COLS}, wtoken FROM projects WHERE idempotency_key = ?`).bind(key),
@@ -354,11 +355,12 @@ async function createJob(c: Ctx): Promise<Response> {
   const prompt = reqStr(b.prompt, "prompt", 100_000);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   const p = await head(c, c.params[0]);
-  const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] : repoName(b.repo, "repo");
+  const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] ?? "" : repoName(b.repo, "repo");
+  if (b.related_repos !== undefined && !repo) throw badBody("related_repos needs a repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const drive = b.drive === undefined ? p.drive : oneOf(b.drive, "drive", DRIVES);
   if (p.state === "archived") throw badState("an archived project takes no new jobs");
-  await assertHubRepos(c.env.DB, p.lane, [repo, ...related]);
+  await assertHubRepos(c.env.DB, p.lane, [repo, ...related].filter(Boolean));
   const db = c.env.DB;
   const id = crypto.randomUUID();
   const token = newToken();
@@ -424,7 +426,7 @@ export async function addSchedule(c: Ctx): Promise<Response> {
   const f = scheduleFields(b);
   const p = await head(c, c.params[0]);
   if (p.state === "done" || p.state === "archived") throw badState(`a ${p.state} project takes no schedule`);
-  await assertHubRepos(c.env.DB, p.lane, [(JSON.parse(p.repos) as string[])[0]]);
+  await assertHubRepos(c.env.DB, p.lane, (JSON.parse(p.repos) as string[]).slice(0, 1));
   const id = crypto.randomUUID();
   const at = iso(c.now);
   const next = await nextRun(c, f);
