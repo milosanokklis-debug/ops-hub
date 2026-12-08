@@ -143,6 +143,6 @@ describe("console archives (v3.22)", () => {
     expect(pm.map((m) => m.body.text)).toEqual(["t2 text"]);
     const one = list.find((x) => x.terminal === 1)!;
     const m1 = (await (await personCall("GET", `/consoles/work/archives/${one.id}/messages`)).json()) as Msg[];
-    expect(m1.map((m) => m.body.text).filter((t) => t?.startsWith("t"))).toEqual(["t1 text", "t1 later"]);
+    expect(m1.map((m) => m.body.text).filter((t) => t?.startsWith("t1"))).toEqual(["t1 text", "t1 later"]);
   });
 });

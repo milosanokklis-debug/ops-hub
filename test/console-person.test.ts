@@ -170,6 +170,7 @@ describe("console terminals (v3.58)", () => {
   });
 
   it("closing terminal 2 archives its session (note closed from the page) and drops its waiting messages; terminal 1 cannot be closed", async () => {
+    await env.DB.prepare("DELETE FROM console_archives").run();
     await open("hub");
     const m = (await (await personCall("POST", "/consoles/hub/messages?terminal=2", { text: "two" })).json()) as Message;
     await env.DB.prepare("UPDATE consoles SET session_id = 's2' WHERE lane = 'hub' AND terminal = 2").run();
