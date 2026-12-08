@@ -10,7 +10,7 @@ describe("migration 0017 (projects)", () => {
     const job = (await (await personCall("GET", `/jobs/${id}`)).json()) as Record<string, unknown>;
     expect(job).toMatchObject({ project_id: null, section_key: null, project_role: null });
     const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'project%' ORDER BY name").all<{ name: string }>();
-    expect(results.map((t) => t.name)).toEqual(["project_changes", "project_sections", "projects"]);
+    expect(results.map((t) => t.name)).toEqual(["project_changes", "project_schedules", "project_sections", "projects"]);
   });
 });
 
