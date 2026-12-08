@@ -1,4 +1,4 @@
--- Contract v3.58: up to 3 lane console terminals per lane. The consoles row becomes (lane, terminal); every existing
+-- Contract v3.59: up to 3 lane console terminals per lane. The consoles row becomes (lane, terminal); every existing
 -- row is terminal 1 with all its columns (a held turn survives). Messages and archives get a terminal, 1 for all
 -- existing rows. Event messages and event wakes stay on terminal 1 only.
 DROP TRIGGER console_events;

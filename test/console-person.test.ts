@@ -129,7 +129,7 @@ describe("console view reads (one D1 query)", () => {
   });
 });
 
-describe("console terminals (v3.58)", () => {
+describe("console terminals (v3.59)", () => {
   interface Terminal { terminal: number; name: string; state: string; last_seq: number }
   const open = (lane: string, body: unknown = {}) => personCall("POST", `/consoles/${lane}/terminals`, body);
   const list = async (lane: string) => (await (await personCall("GET", `/consoles/${lane}/terminals`)).json()) as Terminal[];

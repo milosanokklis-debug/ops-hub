@@ -279,7 +279,7 @@ export function personClient(o: PersonClientOptions) {
     /** Lets a PLAN job merge; the listener merges it once CI is green. */
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     // v3.16 lane console (a person drives both lanes)
-    // v3.58: `terminal` picks a lane console terminal; left out, it is terminal 1.
+    // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.
     getConsole: (lane: Lane, terminal?: number) => send<Console>("GET", withQuery(`/consoles/${lane}`, { terminal })),
     /** after: read forward from a seq; before: read back in history; default the latest 200, oldest first. */
     consoleMessages: (lane: Lane, q?: ConsoleMessagesQuery) => send<ConsoleMessage[]>("GET", withQuery(`/consoles/${lane}/messages`, q as Query)),
@@ -287,7 +287,7 @@ export function personClient(o: PersonClientOptions) {
       send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text }),
     stopConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/stop`, { terminal }), {}),
     resetConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/reset`, { terminal }), {}),
-    /** v3.58: the lane's open terminals, terminal 1 first. */
+    /** v3.59: the lane's open terminals, terminal 1 first. */
     consoleTerminals: (lane: Lane) => send<Console[]>("GET", `/consoles/${lane}/terminals`),
     /** Opens the next terminal; 409 terminal_cap when 3 are open. */
     openTerminal: (lane: Lane, t: { name?: string } = {}) => send<Console>("POST", `/consoles/${lane}/terminals`, t),

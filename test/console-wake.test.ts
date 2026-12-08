@@ -100,7 +100,7 @@ describe("console wake rules (v3.22)", () => {
     expect((await consoleRow("work"))?.urgent_waiting_at).toBeNull();
   });
 
-  it("v3.58 with terminal 2 open, a due event wakes terminal 1 only and its event turn is claimed on terminal 1", async () => {
+  it("v3.59 with terminal 2 open, a due event wakes terminal 1 only and its event turn is claimed on terminal 1", async () => {
     await personCall("POST", "/consoles/work/terminals", {});
     const id = await job();
     await event("job.claimed", id, { state: "building", attempts: 1 }, 15 * MIN);

@@ -128,7 +128,7 @@ describe("console archives (v3.22)", () => {
     expect(((await (await personCall("GET", "/consoles/work/archives")).json()) as Archive[]).map((x) => x.id)).toEqual(["ra"]);
   });
 
-  it("v3.58 a terminal 2 reset archives terminal 2's range only; the lane list shows both terminals with their terminal", async () => {
+  it("v3.59 a terminal 2 reset archives terminal 2's range only; the lane list shows both terminals with their terminal", async () => {
     await owner("t1 text");
     await personCall("POST", "/consoles/work/terminals", {});
     await personCall("POST", "/consoles/work/messages?terminal=2", { text: "t2 text" });

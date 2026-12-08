@@ -215,7 +215,7 @@ describe("pending poll reads", () => {
     expect(sqls.filter((q) => /console_messages/.test(q))).toHaveLength(0);
   });
 
-  it("v3.58 closed terminals add no reads to the pending poll", async () => {
+  it("v3.59 closed terminals add no reads to the pending poll", async () => {
     for (let i = 0; i < 8; i++) {
       const t = ((await (await personCall("POST", "/consoles/work/terminals", {})).json()) as { terminal: number }).terminal;
       expect((await personCall("POST", `/consoles/work/terminals/${t}/close`, {})).status).toBe(200);
@@ -230,7 +230,7 @@ describe("pending poll reads", () => {
   });
 });
 
-describe("console terminals on the device routes (v3.58)", () => {
+describe("console terminals on the device routes (v3.59)", () => {
   interface Term { terminal: number; turn: string | null; state: string; stop: boolean; turn_id: string | null; holder: string | null }
   const claimOn = async (d: TestDevice, terminal?: number) => {
     const r = await dcall(d, "POST", "/console/claim", terminal === undefined ? {} : { terminal });

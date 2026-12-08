@@ -405,7 +405,7 @@ export interface ConsoleArchive { id: string; lane: Lane; terminal: number; sess
 export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "context"; note?: string }
 export interface ConsoleMessagesQuery { terminal?: number; after?: number; before?: number; limit?: number }
 export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
-/** The top-level fields are terminal 1's; v3.58 `terminals` lists every open terminal. */
+/** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
 export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number })[] }
 export interface ConsoleClaim { turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
 /** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
@@ -420,10 +420,10 @@ export type ProjectState = "planning" | "active" | "paused" | "done" | "archived
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). */
-export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 1 to 10 owner/name, the first is the planning job's repo */ repos: string[]; idempotency_key: string }
+export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
-export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
+export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
 export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {

@@ -1,4 +1,4 @@
-/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.58 adds terminals (?terminal=, 1 when absent). */
+/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent). */
 import { iso } from "../time";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";

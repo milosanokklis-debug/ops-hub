@@ -137,7 +137,7 @@ describe("v3.18 usage windows, runs and PR calls", () => {
   });
 });
 
-describe("console terminals (v3.58)", () => {
+describe("console terminals (v3.59)", () => {
   it("person terminal calls and ?terminal; device claim sends the terminal", async () => {
     const { f, seen } = fakeFetch();
     const c = personClient({ baseUrl: "https://hub.example", fetch: f });

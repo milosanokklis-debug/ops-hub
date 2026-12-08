@@ -12,7 +12,7 @@ export const QUIET_MS = 20_000;
 export const MAX_WAIT_MS = 120_000;
 /** Without an urgent event, waiting events are due once the oldest is this old. */
 export const BATCH_MS = 15 * 60_000;
-/** v3.58: open terminals per lane, terminal 1 included. */
+/** v3.59: open terminals per lane, terminal 1 included. */
 export const MAX_TERMINALS = 3;
 
 export interface ConsoleRow {
@@ -117,7 +117,7 @@ export function seqParam(v: string | undefined, name: string, min: number, max: 
 export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane AND terminal = consoles.terminal), 0) + 1";
 export const ARCHIVE_COLS = "id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at";
 
-/** v3.58: archive the terminal's session up to its last message (person reset and close); none without a session. */
+/** v3.59: archive the terminal's session up to its last message (person reset and close); none without a session. */
 export const archiveSession = (db: D1Database, lane: string, terminal: number, note: string | null, now: number) =>
   db.prepare(
     `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
