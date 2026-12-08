@@ -11,6 +11,7 @@ import { list } from "./jobs/list";
 import { createProject, listProjects } from "./projects";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
+import { reschedule } from "./jobs/schedule";
 import { jobHead } from "./jobs/shared";
 import { clear as clearFlag, set as setFlag } from "./flags";
 import { liveTurn } from "./console-turn";
@@ -54,6 +55,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
+  { method: "PATCH", pattern: /^\/console\/jobs\/([^/]+)\/schedule$/, bases: ["device"], handler: onJob(reschedule) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/retry$/, bases: ["device"], handler: onJob(retry) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },

@@ -1,6 +1,7 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { isoTime, onlyKeys, oneOf } from "../../validate";
+import { HELD } from "./schedule";
 import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
@@ -25,7 +26,7 @@ function decodeCursor(s: string): [string, string] {
  */
 export async function list(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
-  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open", "progress_since", "updated_since"]);
+  onlyKeys(q, ["flag", "state", "fields", "limit", "cursor", "open", "progress_since", "updated_since", "scheduled"]);
   const since = progressSince(q);
   // v3.6: filter by an active flag and by state.
   const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
@@ -46,6 +47,8 @@ export async function list(c: Ctx): Promise<Response> {
   // for a literal match, never through a bound-parameter OR: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes
   const lane = openOnly && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
   const open = openOnly ? " AND state NOT IN ('done', 'failed', 'dead')" : "";
+  // v3.57: scheduled=1 lists only the held drafts.
+  const held = q.scheduled !== undefined && oneOf(q.scheduled, "scheduled", ["1"] as const) === "1" ? ` AND ${HELD}` : "";
   // v3.46: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
   const updatedSince = q.updated_since === undefined ? null : isoTime(q.updated_since, "updated_since");
   const changed = updatedSince === null ? "" : `
@@ -55,7 +58,7 @@ export async function list(c: Ctx): Promise<Response> {
            UNION ALL SELECT job_id FROM job_progress WHERE at >= ?7)`;
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}
+      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}${held}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
          AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))${changed}
        ORDER BY created_at, id LIMIT ?6`,

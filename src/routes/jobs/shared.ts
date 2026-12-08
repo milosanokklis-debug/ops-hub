@@ -31,14 +31,21 @@ const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id 
 /** v3.51: a job without a repo stores "" and reads as null. */
 export const REPO_COL = "NULLIF(repo, '') AS repo";
 const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, repo: REPO_COL };
-export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => READ_COLS[k] ?? k), CHAT_COLS].join(", ");
+/**
+ * v3.57: a scheduled job's schedule as JSON text (NULL for an unscheduled job), as a column of a query FROM jobs. due_at
+ * is start_at, or the after-job's done time plus the delay (NULL while that job is not done).
+ */
+const SCHED_COL = `CASE WHEN start_at IS NULL AND after_job_id IS NULL THEN NULL ELSE json_object('start_at', start_at, 'after_job_id', after_job_id,
+  'after_delay_min', after_delay_min, 'trigger_failed', json(CASE WHEN trigger_failed_at IS NULL THEN 'false' ELSE 'true' END), 'released_at', released_at,
+  'due_at', COALESCE(start_at, (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', t.updated_at, '+' || jobs.after_delay_min || ' minutes') FROM jobs t WHERE t.id = jobs.after_job_id AND t.state = 'done'))) END AS scheduled`;
+export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => READ_COLS[k] ?? k), CHAT_COLS, SCHED_COL].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
 export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
-export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate", unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
+export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate", unknown> & { id: string; lane: string; flow: string; state: string; scheduled?: string | null; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops", "usage"] as const;
@@ -89,7 +96,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
