@@ -73,4 +73,14 @@ describe("job agent and tier", () => {
     await env.DB.prepare("UPDATE jobs SET tier = 'sonnet' WHERE id = ?").bind(id).run();
     expect((await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).status).toBe(200);
   });
+
+  it("v3.58 an approved job without a repo is not claimed", async () => {
+    const d = await makeDevice("work");
+    const id = await held(d);
+    expect((await post(d, id, "qualify", QUALIFY)).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${id}/approve`, {})).status).toBe(200);
+    await env.DB.prepare("UPDATE jobs SET repo = '' WHERE id = ?").bind(id).run();
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).status).toBe(204);
+    expect(await stateOf(id)).toBe("approved");
+  });
 });

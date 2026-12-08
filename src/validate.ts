@@ -60,9 +60,9 @@ export function repoName(v: unknown, name: string): string {
   return s;
 }
 
-/** `repos`: 1 to `max` owner/name (see repoName), deduped case-insensitively. */
-export function repoList(v: unknown, max: number): string[] {
-  if (!Array.isArray(v) || v.length < 1 || v.length > max) throw badBody(`repos must be an array of 1 to ${max} owner/name`);
+/** `repos`: `min` (default 1) to `max` owner/name (see repoName), deduped case-insensitively. */
+export function repoList(v: unknown, max: number, min = 1): string[] {
+  if (!Array.isArray(v) || v.length < min || v.length > max) throw badBody(`repos must be an array of ${min} to ${max} owner/name`);
   const out: string[] = [];
   for (const item of v) {
     const r = repoName(item, "repos");

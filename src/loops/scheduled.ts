@@ -76,9 +76,9 @@ async function scheduleRun(db: D1Database, sc: DueSchedule, nowMs: number, tz: s
   const advance = db.prepare("UPDATE project_schedules SET next_run_at = ?, updated_at = ? WHERE id = ? AND next_run_at = ?")
     .bind(iso(nextDaily(sc.at_hhmm, nowMs, tz, sc.weekday ?? undefined)), at, sc.id, sc.next_run_at);
   if (sc.p_state !== "active") return [advance];
-  const repo = (JSON.parse(sc.repos) as string[])[0];
+  const repo = (JSON.parse(sc.repos) as string[])[0] ?? "";
   try {
-    await assertHubRepos(db, sc.lane, [repo]);
+    await assertHubRepos(db, sc.lane, [repo].filter(Boolean));
   } catch (e) {
     console.error(`project schedule ${sc.id} made no job`, e);
     return [advance];

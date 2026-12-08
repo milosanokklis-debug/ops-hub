@@ -118,4 +118,14 @@ describe("project schedules (step 4)", () => {
     expect(await changeJobs(p.id)).toBe(0);
     expect((await sched(s.id))!.next_run_at).toBe("2026-12-09T14:00:00.000Z");
   });
+
+  it("v3.58: a due run on a hub project without a repo adds a change job with no repo, qualifying, and moves next_run_at", async () => {
+    const p = await activeProject({ lane: "hub", repos: [] });
+    const s = (await (await add(p.id)).json()) as Sched;
+    await dueNow(s.id);
+    await scheduledLoop(db, T);
+    const j = await db.prepare("SELECT state, repo FROM jobs WHERE project_id = ? AND project_role = 'change'").bind(p.id).first<Record<string, string>>();
+    expect(j).toEqual({ state: "qualifying", repo: "" });
+    expect((await sched(s.id))!.next_run_at).toBe("2026-12-09T14:00:00.000Z");
+  });
 });
