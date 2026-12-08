@@ -39,7 +39,10 @@ export async function scheduledLoop(db: D1Database, nowMs: number): Promise<bool
   const quals = after.length
     ? (await db.prepare(`SELECT id, ${QUALIFIED} AS qualified FROM jobs WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(after.map((w) => w.id))).all<Due>()).results
     : [];
-  const stmts = [...byTime, ...quals].flatMap((j) => release(db, j, now));
+  const stmts = [
+    ...byTime.flatMap((j) => release(db, j, now, " AND start_at <= ?", [now])),
+    ...quals.flatMap((j) => release(db, j, now, " AND start_at IS NULL AND after_job_id = ?", [after.find((w) => w.id === j.id)!.after_job_id])),
+  ];
   for (const w of failed) {
     const why = w.t_state === "failed" && (w.t_note ?? "").startsWith("cancelled") ? "cancelled" : w.t_state;
     stmts.push(
@@ -61,7 +64,8 @@ export async function scheduledLoop(db: D1Database, nowMs: number): Promise<bool
 
 /**
  * One due run of a project schedule: a change job in qualifying under the key sched:<id>:<run>, so a run makes at most
- * one job, then the next run. A project done or archived ends the schedule; a repo the lane rules refuse makes no job.
+ * one job, then the next run. A project done or archived ends the schedule; one planning or paused, or a repo the lane
+ * rules refuse, makes no job for this run.
  */
 async function scheduleRun(db: D1Database, sc: DueSchedule, nowMs: number, tz: string): Promise<D1PreparedStatement[]> {
   const at = iso(nowMs);
@@ -71,6 +75,7 @@ async function scheduleRun(db: D1Database, sc: DueSchedule, nowMs: number, tz: s
   }
   const advance = db.prepare("UPDATE project_schedules SET next_run_at = ?, updated_at = ? WHERE id = ? AND next_run_at = ?")
     .bind(iso(nextDaily(sc.at_hhmm, nowMs, tz, sc.weekday ?? undefined)), at, sc.id, sc.next_run_at);
+  if (sc.p_state !== "active") return [advance];
   const repo = (JSON.parse(sc.repos) as string[])[0];
   try {
     await assertHubRepos(db, sc.lane, [repo]);
@@ -91,8 +96,11 @@ async function scheduleRun(db: D1Database, sc: DueSchedule, nowMs: number, tz: s
   ];
 }
 
-/** Submit (or approve) one held job as the hub, only while it is still held, so a second run never releases it twice. */
-function release(db: D1Database, j: Due, now: string): D1PreparedStatement[] {
+/**
+ * Submit (or approve) one held job as the hub, only while it is still held and still due as read (`due`, with `binds`),
+ * so a second run never releases it twice and a reschedule in between wins.
+ */
+function release(db: D1Database, j: Due, now: string, due: string, binds: unknown[]): D1PreparedStatement[] {
   const [set, type] = j.qualified ? ["state = 'approved', attempts = 0, released_at = ?", "job.approved"] : ["state = 'qualifying', released_at = ?", "job.submitted"];
-  return moveJob(db, j.id, "draft", set, [now], { at: now, actor: HUB, type }, newToken(), null, " AND released_at IS NULL");
+  return moveJob(db, j.id, "draft", set, [now], { at: now, actor: HUB, type }, newToken(), null, ` AND released_at IS NULL${due}`, binds);
 }

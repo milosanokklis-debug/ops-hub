@@ -1802,7 +1802,8 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   job in `qualifying` in the project's lane and drive, on the project's first repo, under the idempotency key
   `sched:<schedule id>:<run>` (`<run>` the `next_run_at` it ran for), so a run makes at most one job; a change log entry;
   then `next_run_at` moves to the next matching time after now (missed runs are not caught up). The lane rules apply at
-  each run: a repo `not_hub_repo` refuses makes no job that run. A schedule of a `done` or `archived` project is ended
+  each run: a repo `not_hub_repo` refuses makes no job that run. Only an `active` project gets jobs: while it is
+  `planning` or `paused` a run makes no job and moves on. A schedule of a `done` or `archived` project is ended
   instead of run.
 - **Storage.** Migration 0038 adds `jobs.start_at`, `after_job_id`, `after_delay_min`, `released_at` and
   `trigger_failed_at` (null) with partial indexes on held drafts, and the table `project_schedules`, indexed on
