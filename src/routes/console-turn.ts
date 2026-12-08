@@ -3,7 +3,7 @@ import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { oneOf, onlyKeys, reqStr, str } from "../validate";
+import { int, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
   ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, loadConsoleWithSeq, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
@@ -30,10 +30,14 @@ export async function liveTurn(c: Ctx): Promise<ConsoleRow> {
 
 const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stopping";
 
+const pendingOf = (r: ConsoleRow, now: number) =>
+  ({ state: stateOf(r, now), turn: dueTurn(r, now), stop: stopOf(r, now), turn_id: held(r, now) ? r.turn_id : null, holder: held(r, now) ? r.turn_device_id : null });
+
+/** One read for every open terminal; the top-level fields are terminal 1's (v3.16 listeners read only those). */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const r = await loadConsole(c.env.DB, c.caller.lane!, 1);
-  return json({ state: stateOf(r, c.now), turn: dueTurn(r, c.now), stop: stopOf(r, c.now), turn_id: held(r, c.now) ? r.turn_id : null, holder: held(r, c.now) ? r.turn_device_id : null });
+  const { results } = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal").bind(c.caller.lane!).all<ConsoleRow>();
+  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, ...pendingOf(r, c.now) })) });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
@@ -46,12 +50,15 @@ const remainder = (seq: string) => `
 const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_token_hash = NULL, turn_claimed_at = NULL, turn_expires_at = NULL, turn_resets = NULL, status = NULL";
 
 async function claim(c: Ctx): Promise<Response> {
-  onlyKeys(jsonBody(c), []);
+  const b = jsonBody(c);
+  onlyKeys(b, ["terminal"]);
+  const terminal = b.terminal === undefined ? 1 : int(b.terminal, "terminal", 1);
   const db = c.env.DB;
   const lane = c.caller.lane!;
   const me = deviceId(c.caller);
-  const terminal = 1;
-  const cur = await loadConsole(db, lane, terminal);
+  const cur = await db.prepare("SELECT * FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(lane, terminal).first<ConsoleRow>();
+  // A closed or unknown terminal has nothing to hand out.
+  if (!cur) return new Response(null, { status: 204 });
   const mine = !!cur.turn_id && cur.turn_device_id === me;
   // Another device's live turn blocks; the claiming device's own turn (a restart) or an expired one is ended.
   if (held(cur, c.now) && !mine) return new Response(null, { status: 204 });
@@ -60,7 +67,7 @@ async function claim(c: Ctx): Promise<Response> {
     `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
      SELECT ?1, ?2, 'system', 'error', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND turn_id IS ?5)`,
   ).bind(lane, terminal, JSON.stringify({ text: "The previous turn ended without finishing; its messages were not answered." }), iso(c.now), newTurn)] : [];
-  const same = (t: string) => `lane = ?2 AND terminal = ${t} AND consumed_seq = ?3 AND COALESCE(turn_id, '') = ?4`;
+  const same = (t: string) => `lane = ?2 AND terminal = ${t} AND closed_at IS NULL AND consumed_seq = ?3 AND COALESCE(turn_id, '') = ?4`;
   const sameBinds = [lane, cur.consumed_seq, cur.turn_id ?? ""];
   const idleCur = { ...cur, turn_id: null, turn_expires_at: null };
   const kindDue = dueTurn(idleCur, c.now);
@@ -95,7 +102,7 @@ async function claim(c: Ctx): Promise<Response> {
   const got = (upd.results as { session_id: string | null }[])[0];
   // Lost a race with another claim or a stop: nothing was handed out.
   if (!got) return new Response(null, { status: 204 });
-  return json({ turn_id: turnId, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
+  return json({ turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
 }
 
 async function append(c: Ctx): Promise<Response> {

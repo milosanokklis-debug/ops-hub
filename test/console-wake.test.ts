@@ -99,4 +99,15 @@ describe("console wake rules (v3.22)", () => {
     expect((await claim())?.kind).toBe("event");
     expect((await consoleRow("work"))?.urgent_waiting_at).toBeNull();
   });
+
+  it("v3.58 with terminal 2 open, a due event wakes terminal 1 only and its event turn is claimed on terminal 1", async () => {
+    await personCall("POST", "/consoles/work/terminals", {});
+    const id = await job();
+    await event("job.claimed", id, { state: "building", attempts: 1 }, 15 * MIN);
+    const r = (await (await call(await deviceReq(w, "GET", "/console/pending"))).json()) as { terminals: { terminal: number; turn: string | null }[] };
+    expect(r.terminals).toEqual([expect.objectContaining({ terminal: 1, turn: "event" }), expect.objectContaining({ terminal: 2, turn: null })]);
+    expect((await call(await deviceReq(w, "POST", "/console/claim", { terminal: 2 }))).status).toBe(204);
+    const c = (await (await call(await deviceReq(w, "POST", "/console/claim", {}))).json()) as { kind: string; terminal: number };
+    expect(c).toMatchObject({ kind: "event", terminal: 1 });
+  });
 });
