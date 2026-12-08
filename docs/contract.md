@@ -1810,3 +1810,15 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `trigger_failed_at` (null) with partial indexes on held drafts, and the table `project_schedules`, indexed on
   `next_run_at` while not ended. No job state was added. A hub before v3.57 answers 422 `bad_body` to the new fields and
   404 to the new routes.
+
+## Contract v3.58: projects and jobs without a repo
+
+- **Projects.** POST /projects and POST /console/projects take `repos` as optional (omitted or `[]`); the project's
+  `repos` is then `[]` and its planning job has no repo (`repo: null` in reads, `""` stored). POST /projects/:id/jobs
+  without `repo` on such a project makes a change job without a repo; `related_repos` then needs a `repo` (422).
+  Schedules of such a project make jobs without a repo. Every repo that is given is still checked against hub_repos on
+  the hub lane (403 `not_hub_repo`). PUT /projects/:id/sections still needs a repo per section.
+- **Never built without a repo.** The projects loop does not auto-approve a job without a repo, and the queue claim
+  `stage: approved` never hands one out (beside the v3.51 approve guard, 409 `no_repo`). The Qualifier sets the repo
+  with POST /queue/:id/qualify `repo`.
+- **Client 0.20.0.** `ProjectInput.repos` is optional.
