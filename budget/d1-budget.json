@@ -114,6 +114,12 @@
       ]
     },
     {
+      "name": "loop:scheduled",
+      "runs_per_day": 288,
+      "max_rows_read": 4,
+      "note": "v3.57 every 5 minutes: held jobs due by time through jobs_held_at, held jobs waiting on another job through jobs_held_after (each trigger by primary key), and due project schedules through project_schedules_due; normally 0-2 rows a run, about 580 rows a day"
+    },
+    {
       "name": "loop:afterfix",
       "runs_per_day": 288,
       "max_rows_read": 2,

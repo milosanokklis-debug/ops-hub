@@ -243,21 +243,30 @@ export async function jobHead(c: Ctx, id: string): Promise<Head> {
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
 }
+/**
+ * The statements of one guarded state change on v3 job `id`: `set` applies only while the job is in `from` and
+ * `guard` (SQL starting with " AND ", binds `gb`) holds; the update returns the id, and an event of `m` follows it.
+ */
+export function moveJob(db: D1Database, id: string, from: string, set: string, binds: unknown[], m: EventMeta, token: string, activityAt: string | null, guard = "", gb: unknown[] = []): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
+       WHERE id = ? AND flow = 'v3' AND state = ?${guard} RETURNING id`,
+    ).bind(...binds, m.at, token, activityAt, id, from, ...gb),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+  ];
+}
+
 /** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
 export async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
   const cur = await jobHead(c, id);
   if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
   const db = c.env.DB;
   const token = newToken();
-  const now = iso(c.now);
   // An audited (device self-approval) change also needs the job to still be the caller's own job of its lane.
   const own = audit && c.caller.deviceId ? " AND lane = ? AND created_by = ?" : "";
   const [upd] = await db.batch([
-    db.prepare(
-      `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
-    ).bind(...binds, now, token, activity(c), id, from, ...(own ? [c.caller.lane, c.caller.actor] : [])),
-    eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), own, own ? [c.caller.lane, c.caller.actor] : []),
     ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
   ]);
   if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
@@ -327,6 +336,8 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+/** SQL on `jobs`: a valid agent, tier and mode, as approval needs. */
+export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')`;
 
 /** Contract v3.25: who drives a job: the owner with its Qualifier (plan) or the agents (auto). */
 export const DRIVES = ["plan", "auto"] as const;
