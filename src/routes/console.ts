@@ -4,7 +4,7 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { LANES, onlyKeys, reqStr } from "../validate";
 import {
-  ARCHIVE_FROM, archiveMessages, archiveSession, CONSUME_ALL, consoleView, held, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, seqParam,
+  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleView, held, LAST_SEQ, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, seqParam,
   shapeMessage, systemMessage, terminalParam, view, type MessageRow,
 } from "./console-shared";
 
@@ -97,7 +97,11 @@ async function reset(c: Ctx): Promise<Response> {
   const at = iso(c.now);
   await db.batch([
     // v3.22: the session being dropped is archived first (reason owner).
-    archiveSession(db, lane, terminal, null, c.now),
+    db.prepare(
+      `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
+       SELECT ?, lane, terminal, session_id, 'owner', NULL, ${ARCHIVE_FROM}, ${LAST_SEQ}, ?
+       FROM consoles WHERE lane = ? AND terminal = ? AND session_id IS NOT NULL AND ${ARCHIVE_FROM} <= ${LAST_SEQ}`,
+    ).bind(crypto.randomUUID(), at, lane, terminal),
     db.prepare("UPDATE consoles SET session_id = NULL, reset_at = ?, resets = resets + 1, updated_at = ? WHERE lane = ? AND terminal = ?").bind(at, at, lane, terminal),
     systemMessage(db, lane, terminal, "New conversation: the next turn starts a new session.", c.now),
   ]);

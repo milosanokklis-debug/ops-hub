@@ -23,7 +23,7 @@ export interface ConsoleRow {
 }
 
 /** SQL: the highest message seq of a consoles row's terminal. */
-const LAST_SEQ = "(SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal)";
+export const LAST_SEQ = "(SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal)";
 
 /** The open console row of a lane's terminal; 404 when there is none. */
 export async function loadConsole(db: D1Database, lane: string, terminal: number): Promise<ConsoleRow> {
@@ -116,14 +116,6 @@ export function seqParam(v: string | undefined, name: string, min: number, max: 
 /** v3.22 archives. SQL for a new archive's from_seq, inside a SELECT ... FROM consoles: the previous to_seq + 1, or 1. */
 export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane AND terminal = consoles.terminal), 0) + 1";
 export const ARCHIVE_COLS = "id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at";
-
-/** v3.59: archive the terminal's session up to its last message (person reset and close); none without a session. */
-export const archiveSession = (db: D1Database, lane: string, terminal: number, note: string | null, now: number) =>
-  db.prepare(
-    `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
-     SELECT ?, lane, terminal, session_id, 'owner', ?, ${ARCHIVE_FROM}, ${LAST_SEQ}, ?
-     FROM consoles WHERE lane = ? AND terminal = ? AND session_id IS NOT NULL AND ${ARCHIVE_FROM} <= ${LAST_SEQ}`,
-  ).bind(crypto.randomUUID(), note, iso(now), lane, terminal);
 
 export const listArchives = async (db: D1Database, lane: string) =>
   (await db.prepare(`SELECT ${ARCHIVE_COLS} FROM console_archives WHERE lane = ? ORDER BY created_at DESC, to_seq DESC LIMIT 50`).bind(lane).all()).results;
