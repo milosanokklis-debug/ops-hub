@@ -1,6 +1,7 @@
 import type { Route } from "../router";
 import { create, get } from "./jobs/create";
 import { history } from "./jobs/history";
+import { approveInfra, putInfraReview } from "./jobs/infra";
 import { list } from "./jobs/list";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
@@ -22,6 +23,8 @@ export const jobRoutes: Route[] = [
   { method: "PATCH", pattern: /^\/jobs\/([^/]+)\/schedule$/, bases: ["device", "person"], handler: reschedule },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/drive$/, bases: ["person"], handler: setDrive },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/allow-merge$/, bases: ["person"], handler: allowMerge },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/infra-approve$/, bases: ["device", "person"], handler: approveInfra },
+  { method: "PUT", pattern: /^\/jobs\/([^/]+)\/infra-review$/, bases: ["device"], handler: putInfraReview },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/ask$/, bases: ["device"], handler: ask },

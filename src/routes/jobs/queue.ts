@@ -6,6 +6,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
+import { infraEstimateBody, keepApproval } from "./infra";
 import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
@@ -116,7 +117,7 @@ export function complete(c: Ctx): Promise<Response> {
 
 export async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "repo", "related_repos", "estimate"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "repo", "related_repos", "estimate", "infra_estimate"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
@@ -127,6 +128,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.32: optional, so an older controller still qualifies; stored as JSON text, null when not given.
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
+  // v3.58: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
+  const infra = keepApproval(b.infra_estimate === undefined ? null : JSON.stringify(infraEstimateBody(b.infra_estimate)));
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);
   // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
@@ -151,8 +154,8 @@ export async function qualify(c: Ctx): Promise<Response> {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
       guard: `NOT ${PLAN_UNREAD}`,
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, mode, reasoning, repo, related, estimate],
+      set: `handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, ${infra.set}, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL`,
+      binds: [handoff, brief, agent, tier, mode, reasoning, repo, related, estimate, ...infra.binds],
     };
   });
 }

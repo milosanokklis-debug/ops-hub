@@ -101,3 +101,9 @@ export function prUrls(v: unknown): string[] {
   }
   return out;
 }
+
+/** v3.58: a finite number from 0 to 1e9 (money, counts, sizes, milliseconds). */
+export function amount(v: unknown, name: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1e9) throw badBody(`${name} must be a number from 0 to 1e9`);
+  return v;
+}
