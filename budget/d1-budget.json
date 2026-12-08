@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.61,
+  "ci_headroom": 0.62,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -303,6 +303,24 @@
         "correlated:jobs",
         "correlated:job_progress"
       ]
+    },
+    {
+      "name": "GET /d/v1/console/pending",
+      "runs_per_day": 13000,
+      "max_rows_read": 4,
+      "note": "v3.59: 3 listeners, each about 1440 idle polls (60 s) plus about 3000 fast polls (2 s for FAST_FOR 300 s after each of about 20 starts or turns a day). One read per poll for every open terminal of the lane: up to 3 console rows (MAX_TERMINALS) plus one (measured 2 with terminal 1 only). v3.59: console pending + pane polls budgeted (+~65k rows/day, ~26k from terminals); ci_headroom 0.61 -> 0.62 approved by BigBossSteven (hub job ca39515f, question 71b74edd); projection ~3.07M of the 5M D1 limit."
+    },
+    {
+      "name": "GET /v1/consoles/work/messages?after=0",
+      "runs_per_day": 3300,
+      "max_rows_read": 2,
+      "note": "v3.59: planner Work Mode console pane, 8 visible hours a day, visible tab only: every 10 s idle, every 2 s during turns (about 2880 + 420). The terminal's console row plus the messages after the cursor."
+    },
+    {
+      "name": "GET /v1/consoles/work",
+      "runs_per_day": 3300,
+      "max_rows_read": 2,
+      "note": "v3.59: the same console pane poll, paired with the messages read: the terminal's console row (measured 1)."
     }
   ]
 }

@@ -90,7 +90,7 @@ describe("person console routes (v3.16)", () => {
     prepare.mockRestore();
     expect(older).toEqual(all.slice(2, 5));
     expect(await seqs("?limit=3")).toEqual(all.slice(-3));
-    expect(sql.some((q) => q.includes("lane = ? AND seq < ? ORDER BY seq DESC LIMIT ?"))).toBe(true);
+    expect(sql.some((q) => q.includes("lane = ? AND terminal = ? AND seq < ? ORDER BY seq DESC LIMIT ?"))).toBe(true);
     expect(sql.some((q) => q.includes("IS NULL"))).toBe(false);
   });
 
@@ -126,5 +126,70 @@ describe("console view reads (one D1 query)", () => {
     expect(selects).toHaveLength(1);
     expect(c.last_seq).toBe((await messages("personal")).at(-1)!.seq);
     expect(c).not.toHaveProperty("turn_token_hash");
+  });
+});
+
+describe("console terminals (v3.59)", () => {
+  interface Terminal { terminal: number; name: string; state: string; last_seq: number }
+  const open = (lane: string, body: unknown = {}) => personCall("POST", `/consoles/${lane}/terminals`, body);
+  const list = async (lane: string) => (await (await personCall("GET", `/consoles/${lane}/terminals`)).json()) as Terminal[];
+
+  it("lists terminal 1, opens terminals 2 and 3 with default or given names, refuses a 4th with 409 terminal_cap", async () => {
+    expect((await list("hub")).map((t) => [t.terminal, t.name])).toEqual([[1, "Terminal 1"]]);
+    const r2 = await open("hub");
+    expect(r2.status).toBe(201);
+    expect(await r2.json()).toMatchObject({ terminal: 2, name: "Terminal 2", state: "idle" });
+    expect(await (await open("hub", { name: "quick" })).json()).toMatchObject({ terminal: 3, name: "quick" });
+    const r4 = await open("hub");
+    expect(r4.status).toBe(409);
+    expect(((await r4.json()) as { error: string }).error).toBe("terminal_cap");
+    expect((await list("hub")).map((t) => t.terminal)).toEqual([1, 2, 3]);
+    expect((await open("hub", { name: "x".repeat(41) })).status).toBe(422);
+    const ren = await personCall("POST", "/consoles/hub/terminals/2", { name: "builds" });
+    expect(ren.status).toBe(200);
+    expect(await ren.json()).toMatchObject({ terminal: 2, name: "builds" });
+  });
+
+  it("messages, reads, stop and reset are scoped to ?terminal; without it they are terminal 1", async () => {
+    await open("hub");
+    const m2 = (await (await personCall("POST", "/consoles/hub/messages?terminal=2", { text: "in two" })).json()) as Message;
+    const m1 = (await (await post("hub", "in one")).json()) as Message;
+    expect((await messages("hub", "?terminal=1")).some((m) => m.seq === m2.seq)).toBe(false);
+    expect((await messages("hub")).some((m) => m.seq === m1.seq)).toBe(true);
+    expect((await messages("hub", "?terminal=2")).map((m) => m.seq)).toEqual([m2.seq]);
+    const c2 = (await (await personCall("GET", "/consoles/hub?terminal=2")).json()) as Console & { terminal: number };
+    expect(c2).toMatchObject({ terminal: 2, state: "queued", last_seq: m2.seq });
+    const s2 = (await (await personCall("POST", "/consoles/hub/stop?terminal=2", {})).json()) as Console;
+    expect(s2.pending.owner).toBe(false);
+    expect((await get("hub")).pending.owner).toBe(true);
+    await env.DB.prepare("UPDATE consoles SET session_id = 's2' WHERE lane = 'hub' AND terminal = 2").run();
+    expect(((await (await personCall("POST", "/consoles/hub/reset?terminal=2", {})).json()) as Console).session_id).toBeNull();
+    expect((await consoleRow("hub"))?.resets).toBe(0);
+    expect((await personCall("GET", "/consoles/hub/messages?terminal=5")).status).toBe(404);
+    expect((await personCall("POST", "/consoles/hub/messages?terminal=0", { text: "x" })).status).toBe(422);
+  });
+
+  it("closing terminal 2 archives its session (note closed from the page) and drops its waiting messages; terminal 1 cannot be closed", async () => {
+    await env.DB.prepare("DELETE FROM console_archives").run();
+    await open("hub");
+    const m = (await (await personCall("POST", "/consoles/hub/messages?terminal=2", { text: "two" })).json()) as Message;
+    await env.DB.prepare("UPDATE consoles SET session_id = 's2' WHERE lane = 'hub' AND terminal = 2").run();
+    const one = await personCall("POST", "/consoles/hub/terminals/1/close", {});
+    expect(one.status).toBe(422);
+    const exp = new Date(Date.now() + 600_000).toISOString();
+    await env.DB.prepare("UPDATE consoles SET turn_id = 't2', turn_expires_at = ?, state = 'running' WHERE lane = 'hub' AND terminal = 2").bind(exp).run();
+    const busy = await personCall("POST", "/consoles/hub/terminals/2/close", {});
+    expect(busy.status).toBe(409);
+    expect(((await busy.json()) as { error: string }).error).toBe("turn_running");
+    await env.DB.prepare("UPDATE consoles SET turn_id = NULL, turn_expires_at = NULL, state = 'idle' WHERE lane = 'hub' AND terminal = 2").run();
+    const r = await personCall("POST", "/consoles/hub/terminals/2/close", {});
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Terminal[]).map((t) => t.terminal)).toEqual([1]);
+    const a = await env.DB.prepare("SELECT terminal, session_id, reason, note, from_seq, to_seq FROM console_archives WHERE lane = 'hub' AND terminal = 2").first();
+    expect(a).toMatchObject({ terminal: 2, session_id: "s2", reason: "owner", note: "closed from the page", to_seq: m.seq });
+    expect((await personCall("POST", "/consoles/hub/messages?terminal=2", { text: "x" })).status).toBe(404);
+    expect((await personCall("POST", "/consoles/hub/terminals/2/close", {})).status).toBe(404);
+    expect((await env.DB.prepare("SELECT owner_waiting_at FROM consoles WHERE lane = 'hub' AND terminal = 2").first())).toEqual({ owner_waiting_at: null });
+    expect((await (await open("hub")).json())).toMatchObject({ terminal: 3 });
   });
 });

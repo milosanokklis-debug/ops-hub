@@ -214,4 +214,65 @@ describe("pending poll reads", () => {
     spy.mockRestore();
     expect(sqls.filter((q) => /console_messages/.test(q))).toHaveLength(0);
   });
+
+  it("v3.59 closed terminals add no reads to the pending poll", async () => {
+    for (let i = 0; i < 8; i++) {
+      const t = ((await (await personCall("POST", "/consoles/work/terminals", {})).json()) as { terminal: number }).terminal;
+      expect((await personCall("POST", `/consoles/work/terminals/${t}/close`, {})).status).toBe(200);
+    }
+    const spy = vi.spyOn(env.DB, "prepare");
+    await pending(w);
+    const sqls = spy.mock.calls.map((a) => a[0]);
+    spy.mockRestore();
+    let rows = 0;
+    for (const q of sqls) rows += (await env.DB.prepare(q).bind("work").all()).meta.rows_read;
+    expect(rows).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("console terminals on the device routes (v3.59)", () => {
+  interface Term { terminal: number; turn: string | null; state: string; stop: boolean; turn_id: string | null; holder: string | null }
+  const claimOn = async (d: TestDevice, terminal?: number) => {
+    const r = await dcall(d, "POST", "/console/claim", terminal === undefined ? {} : { terminal });
+    return r.status === 204 ? null : ((await r.json()) as Claim & { terminal: number });
+  };
+
+  it("claims terminals 1 and 2 separately; a token reaches only its own terminal; pending lists both", async () => {
+    await personCall("POST", "/consoles/work/terminals", {});
+    await owner("work", "long task");
+    await personCall("POST", "/consoles/work/messages?terminal=2", { text: "quick question" });
+    const pd = (await (await dcall(w, "GET", "/console/pending")).json()) as Pending & { terminals: Term[] };
+    expect(pd.turn).toBe("owner");
+    expect(pd.terminals.map((t) => [t.terminal, t.turn])).toEqual([[1, "owner"], [2, "owner"]]);
+    const c1 = (await claimOn(w, 1))!;
+    const c2 = (await claimOn(w, 2))!;
+    expect(c1.messages.map((m) => m.body.text)).toEqual(["long task"]);
+    expect(c2.messages.map((m) => m.body.text)).toEqual(["quick question"]);
+    expect(c1.terminal).toBe(1);
+    expect(c2.terminal).toBe(2);
+    expect(c1.turn_id).not.toBe(c2.turn_id);
+    expect(c1.token).not.toBe(c2.token);
+    const pr = (await (await dcall(w, "GET", "/console/pending")).json()) as Pending & { terminals: Term[] };
+    expect(pr.terminals.map((t) => [t.terminal, t.state, t.turn_id])).toEqual([[1, "running", c1.turn_id], [2, "running", c2.turn_id]]);
+    const ap = await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: { text: "from one" } }] }, c1.token);
+    expect(ap.status).toBe(200);
+    const t2 = (await (await personCall("GET", "/consoles/work/messages?terminal=2")).json()) as { body: { text?: string } }[];
+    expect(t2.map((m) => m.body.text)).not.toContain("from one");
+    const t1 = (await (await personCall("GET", "/consoles/work/messages?terminal=1")).json()) as { body: { text?: string } }[];
+    expect(t1.map((m) => m.body.text)).toContain("from one");
+    await dcall(w, "POST", "/console/finish", { outcome: "done", session_id: "S2" }, c2.token);
+    expect((await env.DB.prepare("SELECT terminal, session_id, state FROM consoles WHERE lane = 'work' ORDER BY terminal").all()).results)
+      .toEqual([{ terminal: 1, session_id: null, state: "running" }, { terminal: 2, session_id: "S2", state: "idle" }]);
+  });
+
+  it("a claim without terminal is terminal 1; a closed or unknown terminal has nothing to claim; terminal must be an integer", async () => {
+    await personCall("POST", "/consoles/work/terminals", {});
+    await personCall("POST", "/consoles/work/messages?terminal=2", { text: "two" });
+    expect(await claimOn(w)).toBeNull();
+    await owner("work", "one");
+    expect((await claimOn(w))!.messages.map((m) => m.body.text)).toEqual(["one"]);
+    expect(await claimOn(w, 7)).toBeNull();
+    expect((await dcall(w, "POST", "/console/claim", { terminal: "2" })).status).toBe(422);
+    expect((await dcall(w, "POST", "/console/claim", { terminal: 0 })).status).toBe(422);
+  });
 });

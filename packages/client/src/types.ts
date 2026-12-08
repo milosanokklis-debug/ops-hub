@@ -395,17 +395,19 @@ export type ConsoleRole = "owner" | "console" | "event" | "system";
 export type ConsoleKind = "text" | "tool" | "status" | "error" | "event";
 export type TurnKind = "owner" | "event";
 export interface Console {
-  lane: Lane; state: ConsoleState; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
+  lane: Lane; terminal: number; name: string; state: ConsoleState; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
   pending: { owner: boolean; events: number };
   turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
 }
-export interface ConsoleMessage { seq: number; lane: Lane; role: ConsoleRole; kind: ConsoleKind; body: Record<string, unknown>; created_at: string }
+export interface ConsoleMessage { seq: number; lane: Lane; terminal: number; role: ConsoleRole; kind: ConsoleKind; body: Record<string, unknown>; created_at: string }
 /** v3.22: an archived console session, its message range and carry-over note. */
-export interface ConsoleArchive { id: string; lane: Lane; session_id: string; reason: "idle" | "context" | "owner"; note: string | null; from_seq: number; to_seq: number; created_at: string }
+export interface ConsoleArchive { id: string; lane: Lane; terminal: number; session_id: string; reason: "idle" | "context" | "owner"; note: string | null; from_seq: number; to_seq: number; created_at: string }
 export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "context"; note?: string }
-export interface ConsoleMessagesQuery { after?: number; before?: number; limit?: number }
-export interface ConsolePending { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
-export interface ConsoleClaim { turn_id: string; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
+export interface ConsoleMessagesQuery { terminal?: number; after?: number; before?: number; limit?: number }
+export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
+/** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
+export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number })[] }
+export interface ConsoleClaim { turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
 /** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
 export interface ConsoleMessageInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; role?: "console" | "system"; id?: string }
 export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; stop: boolean }

@@ -127,4 +127,22 @@ describe("console archives (v3.22)", () => {
     expect(bad!.n).toBe(0);
     expect(((await (await personCall("GET", "/consoles/work/archives")).json()) as Archive[]).map((x) => x.id)).toEqual(["ra"]);
   });
+
+  it("v3.59 a terminal 2 reset archives terminal 2's range only; the lane list shows both terminals with their terminal", async () => {
+    await owner("t1 text");
+    await personCall("POST", "/consoles/work/terminals", {});
+    await personCall("POST", "/consoles/work/messages?terminal=2", { text: "t2 text" });
+    await owner("t1 later");
+    await env.DB.prepare("UPDATE consoles SET session_id = 'S' || terminal WHERE lane = 'work'").run();
+    await personCall("POST", "/consoles/work/reset?terminal=2", {});
+    await personCall("POST", "/consoles/work/reset", {});
+    const list = (await (await personCall("GET", "/consoles/work/archives")).json()) as (Archive & { terminal: number })[];
+    expect(list.map((x) => [x.session_id, x.terminal]).sort()).toEqual([["S1", 1], ["S2", 2]]);
+    const two = list.find((x) => x.terminal === 2)!;
+    const pm = (await (await personCall("GET", `/consoles/work/archives/${two.id}/messages`)).json()) as Msg[];
+    expect(pm.map((m) => m.body.text)).toEqual(["t2 text"]);
+    const one = list.find((x) => x.terminal === 1)!;
+    const m1 = (await (await personCall("GET", `/consoles/work/archives/${one.id}/messages`)).json()) as Msg[];
+    expect(m1.map((m) => m.body.text).filter((t) => t?.startsWith("t1"))).toEqual(["t1 text", "t1 later"]);
+  });
 });
