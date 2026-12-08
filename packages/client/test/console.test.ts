@@ -161,7 +161,7 @@ describe("console terminals (v3.58)", () => {
     const d = deviceClient({ baseUrl: "https://hub.example", deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
     await d.consoleClaim({ terminal: 2 });
     await d.consoleClaim();
-    expect(seen.slice(-2).map((s) => [s.path, s.body])).toEqual([["/v1/console/claim", { terminal: 2 }], ["/v1/console/claim", {}]]);
+    expect(seen.slice(-2).map((s) => [s.path, s.body])).toEqual([["/d/v1/console/claim", { terminal: 2 }], ["/d/v1/console/claim", {}]]);
   });
 });
 
