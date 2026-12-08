@@ -1,6 +1,7 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import type { Lane } from "../auth";
-import { iso } from "../time";
+import { loadSettings } from "../settings";
+import { iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
 import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
@@ -389,6 +390,89 @@ async function addChange(c: Ctx): Promise<Response> {
   return json(await full(c.env.DB, await head(c, p.id)), 201);
 }
 
+const SCHEDULE_COLS = "id, project_id, cadence, at_hhmm, weekday, title, prompt, next_run_at, ended_at, created_by, created_at, updated_at";
+interface ScheduleRow { id: string; project_id: string; cadence: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; next_run_at: string; ended_at: string | null }
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** The schedule fields of `b` over `base`: cadence daily (no weekday) or weekly (a weekday), at_hhmm Eastern, title, prompt. */
+function scheduleFields(b: Record<string, unknown>, base?: ScheduleRow) {
+  const cadence = b.cadence === undefined && base ? base.cadence : oneOf(b.cadence, "cadence", ["daily", "weekly"] as const);
+  const at = b.at_hhmm === undefined && base ? base.at_hhmm : b.at_hhmm;
+  if (typeof at !== "string" || !HHMM.test(at)) throw badBody("at_hhmm must be a time HH:MM (24 h, hub time zone)");
+  const weekday = cadence === "daily" ? null : b.weekday === undefined && base?.weekday ? base.weekday : oneOf(b.weekday, "weekday", WEEKDAYS);
+  if (cadence === "daily" && b.weekday !== undefined && b.weekday !== null) throw badBody("weekday is only for a weekly schedule");
+  return {
+    cadence, at_hhmm: at, weekday,
+    title: b.title === undefined && base ? base.title : reqStr(b.title, "title", 1000),
+    prompt: b.prompt === undefined && base ? base.prompt : reqStr(b.prompt, "prompt", 100_000),
+  };
+}
+
+const nextRun = async (c: Ctx, f: { at_hhmm: string; weekday: Weekday | null }) =>
+  iso(nextDaily(f.at_hhmm, c.now, (await loadSettings(c.env.DB)).timezone, f.weekday ?? undefined));
+
+/** The schedule `sid` of project `p`; 404 when unknown. */
+async function scheduleOf(c: Ctx, p: ProjectRow, sid: string): Promise<ScheduleRow> {
+  const s = await c.env.DB.prepare(`SELECT ${SCHEDULE_COLS} FROM project_schedules WHERE id = ? AND project_id = ?`).bind(sid, p.id).first<ScheduleRow>();
+  if (!s) throw notFound("no such schedule");
+  return s;
+}
+
+/** POST /projects/:id/schedules (v3.57): a repeating schedule that adds one change job to the project on each run. */
+export async function addSchedule(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt"]);
+  const f = scheduleFields(b);
+  const p = await head(c, c.params[0]);
+  if (p.state === "done" || p.state === "archived") throw badState(`a ${p.state} project takes no schedule`);
+  await assertHubRepos(c.env.DB, p.lane, [(JSON.parse(p.repos) as string[])[0]]);
+  const id = crypto.randomUUID();
+  const at = iso(c.now);
+  const next = await nextRun(c, f);
+  await write(c, p.id, "", [], "1", [], "project.change", { kind: "scope", text: `schedule ${id} added: ${f.cadence}${f.weekday ? ` ${f.weekday}` : ""} at ${f.at_hhmm}: ${f.title}` }, (token) => [
+    c.env.DB.prepare(
+      `INSERT INTO project_schedules (id, project_id, cadence, at_hhmm, weekday, title, prompt, next_run_at, created_by, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}`,
+    ).bind(id, p.id, f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, next, c.caller.actor, at, at, token),
+  ]);
+  return json(await scheduleOf(c, p, id), 201);
+}
+
+/** GET /projects/:id/schedules: the project's schedules, stopped ones too, oldest first. */
+export async function listSchedules(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const p = await head(c, c.params[0]);
+  const { results } = await c.env.DB.prepare(`SELECT ${SCHEDULE_COLS} FROM project_schedules WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all();
+  return json(results);
+}
+
+/** PATCH /projects/:id/schedules/:sid: new fields; the next run is worked out again. A stopped schedule is 409. */
+export async function patchSchedule(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt"]);
+  const p = await head(c, c.params[0]);
+  const s = await scheduleOf(c, p, c.params[1]);
+  const f = scheduleFields(b, s);
+  const ch: Change = { kind: "scope", text: `schedule ${s.id} changed: ${f.cadence}${f.weekday ? ` ${f.weekday}` : ""} at ${f.at_hhmm}: ${f.title}` };
+  const next = await nextRun(c, f);
+  const ok = await write(c, p.id, "", [], "EXISTS (SELECT 1 FROM project_schedules WHERE id = ? AND ended_at IS NULL)", [s.id], "project.change", ch, (token) => [
+    c.env.DB.prepare(`UPDATE project_schedules SET cadence = ?, at_hhmm = ?, weekday = ?, title = ?, prompt = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL AND ${PROJECT_TOKEN}`)
+      .bind(f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, next, iso(c.now), s.id, token),
+  ]);
+  if (!ok) throw badState("the schedule is stopped");
+  return json(await scheduleOf(c, p, s.id));
+}
+
+/** DELETE /projects/:id/schedules/:sid: stops the schedule (ended_at); it stays listed. Stopping a stopped one changes nothing. */
+export async function stopSchedule(c: Ctx): Promise<Response> {
+  const p = await head(c, c.params[0]);
+  const s = await scheduleOf(c, p, c.params[1]);
+  await write(c, p.id, "", [], "EXISTS (SELECT 1 FROM project_schedules WHERE id = ? AND ended_at IS NULL)", [s.id], "project.change", { kind: "scope", text: `schedule ${s.id} stopped` }, (token) => [
+    c.env.DB.prepare(`UPDATE project_schedules SET ended_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL AND ${PROJECT_TOKEN}`).bind(iso(c.now), iso(c.now), s.id, token),
+  ]);
+  return json(await scheduleOf(c, p, s.id));
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));
@@ -407,4 +491,8 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/jobs$/, bases: ["device", "person"], handler: createJob },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/changes$/, bases: ["device", "person"], handler: addChange },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: addSchedule },
+  { method: "GET", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: listSchedules },
+  { method: "PATCH", pattern: /^\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device", "person"], handler: patchSchedule },
+  { method: "DELETE", pattern: /^\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device", "person"], handler: stopSchedule },
 ];

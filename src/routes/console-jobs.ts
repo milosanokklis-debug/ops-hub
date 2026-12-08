@@ -8,7 +8,7 @@ import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { createProject, listProjects } from "./projects";
+import { addSchedule, createProject, listProjects, listSchedules, patchSchedule, stopSchedule } from "./projects";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { reschedule } from "./jobs/schedule";
@@ -63,4 +63,8 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },
   { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },
   { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(createProject) },
+  { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: anyJob(addSchedule) },
+  { method: "GET", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: anyJob(listSchedules) },
+  { method: "PATCH", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: anyJob(patchSchedule) },
+  { method: "DELETE", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: anyJob(stopSchedule) },
 ];
