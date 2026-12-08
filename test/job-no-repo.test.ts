@@ -120,3 +120,26 @@ describe("readers of a job without a repo (v3.51)", () => {
     expect(((await r.json()) as { repo: string | null }).repo).toBeNull();
   });
 });
+
+describe("v3.58 end to end: a hub job without a repo gets one from the Qualifier", () => {
+  it("draft -> qualifying -> no repo is 409 no_repo; outside hub_repos is 403; a hub repo makes it approvable and claimable", async () => {
+    const { d, id } = await qualifying("hub", { repo: undefined });
+    expect(await env.DB.prepare("SELECT repo, state FROM jobs WHERE id = ?").bind(id).first()).toEqual({ repo: "", state: "qualifying" });
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, QUALIFY)).status).toBe(200);
+    const noRepo = await personCall("POST", `/jobs/${id}/approve`, {});
+    expect(noRepo.status).toBe(409);
+    expect(((await noRepo.json()) as { error: string }).error).toBe("no_repo");
+    expect((await personCall("POST", `/jobs/${id}/reject`, { note: "pick a repo" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    const outside = await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: "someone/else" });
+    expect(outside.status).toBe(403);
+    expect(((await outside.json()) as { error: string }).error).toBe("not_hub_repo");
+    expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, repo: HUB_OK })).status).toBe(200);
+    const ok = await personCall("POST", `/jobs/${id}/approve`, {});
+    expect(ok.status).toBe(200);
+    expect((await ok.json()) as Job).toMatchObject({ state: "approved", repo: HUB_OK });
+    const claimed = await deviceCall(d, "POST", "/queue/claim", { stage: "approved" });
+    expect(claimed.status).toBe(200);
+    expect(((await claimed.json()) as Job).id).toBe(id);
+  });
+});

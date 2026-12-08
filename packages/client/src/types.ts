@@ -107,21 +107,21 @@ export interface Job {
   chat?: JobChatSummary;
   /** v3.32: the Qualifier's size estimate; null when it gave none. Absent from an older hub. */
   estimate?: Estimate | null;
-  /** v3.58: the Qualifier's infra estimate (work lane); null when none. Absent from an older hub. */
+  /** v3.59: the Qualifier's infra estimate (work lane); null when none. Absent from an older hub. */
   infra_estimate?: InfraEstimate | null;
-  /** v3.58: QA Kevin's final infra numbers at a PR head; null until he records them. Absent from an older hub. */
+  /** v3.59: QA Kevin's final infra numbers at a PR head; null until he records them. Absent from an older hub. */
   infra_review?: InfraReview | null;
 }
-/** v3.58: dollars a month, Grafana queries a day, active series, logs and traces GB a month, MB a month, ms at p95; each 0 to 1e9. */
+/** v3.59: dollars a month, Grafana queries a day, active series, logs and traces GB a month, MB a month, ms at p95; each 0 to 1e9. */
 export interface InfraNumbers { cost_usd_month: number; grafana_queries_day: number; grafana_active_series: number; grafana_logs_gb_month: number; grafana_traces_gb_month: number; storage_mb_month: number; latency_ms_p95: number }
-/** v3.58: one line each, 1 to 300 characters. */
+/** v3.59: one line each, 1 to 300 characters. */
 export interface InfraBasis { cost: string; grafana: string; storage: string; latency: string }
-/** v3.58: the three Grafana free-plan metrics. */
+/** v3.59: the three Grafana free-plan metrics. */
 export interface GrafanaUsage { active_series: number; logs_gb_month: number; traces_gb_month: number }
 export interface InfraCaps { cost_usd_month: number; grafana_free: GrafanaUsage; grafana_baseline: GrafanaUsage }
-/** v3.58: set by the hub: the owner's (infra-approve) or a task quote BigBossSteven found in the prompt or handoff. */
+/** v3.59: set by the hub: the owner's (infra-approve) or a task quote BigBossSteven found in the prompt or handoff. */
 export interface InfraApproval { by: string; source: "owner" | "task"; at: string; quote?: string }
-/** v3.58: on qualify without approval; grafana_others is the other work-lane jobs' Grafana total when it was made. */
+/** v3.59: on qualify without approval; grafana_others is the other work-lane jobs' Grafana total when it was made. */
 export interface InfraEstimateInput extends InfraNumbers { basis: InfraBasis; caps: InfraCaps; grafana_others?: GrafanaUsage }
 export interface InfraEstimate extends InfraEstimateInput { approval: InfraApproval | null }
 export interface InfraReviewInput { reviewer: string; sha: string; pr: string; final: InfraNumbers; basis: InfraBasis; agree: boolean; verdict: "PASS" | "FAIL"; grafana_others?: GrafanaUsage; approval?: { source: "task"; quote: string } | null }
@@ -154,7 +154,7 @@ export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only 
 export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate; /** v3.58 */ infra_estimate?: InfraEstimateInput }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate; /** v3.59 */ infra_estimate?: InfraEstimateInput }
 export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
 /** The holder raises its job to critical; lowering is refused. */
 export interface RaiseModeInput { mode: "critical"; reason: string }
@@ -436,10 +436,10 @@ export type ProjectState = "planning" | "active" | "paused" | "done" | "archived
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). */
-export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 1 to 10 owner/name, the first is the planning job's repo */ repos: string[]; idempotency_key: string }
+export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
-export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
+export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
 export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {

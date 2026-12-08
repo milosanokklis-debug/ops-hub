@@ -68,7 +68,7 @@ function taskCalls(send: Send) {
     },
     /** v3.32: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
-    /** v3.58: the work lane's combined Grafana free-plan numbers over live jobs with an infra estimate, without `exclude`. */
+    /** v3.59: the work lane's combined Grafana free-plan numbers over live jobs with an infra estimate, without `exclude`. */
     grafanaUsage: (exclude?: string) => send<GrafanaUsage & { jobs: number }>("GET", withQuery("/infra/grafana-usage", exclude ? { exclude } : undefined)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
@@ -180,7 +180,7 @@ export function deviceClient(o: DeviceClientOptions) {
     /** The holder raises its job's mode to critical (never lowers it); the reason goes in the progress log. */
     raiseMode: (id: string, p: RaiseModeInput) => send<Job>("POST", `/queue/${seg(id)}/mode`, p),
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
-    /** v3.58: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
+    /** v3.59: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
     putInfraReview: (id: string, r: InfraReviewInput) => send<Job>("PUT", `/jobs/${seg(id)}/infra-review`, r),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
@@ -229,7 +229,7 @@ export function deviceClient(o: DeviceClientOptions) {
         setDrive: (id: string, drive: Drive) => t<Job>("POST", `${job(id)}/drive`, { drive }),
         /** v3.25, owner turns only: lets a PLAN job merge. */
         allowMerge: (id: string, note?: string) => t<Job>("POST", `${job(id)}/allow-merge`, note === undefined ? {} : { note }),
-        /** v3.58, owner turns only: approves the job's infra cost (never Grafana). */
+        /** v3.59, owner turns only: approves the job's infra cost (never Grafana). */
         approveInfra: (id: string, note?: string) => t<Job>("POST", `${job(id)}/infra-approve`, note === undefined ? {} : { note }),
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
@@ -284,7 +284,7 @@ export function personClient(o: PersonClientOptions) {
     postJobChat: (id: string, text: string) => send<JobChatMessage>("POST", `/jobs/${seg(id)}/chat`, { text }),
     /** Lets a PLAN job merge; the listener merges it once CI is green. */
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
-    /** v3.58: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
+    /** v3.59: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
     // v3.16 lane console (a person drives both lanes)
     getConsole: (lane: Lane) => send<Console>("GET", `/consoles/${lane}`),

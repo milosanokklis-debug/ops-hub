@@ -31,7 +31,7 @@ export async function claim(c: Ctx): Promise<Response> {
     : stage === "audit"
       ? "j.state = 'approved' AND j.auditor IS NOT NULL"
       : stage === "approved"
-        ? `j.state = 'approved' AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
+        ? `j.state = 'approved' AND j.repo <> '' AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
         : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   // v3.31: a lane over its project usage cap skips counted project jobs; change jobs stay claimable.
   const skip = o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "";
@@ -128,7 +128,7 @@ export async function qualify(c: Ctx): Promise<Response> {
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.32: optional, so an older controller still qualifies; stored as JSON text, null when not given.
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
-  // v3.58: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
+  // v3.59: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
   const infra = keepApproval(b.infra_estimate === undefined ? null : JSON.stringify(infraEstimateBody(b.infra_estimate)));
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);

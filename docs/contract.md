@@ -56,7 +56,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0035. Shape unchanged; see v3.55 | v3.55 |
 | POST /commands; POST, GET /admin/sweeps; GET /admin/auditors; minute loop `auditors` | Commands carry `reason` (`scheduled`, `early`, `manual`), sweep reports `trigger`; an early sweep that freed nothing backs off; lane-sweep gets `stats.sweep`. Migration 0037. Old fields and bodies unchanged; see v3.56 | v3.56 |
 | POST /jobs, POST /console/jobs; PATCH /jobs/:id/schedule, /console/jobs/:id/schedule; GET /jobs?scheduled=1; job reads; POST, GET /projects/:id/schedules, PATCH, DELETE /projects/:id/schedules/:sid (and /console/projects/...) | Optional `start_at` or `after` holds a new v3 job as a draft until it is due; reads carry `scheduled`; repeating schedules on projects. Migration 0038. Bodies without the new fields unchanged; see v3.57 | v3.57 |
-| POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0039. Bodies without the new field unchanged; see v3.58 | v3.58 |
+| POST /projects, POST /console/projects; POST /projects/:id/jobs; queue claim `stage: approved`; minute loop `projects` (auto-approve) | `repos` is optional (or `[]`): the planning and change jobs have no repo and the Qualifier picks it; a job without a repo is never auto-approved nor claimed by a Builder. Bodies with repos unchanged; see v3.58 | v3.58 |
+| POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0039. Bodies without the new field unchanged; see v3.59 | v3.59 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1034,7 +1035,7 @@ Drive and merge permission:
 | POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
 | POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
-| POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.58); in an `event` turn 403 `forbidden` |
+| POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.59); in an `event` turn 403 `forbidden` |
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
@@ -1135,7 +1136,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 
 | Route | Notes |
 |---|---|
-| POST /projects | `{lane, title, proposal, repos, idempotency_key}` (no `drive`: 422). 201 with the project; a replay of the key 200 with the same project. In the same batch it creates the planning job: repo `repos[0]`, related_repos the next ones (at most 5), title `Plan project: <title>`, prompt the proposal plus a line `Project: <id>`, drive `plan`, project_role `plan`, idempotency_key `project:<id>:plan`. Events `project.created` and `job.created`; change `plan` "project created" |
+| POST /projects | `{lane, title, proposal, repos?, idempotency_key}` (no `drive`: 422). v3.58: `repos` may be omitted or `[]`; the project's `repos` is then `[]` and its jobs have no repo until the Qualifier sets one. 201 with the project; a replay of the key 200 with the same project. In the same batch it creates the planning job: repo `repos[0]` (none when empty), related_repos the next ones (at most 5), title `Plan project: <title>`, prompt the proposal plus a line `Project: <id>`, drive `plan`, project_role `plan`, idempotency_key `project:<id>:plan`. Events `project.created` and `job.created`; change `plan` "project created" |
 | GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, change_seq (v3.34), estimate, remaining (v3.37), sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
 | GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
@@ -1144,7 +1145,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
 | POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
-| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]`. 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit; never counts as an active section |
+| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit; never counts as an active section |
 | POST /projects/:id/changes | `{kind: note\|scope\|job, text, job_id?, section_key?}`: appends a change (the agents log Builder changes with it). 201 with the project; event `project.change` |
 
 Ordering loop (the hub timer, every minute, before notification delivery). For each `active` project:
@@ -1812,7 +1813,19 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `next_run_at` while not ended. No job state was added. A hub before v3.57 answers 422 `bad_body` to the new fields and
   404 to the new routes.
 
-## Contract v3.58: work-lane infra estimate, review and cost approval
+## Contract v3.58: projects and jobs without a repo
+
+- **Projects.** POST /projects and POST /console/projects take `repos` as optional (omitted or `[]`); the project's
+  `repos` is then `[]` and its planning job has no repo (`repo: null` in reads, `""` stored). POST /projects/:id/jobs
+  without `repo` on such a project makes a change job without a repo; `related_repos` then needs a `repo` (422).
+  Schedules of such a project make jobs without a repo. Every repo that is given is still checked against hub_repos on
+  the hub lane (403 `not_hub_repo`). PUT /projects/:id/sections still needs a repo per section.
+- **Never built without a repo.** The projects loop does not auto-approve a job without a repo, and the queue claim
+  `stage: approved` never hands one out (beside the v3.51 approve guard, 409 `no_repo`). The Qualifier sets the repo
+  with POST /queue/:id/qualify `repo`.
+- **Client 0.20.0.** `ProjectInput.repos` is optional.
+
+## Contract v3.59: work-lane infra estimate, review and cost approval
 
 - **Numbers.** `cost_usd_month` (dollars a month), `grafana_queries_day`, `grafana_active_series`,
   `grafana_logs_gb_month`, `grafana_traces_gb_month`, `storage_mb_month`, `latency_ms_p95`: each a number from 0 to
@@ -1838,5 +1851,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   cancelled, using `infra_review.final` when present, else the estimate. One row read per such job.
 - **Reads.** v3 job reads (not `fields=summary`) carry `infra_estimate` and `infra_review`, objects or null.
 - **Storage.** Migration 0039 adds `jobs.infra_estimate` and `jobs.infra_review` (JSON text, null) and the partial
-  index `jobs_infra`. A hub before v3.58 answers 422 `bad_body` (unknown field) to `infra_estimate` and 404 to the new
+  index `jobs_infra`. A hub before v3.59 answers 422 `bad_body` (unknown field) to `infra_estimate` and 404 to the new
   routes.
+- **Client 0.21.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
+  calls `grafanaUsage`, `putInfraReview`, `approveInfra` and `console.approveInfra`.

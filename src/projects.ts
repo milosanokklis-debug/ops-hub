@@ -134,7 +134,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
  * v3.40: a waiting section or change job in AUTO drive of an active AUTO project, with a valid agent, tier and mode
  * (as POST /jobs/:id/approve requires). Read on `jobs`; the project's current drive counts.
  */
-const AUTO_APPROVABLE = `flow = 'v3' AND state = 'awaiting_approval' AND project_role IN ('section', 'change') AND drive = 'auto'
+const AUTO_APPROVABLE = `flow = 'v3' AND state = 'awaiting_approval' AND project_role IN ('section', 'change') AND drive = 'auto' AND repo <> ''
   AND agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')
   AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto')`;
 

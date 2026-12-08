@@ -1,5 +1,5 @@
 /**
- * Contract v3.58: the work lane's infra estimate (the Qualifier's, on qualify), QA Kevin's final infra review, the
+ * Contract v3.59: the work lane's infra estimate (the Qualifier's, on qualify), QA Kevin's final infra review, the
  * owner's cost approval and the combined Grafana usage of the work lane. The hub stores and checks shapes; opsctl
  * decides what blocks a merge.
  */
