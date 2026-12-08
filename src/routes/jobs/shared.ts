@@ -31,14 +31,21 @@ const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id 
 /** v3.51: a job without a repo stores "" and reads as null. */
 export const REPO_COL = "NULLIF(repo, '') AS repo";
 const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, repo: REPO_COL };
-export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => READ_COLS[k] ?? k), CHAT_COLS].join(", ");
+/**
+ * v3.57: a scheduled job's schedule as JSON text (NULL for an unscheduled job), as a column of a query FROM jobs. due_at
+ * is start_at, or the after-job's done time plus the delay (NULL while that job is not done).
+ */
+const SCHED_COL = `CASE WHEN start_at IS NULL AND after_job_id IS NULL THEN NULL ELSE json_object('start_at', start_at, 'after_job_id', after_job_id,
+  'after_delay_min', after_delay_min, 'trigger_failed', json(CASE WHEN trigger_failed_at IS NULL THEN 'false' ELSE 'true' END), 'released_at', released_at,
+  'due_at', COALESCE(start_at, (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', t.updated_at, '+' || jobs.after_delay_min || ' minutes') FROM jobs t WHERE t.id = jobs.after_job_id AND t.state = 'done'))) END AS scheduled`;
+export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate"].map((k) => READ_COLS[k] ?? k), CHAT_COLS, SCHED_COL].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
 export const RUNNING = "('claimed', 'questions', 'running', 'building')";
 
-export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate", unknown> & { id: string; lane: string; flow: string; state: string; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
+export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate", unknown> & { id: string; lane: string; flow: string; state: string; scheduled?: string | null; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
 export interface FlagRow { id: string; job_id: string; kind: string; reason: string; set_by: string; set_at: string; cleared_at: string | null; cleared_by: string | null }
 export const FLAG_KINDS = ["stalled", "question", "helpmee", "devops", "usage"] as const;
@@ -89,7 +96,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -236,21 +243,30 @@ export async function jobHead(c: Ctx, id: string): Promise<Head> {
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
 }
+/**
+ * The statements of one guarded state change on v3 job `id`: `set` applies only while the job is in `from` and
+ * `guard` (SQL starting with " AND ", binds `gb`) holds; the update returns the id, and an event of `m` follows it.
+ */
+export function moveJob(db: D1Database, id: string, from: string, set: string, binds: unknown[], m: EventMeta, token: string, activityAt: string | null, guard = "", gb: unknown[] = []): D1PreparedStatement[] {
+  return [
+    db.prepare(
+      `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
+       WHERE id = ? AND flow = 'v3' AND state = ?${guard} RETURNING id`,
+    ).bind(...binds, m.at, token, activityAt, id, from, ...gb),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+  ];
+}
+
 /** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
 export async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
   const cur = await jobHead(c, id);
   if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
   const db = c.env.DB;
   const token = newToken();
-  const now = iso(c.now);
   // An audited (device self-approval) change also needs the job to still be the caller's own job of its lane.
   const own = audit && c.caller.deviceId ? " AND lane = ? AND created_by = ?" : "";
   const [upd] = await db.batch([
-    db.prepare(
-      `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND flow = 'v3' AND state = ?${own} RETURNING id`,
-    ).bind(...binds, now, token, activity(c), id, from, ...(own ? [c.caller.lane, c.caller.actor] : [])),
-    eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
+    ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), own, own ? [c.caller.lane, c.caller.actor] : []),
     ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
   ]);
   if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
@@ -320,6 +336,8 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+/** SQL on `jobs`: a valid agent, tier and mode, as approval needs. */
+export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')`;
 
 /** Contract v3.25: who drives a job: the owner with its Qualifier (plan) or the agents (auto). */
 export const DRIVES = ["plan", "auto"] as const;

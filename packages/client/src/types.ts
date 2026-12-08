@@ -45,6 +45,9 @@ export interface Flag { id: string; job_id: string; kind: FlagKind; reason: stri
 /** v3.8 */
 export interface ProgressEntry { id: string; job_id: string; at: string; actor: string; text: string; issue_url: string | null; pr_url: string | null; step: number | null; of: number | null }
 
+/** v3.57: a scheduled job's time or trigger (UTC ISO times). due_at is null while the after-job is not done. */
+export interface JobSchedule { start_at: string | null; after_job_id: string | null; after_delay_min: number | null; trigger_failed: boolean; released_at: string | null; due_at: string | null }
+
 export interface Job {
   id: string;
   lane: Lane;
@@ -98,6 +101,8 @@ export interface Job {
   auditor?: string | null;
   /** v3.49: the one target of an auditor's test run; null otherwise. Absent from an older hub. */
   test_target?: string | null;
+  /** v3.57: the job's schedule; null when it has none. Absent from an older hub. */
+  scheduled?: JobSchedule | null;
   /** v3.25: the chat's last seq, the owner messages its Qualifier has not read, and the seq it read up to. */
   chat?: JobChatSummary;
   /** v3.32: the Qualifier's size estimate; null when it gave none. Absent from an older hub. */

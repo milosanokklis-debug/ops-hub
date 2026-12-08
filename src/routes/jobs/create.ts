@@ -5,11 +5,12 @@ import { jsonBody, type Ctx } from "../../router";
 import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../validate";
 import { assertHubRepos } from "../../hub-repos";
 import { wrongLane } from "../tasks";
+import { scheduleBody } from "./schedule";
 import { activity, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive"]);
+  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "start_at", "after", "repeat"]);
   const drive = b.drive === undefined ? "auto" : oneOf(b.drive, "drive", DRIVES);
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
@@ -32,14 +33,16 @@ export async function create(c: Ctx): Promise<Response> {
     if (j.lane !== c.caller.lane) throw wrongLane();
   }
   await assertHubRepos(c.env.DB, j.lane, [j.repo, ...(relatedList ?? [])].filter(Boolean));
+  const sched = await scheduleBody(c, b, j.lane);
+  if (sched && flow !== "v3") throw new HttpError(422, "bad_body", "start_at and after are for v3 jobs");
   const db = c.env.DB;
   const at = iso(c.now);
   const token = newToken();
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
   ]);
