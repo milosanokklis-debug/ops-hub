@@ -29,8 +29,8 @@ describe("v3.27 project create, list and get", () => {
     expect(p.changes).toEqual([expect.objectContaining({ kind: "plan", text: "project created" })]);
   });
 
-  it("step 2: a body with drive, an unknown key or no repos is 422", async () => {
-    for (const bad of [body({ drive: "auto" }), body({ drive: "plan" }), body({ nope: 1 }), body({ repos: [] }), body({ repos: "o/r" })])
+  it("step 2: a body with drive, an unknown key or a bad repos is 422", async () => {
+    for (const bad of [body({ drive: "auto" }), body({ drive: "plan" }), body({ nope: 1 }), body({ repos: "o/r" })])
       expect(await errorOf(await personCall("POST", "/projects", bad))).toBe("bad_body");
   });
 
@@ -392,5 +392,47 @@ describe("v3.39 POST /projects/:id/sections/start", () => {
     expect(got.changes.filter((c) => c.text.includes("marked to start"))).toHaveLength(0);
     await env.DB.prepare("UPDATE projects SET state = 'done' WHERE id = ?").bind(p.id).run();
     expect((await start(p.id, { keys: ["a"] })).status).toBe(409);
+  });
+});
+
+describe("v3.58 a project without a repo: the Qualifier picks it", () => {
+  const HUB_OK = "milosanokklis-debug/ops-hub";
+  const hubBody = (extra: Record<string, unknown>) => {
+    const b: Record<string, unknown> = body({ lane: "hub", ...extra });
+    for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
+    return b;
+  };
+
+  it.each([["no repos", undefined], ["repos: []", []]])("hub lane, %s: 201 with repos [] and a planning job without a repo", async (_n, repos) => {
+    const r = await personCall("POST", "/projects", hubBody({ repos }));
+    expect(r.status, await r.clone().text()).toBe(201);
+    const p = (await r.json()) as Project;
+    expect(p.repos).toEqual([]);
+    const job = (await (await personCall("GET", `/jobs/${p.jobs[0].id}`)).json()) as { repo: string | null; related_repos: string[]; project_role: string };
+    expect(job).toMatchObject({ repo: null, related_repos: [], project_role: "plan" });
+  });
+
+  it("a change job of that project without a repo is 201 with no repo; a given hub repo is kept", async () => {
+    const p = (await (await personCall("POST", "/projects", hubBody({ repos: undefined }))).json()) as Project;
+    const r = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Fix", prompt: "Fix it", idempotency_key: `c-${p.id}` });
+    expect(r.status, await r.clone().text()).toBe(201);
+    expect(((await r.json()) as { repo: string | null }).repo).toBeNull();
+    const withRepo = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Fix", prompt: "Fix it", repo: HUB_OK, idempotency_key: `c2-${p.id}` });
+    expect(((await withRepo.json()) as { repo: string | null }).repo).toBe(HUB_OK);
+  });
+
+  it("a schedule on that project is accepted", async () => {
+    const p = (await (await personCall("POST", "/projects", hubBody({ repos: undefined }))).json()) as Project;
+    const r = await personCall("POST", `/projects/${p.id}/schedules`, { cadence: "daily", at_hhmm: "09:00", title: "Daily", prompt: "Do it" });
+    expect(r.status, await r.clone().text()).toBe(201);
+  });
+
+  it("hub lane: a repo outside hub_repos is still 403 not_hub_repo", async () => {
+    const r = await personCall("POST", "/projects", hubBody({ repos: ["someone/else"] }));
+    expect(r.status).toBe(403);
+    expect(await errorOf(r)).toBe("not_hub_repo");
+    const p = (await (await personCall("POST", "/projects", hubBody({ repos: undefined }))).json()) as Project;
+    const c = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Fix", prompt: "Fix it", repo: "someone/else", idempotency_key: `c3-${p.id}` });
+    expect(await errorOf(c)).toBe("not_hub_repo");
   });
 });
