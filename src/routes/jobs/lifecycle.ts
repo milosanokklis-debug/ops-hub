@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, AGENT_SQL, auditRow, badState, CLOSED_ANSWER, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, transition } from "./shared";
+import { activity, auditRow, BUILD_SET, badState, CLOSED_ANSWER, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -34,7 +34,7 @@ export async function approve(c: Ctx): Promise<Response> {
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
   const audit = await selfDecision(c, c.params[0], "approved", null);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
-  const row = await c.env.DB.prepare(`SELECT state, drive, repo, agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical') AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; repo: string; ok: number | null }>();
+  const row = await c.env.DB.prepare(`SELECT state, drive, repo, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; repo: string; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
   if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
   if (row?.state === "awaiting_approval" && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");

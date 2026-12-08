@@ -114,6 +114,12 @@
       ]
     },
     {
+      "name": "loop:scheduled",
+      "runs_per_day": 288,
+      "max_rows_read": 4,
+      "note": "v3.57 every 5 minutes: held jobs due by time through jobs_held_at, held jobs waiting on another job through jobs_held_after (each trigger by primary key), and due project schedules through project_schedules_due; normally 0-2 rows a run, about 580 rows a day"
+    },
+    {
       "name": "loop:afterfix",
       "runs_per_day": 288,
       "max_rows_read": 2,
@@ -147,7 +153,8 @@
       "name": "GET /d/v1/jobs?open=1",
       "runs_per_day": 864,
       "max_rows_read": 668,
-      "note": "3 listeners, full list at least every 300 s (more often only after a change)"
+      "note": "3 listeners, full list at least every 300 s (more often only after a change) v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "POST /d/v1/heartbeat",
@@ -159,8 +166,9 @@
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
       "max_rows_read": 34593,
-      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
+      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
       "allow_scan": [
+        "correlated:jobs",
         "correlated:job_progress",
         "scan:jobs"
       ]
@@ -249,7 +257,8 @@
       "name": "GET /v1/jobs?open=1",
       "runs_per_day": 0,
       "max_rows_read": 2103,
-      "note": "no current caller polls it; kept so a new poller shows up here"
+      "note": "no current caller polls it; kept so a new poller shows up here v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "GET /v1/jobs?fields=summary&limit=200",
@@ -276,7 +285,8 @@
       "name": "GET /v1/jobs/job-100",
       "runs_per_day": 3840,
       "max_rows_read": 23,
-      "note": "planner, 8 visible hours a day: a Work Mode job pane every 10 s plus the jobs page job view every 30 s"
+      "note": "planner, 8 visible hours a day: a Work Mode job pane every 10 s plus the jobs page job view every 30 s v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "GET /v1/jobs/job-100/chat?after=0",
@@ -288,8 +298,9 @@
       "name": "GET /v1/jobs?updated_since={recent}",
       "runs_per_day": 200,
       "max_rows_read": 50,
-      "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day) correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44).",
+      "note": "planner Work Mode, 8 visible hours a day: between full reads, the jobs changed since the newest time seen (minus a 60 s overlap), after each hub change (about 200 a day) correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
       "allow_scan": [
+        "correlated:jobs",
         "correlated:job_progress"
       ]
     }

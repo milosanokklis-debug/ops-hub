@@ -55,6 +55,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | PATCH /admin/auditors/:key `run_now`; GET /admin/auditors; POST /commands `kind: sweep` | `run_now` on an auditor that cannot start is 409 `bad_state` whose detail starts with the reason; auditors carry `last_skip_reason` and `last_skip_at`. Migration 0034. Other patches and bodies unchanged; see v3.54 | v3.54 |
 | GET /admin/health | `metrics_history` points are hourly (`at` the hour start; averages, min of `disk_free_gb`), read from a rollup. Migration 0035. Shape unchanged; see v3.55 | v3.55 |
 | POST /commands; POST, GET /admin/sweeps; GET /admin/auditors; minute loop `auditors` | Commands carry `reason` (`scheduled`, `early`, `manual`), sweep reports `trigger`; an early sweep that freed nothing backs off; lane-sweep gets `stats.sweep`. Migration 0037. Old fields and bodies unchanged; see v3.56 | v3.56 |
+| POST /jobs, POST /console/jobs; PATCH /jobs/:id/schedule, /console/jobs/:id/schedule; GET /jobs?scheduled=1; job reads; POST, GET /projects/:id/schedules, PATCH, DELETE /projects/:id/schedules/:sid (and /console/projects/...) | Optional `start_at` or `after` holds a new v3 job as a draft until it is due; reads carry `scheduled`; repeating schedules on projects. Migration 0038. Bodies without the new fields unchanged; see v3.57 | v3.57 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -813,11 +814,16 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
 | POST /console/jobs/:id/cancel | yes | {note?} | As POST /jobs/:id/cancel |
 | POST /console/jobs/:id/retry | yes | {note?} | As POST /jobs/:id/retry (v3.48) |
+| PATCH /console/jobs/:id/schedule | yes | {start_at} or {after} | As PATCH /jobs/:id/schedule (v3.57) |
 | POST /console/jobs/:id/flags | yes | {kind, reason} | As POST /jobs/:id/flags |
 | POST /console/jobs/:id/flags/:kind/clear | yes | {} | Clears any flag kind, `helpmee` included |
 | POST /console/jobs/:id/questions/:qid/answer | yes | {answer} | Answers any open question of the job (`owner` or `steven`, v1 or v3), with the effects of a person's answer (v3.5). A question of another job is 404 |
 | GET /console/projects?state= | yes | | As GET /projects: only the console's lane (`?lane=` of the other lane: 403 `wrong_lane`) |
 | POST /console/projects | yes | ProjectInput | As POST /projects: a project in PLAN drive with its planning job, `created_by` `console:<lane>` (another lane: 403 `wrong_lane`) |
+| POST /console/projects/:id/schedules | yes | ScheduleInput | As POST /projects/:id/schedules (v3.57) |
+| GET /console/projects/:id/schedules | yes | | As GET /projects/:id/schedules (v3.57) |
+| PATCH /console/projects/:id/schedules/:sid | yes | partial ScheduleInput | As PATCH /projects/:id/schedules/:sid (v3.57) |
+| DELETE /console/projects/:id/schedules/:sid | yes | | As DELETE /projects/:id/schedules/:sid (v3.57) |
 
 Turn token:
 - The hub issues it on claim: 32 random bytes, base64url. It stores only a SHA-256 of it. It is bound to the lane,
@@ -1752,3 +1758,54 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `freed_mb` are sums, and mem and swap come from the latest report. Null with no such sweep, and on every other
   auditor. `cost_usd` is unchanged (lane-sweep uses no model, so it stays 0).
 - **Storage.** Migration 0037 adds `commands.reason` and `sweeps.trigger` (TEXT, null) and indexes `sweeps (created_at)`.
+
+## Contract v3.57: scheduled jobs
+
+- **Times.** Every time is in the hub `timezone` setting (default `America/New_York`, so it follows DST) and is stored
+  and returned as UTC ISO. A `start_at` may be `HH:MM` (the next time that clock time comes round), `YYYY-MM-DDTHH:MM`
+  (local) or an ISO time with a zone. A time the clocks skip (spring forward) moves forward by the gap; one that comes
+  twice is the earlier. Text that is no such time, or a time not in the future, is 400 `bad_time`.
+- **Create held.** POST /jobs and POST /console/jobs take, for a v3 job, either `start_at` or `after` (`{job_id,
+  delay_min}`; `delay_min` 0 to 43200, default 0; the job must exist, 404, and be of the new job's lane, 403
+  `wrong_lane`). Both together, or either on a v1 job, is 422 `bad_body`. Any `repeat` is 400 `bad_body`: ordinary jobs
+  are one-shot, repeats exist only on projects. The lane rules (`wrong_lane`, `not_hub_repo`) run first, unchanged.
+  The job is stored as a `draft` with the schedule: a **held job** is a `draft` with `start_at` or `after_job_id` set
+  and `released_at` null. The listener never claims a draft, so a held job gets no Qualifier or Builder early, and no
+  Builder slot is reserved.
+- **Reads.** Every v3 job read (GET /jobs, GET /jobs/:id and the console reads; not `fields=summary`) carries
+  `scheduled`: null for an unscheduled job, else `{start_at, after_job_id, after_delay_min, trigger_failed, released_at,
+  due_at}`. `due_at` is `start_at`, or the after-job's last update once it is `done` plus the delay (null until then).
+  `trigger_failed` is true once the loop sees the after-job ended `failed`, `dead` or `cancelled`. GET /jobs?scheduled=1 (and
+  GET /console/jobs?scheduled=1) lists only held jobs.
+- **PATCH /jobs/:id/schedule** (device of the lane or person) and **PATCH /console/jobs/:id/schedule** take `{start_at}`
+  or `{after}` as at create, replace the job's time or trigger, clear `trigger_failed` and log a progress entry. On a job
+  that is no longer a draft or was already released it is 409 `bad_state`. Cancel is the existing cancel route; a
+  cancelled held job is simply cancelled. Submitting a held job by hand (POST /jobs/:id/submit) starts it now.
+- **Release.** Every 5 minutes the hub loop `scheduled` releases each held job whose `start_at` has passed, or whose
+  after-job has been `done` for `after_delay_min` minutes: to `qualifying` with a `job.submitted` event, as submit does,
+  or to `approved` (`job.approved`, attempts 0) when its handoff, agent, tier, mode and repo are already set and its
+  drive is AUTO. `released_at` is set; the update holds only while the job is still a held draft, so a job is released
+  once. Release is at most 5 minutes after the due time.
+- **Trigger failed.** When the after-job ends `failed`, `dead` or `cancelled`, the waiting job stays held, gets
+  `trigger_failed` (column `trigger_failed_at`), and the owner gets one `warning` notification (dedupe key
+  `sched_trigger:<job id>:<after-job id>`). It is never released by itself: reschedule or cancel it.
+- **Project schedules.** POST /projects/:id/schedules (ScheduleInput `{cadence: "daily" | "weekly", at_hhmm: "HH:MM",
+  weekday?: "mon" ... "sun", title, prompt}`; `weekday` only and always with `weekly`) adds a repeating schedule to a
+  project that is not `done` or `archived` (409 `bad_state` otherwise); 201 with the schedule `{id, project_id, cadence,
+  at_hhmm, weekday, title, prompt, next_run_at, ended_at, created_by, created_at, updated_at}`.
+  GET /projects/:id/schedules lists them (stopped ones too). PATCH /projects/:id/schedules/:sid changes any field and works
+  out `next_run_at` again (409 `bad_state` when stopped). DELETE /projects/:id/schedules/:sid stops it (`ended_at`).
+  The same callers as the other project routes (a lane device, such as the project's planning job, and a person) may use
+  them; the console uses /console/projects/:id/schedules and /console/projects/:id/schedules/:sid. Each change is in the
+  project's change log.
+- **Project runs.** The `scheduled` loop runs each schedule whose `next_run_at` has passed: one `project_role` `change`
+  job in `qualifying` in the project's lane and drive, on the project's first repo, under the idempotency key
+  `sched:<schedule id>:<run>` (`<run>` the `next_run_at` it ran for), so a run makes at most one job; a change log entry;
+  then `next_run_at` moves to the next matching time after now (missed runs are not caught up). The lane rules apply at
+  each run: a repo `not_hub_repo` refuses makes no job that run. Only an `active` project gets jobs: while it is
+  `planning` or `paused` a run makes no job and moves on. A schedule of a `done` or `archived` project is ended
+  instead of run.
+- **Storage.** Migration 0038 adds `jobs.start_at`, `after_job_id`, `after_delay_min`, `released_at` and
+  `trigger_failed_at` (null) with partial indexes on held drafts, and the table `project_schedules`, indexed on
+  `next_run_at` while not ended. No job state was added. A hub before v3.57 answers 422 `bad_body` to the new fields and
+  404 to the new routes.

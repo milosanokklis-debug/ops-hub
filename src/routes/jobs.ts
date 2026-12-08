@@ -5,6 +5,7 @@ import { list } from "./jobs/list";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
 import { ask, answer } from "./jobs/questions";
+import { reschedule } from "./jobs/schedule";
 
 export { LEASE_MS, MAX_ATTEMPTS, JOB_DATA, FLAG_KINDS, STATES, setFlag, clearFlag, badState, forbidden, CLOSED_ANSWER, closeQuestions, oneJob, jobHead } from "./jobs/shared";
 
@@ -18,6 +19,7 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["device", "person"], handler: reject },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/retry$/, bases: ["device", "person"], handler: retry },
+  { method: "PATCH", pattern: /^\/jobs\/([^/]+)\/schedule$/, bases: ["device", "person"], handler: reschedule },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/drive$/, bases: ["person"], handler: setDrive },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/allow-merge$/, bases: ["person"], handler: allowMerge },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
