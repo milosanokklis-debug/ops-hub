@@ -1,13 +1,13 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-// Its own file: MIG_DB is shared by the tests of one file, and this one needs a database at 0037.
-describe("migration 0038 (console terminals)", () => {
+// Its own file: MIG_DB is shared by the tests of one file, and this one needs a database at 0038.
+describe("migration 0039 (console terminals)", () => {
   it("keeps the hub console as terminal 1 with its session, messages and archives; events wake terminal 1 only", async () => {
     const mig = env.MIG_DB;
     const all = env.TEST_MIGRATIONS;
-    expect(all.map((m) => m.name)).toContain("0038_console_terminals.sql");
-    await applyD1Migrations(mig, all.filter((m) => m.name < "0038"));
+    expect(all.map((m) => m.name)).toContain("0039_console_terminals.sql");
+    await applyD1Migrations(mig, all.filter((m) => m.name < "0039"));
     const at = "2026-12-01T10:00:00.000Z";
     await mig.batch([
       mig.prepare(`UPDATE consoles SET session_id = 's1', consumed_seq = 5, resets = 2, state = 'running', turn_id = 't1', turn_token_hash = 'h',
