@@ -27,7 +27,7 @@ beforeEach(() => db.prepare("UPDATE jobs SET released_at = '2000-01-01T00:00:00.
 describe("scheduled loop (step 3)", () => {
   it("releases a held job due a minute ago to qualifying exactly once, and leaves one not yet due", async () => {
     const due = await held({ start_at: iso(T - 60_000) });
-    const later = await held({ start_at: iso(T + 60_000) });
+    const later = await held({ start_at: iso(T + 10 * 60_000) });
     await scheduledLoop(db, T);
     await scheduledLoop(db, T + 5 * 60_000 - 1);
     expect(await job(due)).toMatchObject({ state: "qualifying", released_at: iso(T) });
