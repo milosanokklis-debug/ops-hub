@@ -44,6 +44,9 @@ FROM consoles ORDER BY rowid;
 DROP TABLE consoles;
 ALTER TABLE consoles_new RENAME TO consoles;
 
+-- Closed terminals stay as rows (their ids are never reused); the every-2-s pending poll reads only the open ones.
+CREATE INDEX consoles_open ON consoles (lane, terminal) WHERE closed_at IS NULL;
+
 ALTER TABLE console_messages ADD COLUMN terminal INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX console_messages_terminal ON console_messages (lane, terminal, seq);
 ALTER TABLE console_archives ADD COLUMN terminal INTEGER NOT NULL DEFAULT 1;
