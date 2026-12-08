@@ -43,7 +43,6 @@ SELECT lane, 1, state, session_id, reset_at, resets, status, consumed_seq, owner
 FROM consoles ORDER BY rowid;
 DROP TABLE consoles;
 ALTER TABLE consoles_new RENAME TO consoles;
-CREATE INDEX consoles_turn_token ON consoles (turn_token_hash);
 
 ALTER TABLE console_messages ADD COLUMN terminal INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX console_messages_terminal ON console_messages (lane, terminal, seq);

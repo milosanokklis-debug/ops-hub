@@ -12,21 +12,41 @@ export const QUIET_MS = 20_000;
 export const MAX_WAIT_MS = 120_000;
 /** Without an urgent event, waiting events are due once the oldest is this old. */
 export const BATCH_MS = 15 * 60_000;
+/** v3.58: open terminals per lane, terminal 1 included. */
+export const MAX_TERMINALS = 3;
 
 export interface ConsoleRow {
-  lane: Lane; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
+  lane: Lane; terminal: number; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
   consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
 }
 
-export const loadConsole = (db: D1Database, lane: string) =>
-  db.prepare("SELECT * FROM consoles WHERE lane = ?").bind(lane).first<ConsoleRow>() as Promise<ConsoleRow>;
+/** SQL: the highest message seq of a consoles row's terminal. */
+const LAST_SEQ = "(SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal)";
 
-/** The console row with its lane's highest message seq, in one read. */
-export const loadConsoleWithSeq = (db: D1Database, lane: string) =>
-  db.prepare("SELECT *, (SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane) AS last_seq FROM consoles WHERE lane = ?")
-    .bind(lane).first<ConsoleRow & { last_seq: number }>() as Promise<ConsoleRow & { last_seq: number }>;
+/** The open console row of a lane's terminal; 404 when there is none. */
+export async function loadConsole(db: D1Database, lane: string, terminal: number): Promise<ConsoleRow> {
+  const r = await db.prepare("SELECT * FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(lane, terminal).first<ConsoleRow>();
+  if (!r) throw notFound(`no open terminal ${terminal}`);
+  return r;
+}
+
+/** The open console row with its terminal's highest message seq, in one read; 404 when there is none. */
+export async function loadConsoleWithSeq(db: D1Database, lane: string, terminal: number): Promise<ConsoleRow & { last_seq: number }> {
+  const r = await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL`)
+    .bind(lane, terminal).first<ConsoleRow & { last_seq: number }>();
+  if (!r) throw notFound(`no open terminal ${terminal}`);
+  return r;
+}
+
+/** Every open terminal of the lane with its last seq, terminal 1 first. */
+export const openTerminals = async (db: D1Database, lane: string) =>
+  (await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal`)
+    .bind(lane).all<ConsoleRow & { last_seq: number }>()).results;
+
+/** The ?terminal query param: 1 when absent. */
+export const terminalParam = (q: Record<string, string>) => seqParam(q.terminal, "terminal", 1, 1_000_000) ?? 1;
 
 /** A turn is held while it has an id and has not expired. */
 export const held = (r: ConsoleRow, now: number) => !!r.turn_id && !!r.turn_expires_at && Date.parse(r.turn_expires_at) > now;
@@ -55,6 +75,8 @@ export function stateOf(r: ConsoleRow, now: number): string {
 export function view(r: ConsoleRow, now: number, lastSeq: number) {
   return {
     lane: r.lane,
+    terminal: r.terminal,
+    name: r.name ?? `Terminal ${r.terminal}`,
     state: stateOf(r, now),
     session_id: r.session_id,
     reset_at: r.reset_at,
@@ -65,22 +87,22 @@ export function view(r: ConsoleRow, now: number, lastSeq: number) {
   };
 }
 
-export async function consoleView(db: D1Database, lane: string, now: number) {
-  const r = await loadConsoleWithSeq(db, lane);
+export async function consoleView(db: D1Database, lane: string, terminal: number, now: number) {
+  const r = await loadConsoleWithSeq(db, lane, terminal);
   return view(r, now, r.last_seq);
 }
 
-export interface MessageRow { seq: number; lane: string; role: string; kind: string; body: string; created_at: string }
-export const MSG_COLS = "seq, lane, role, kind, body, created_at";
+export interface MessageRow { seq: number; lane: string; terminal: number; role: string; kind: string; body: string; created_at: string }
+export const MSG_COLS = "seq, lane, terminal, role, kind, body, created_at";
 export const shapeMessage = (m: MessageRow) => ({ ...m, body: JSON.parse(m.body) as Record<string, unknown> });
 
-/** A hub note in the lane's console. */
-export const systemMessage = (db: D1Database, lane: string, text: string, now: number) =>
-  db.prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES (?, 'system', 'text', ?, ?)")
-    .bind(lane, JSON.stringify({ text }), iso(now));
+/** A hub note in a terminal of the lane's console. */
+export const systemMessage = (db: D1Database, lane: string, terminal: number, text: string, now: number) =>
+  db.prepare("INSERT INTO console_messages (lane, terminal, role, kind, body, created_at) VALUES (?, ?, 'system', 'text', ?, ?)")
+    .bind(lane, terminal, JSON.stringify({ text }), iso(now));
 
-/** SQL SET list that marks every message of the lane so far as handed out (claim) or dropped (stop). */
-export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane),
+/** SQL SET list that marks every message of the terminal so far as handed out (claim) or dropped (stop). */
+export const CONSUME_ALL = `consumed_seq = (SELECT COALESCE(MAX(seq), consumed_seq) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal),
   owner_waiting_at = NULL, first_event_at = NULL, last_event_at = NULL, events_waiting = 0, urgent_waiting_at = NULL`;
 
 /** An integer query param from min to max, or null when absent. */
@@ -92,8 +114,16 @@ export function seqParam(v: string | undefined, name: string, min: number, max: 
 }
 
 /** v3.22 archives. SQL for a new archive's from_seq, inside a SELECT ... FROM consoles: the previous to_seq + 1, or 1. */
-export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane), 0) + 1";
-export const ARCHIVE_COLS = "id, lane, session_id, reason, note, from_seq, to_seq, created_at";
+export const ARCHIVE_FROM = "COALESCE((SELECT MAX(to_seq) FROM console_archives WHERE lane = consoles.lane AND terminal = consoles.terminal), 0) + 1";
+export const ARCHIVE_COLS = "id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at";
+
+/** v3.58: archive the terminal's session up to its last message (person reset and close); none without a session. */
+export const archiveSession = (db: D1Database, lane: string, terminal: number, note: string | null, now: number) =>
+  db.prepare(
+    `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
+     SELECT ?, lane, terminal, session_id, 'owner', ?, ${ARCHIVE_FROM}, ${LAST_SEQ}, ?
+     FROM consoles WHERE lane = ? AND terminal = ? AND session_id IS NOT NULL AND ${ARCHIVE_FROM} <= ${LAST_SEQ}`,
+  ).bind(crypto.randomUUID(), note, iso(now), lane, terminal);
 
 export const listArchives = async (db: D1Database, lane: string) =>
   (await db.prepare(`SELECT ${ARCHIVE_COLS} FROM console_archives WHERE lane = ? ORDER BY created_at DESC, to_seq DESC LIMIT 50`).bind(lane).all()).results;
@@ -104,10 +134,11 @@ export async function archiveMessages(c: Ctx, lane: string, id: string) {
   onlyKeys(q, ["limit"]);
   const limit = seqParam(q.limit, "limit", 1, 500) ?? 200;
   const db = c.env.DB;
-  const a = await db.prepare("SELECT from_seq, to_seq FROM console_archives WHERE id = ? AND lane = ?").bind(id, lane).first<{ from_seq: number; to_seq: number }>();
+  const a = await db.prepare("SELECT terminal, from_seq, to_seq FROM console_archives WHERE id = ? AND lane = ?").bind(id, lane)
+    .first<{ terminal: number; from_seq: number; to_seq: number }>();
   if (!a) throw notFound("no such archive");
   const { results } = await db.prepare(
-    `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND seq BETWEEN ? AND ? AND role IN ('owner', 'console') AND kind = 'text' ORDER BY seq LIMIT ?`,
-  ).bind(lane, a.from_seq, a.to_seq, limit).all<MessageRow>();
+    `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND terminal = ? AND seq BETWEEN ? AND ? AND role IN ('owner', 'console') AND kind = 'text' ORDER BY seq LIMIT ?`,
+  ).bind(lane, a.terminal, a.from_seq, a.to_seq, limit).all<MessageRow>();
   return results.map(shapeMessage);
 }
