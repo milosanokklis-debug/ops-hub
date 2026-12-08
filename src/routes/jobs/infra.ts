@@ -151,3 +151,20 @@ export async function approveInfra(c: Ctx): Promise<Response> {
   if (upd.results.length === 0) throw new HttpError(409, "bad_state", "only a job with an infra estimate, from qualifying until done, takes a cost approval");
   return json(await oneJob(db, id));
 }
+
+const usageOf = (k: (typeof GRAFANA_KEYS)[number]) =>
+  `COALESCE(SUM(COALESCE(json_extract(infra_review, '$.final.grafana_${k}'), json_extract(infra_estimate, '$.grafana_${k}'))), 0) AS ${k}`;
+
+/**
+ * GET /infra/grafana-usage?exclude=<job id>: the Grafana free-plan metrics summed over the work lane's jobs with an
+ * infra estimate that are not cancelled (Kevin's final numbers when present, else the estimate), and how many jobs.
+ * Reads one row per such job, through jobs_infra.
+ */
+export async function grafanaUsage(c: Ctx): Promise<Response> {
+  const exclude = str(c.url.searchParams.get("exclude") ?? undefined, "exclude", { optional: true, max: 100 }) ?? null;
+  const r = await c.env.DB.prepare(
+    `SELECT ${GRAFANA_KEYS.map(usageOf).join(", ")}, COUNT(*) AS jobs FROM jobs
+     WHERE lane = 'work' AND infra_estimate IS NOT NULL AND NOT (state = 'failed' AND note LIKE 'cancelled%') AND id IS NOT ?`,
+  ).bind(exclude).first();
+  return json(r);
+}

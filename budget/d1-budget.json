@@ -157,6 +157,12 @@
       "allow_scan": ["correlated:jobs"]
     },
     {
+      "name": "GET /d/v1/infra/grafana-usage",
+      "runs_per_day": 50,
+      "max_rows_read": 500,
+      "note": "v3.58: once per work-lane qualify, QA Kevin review and done (a few to a few dozen a day); one row per work-lane job with an infra estimate, through jobs_infra. shortcut: grows by every work-lane job kept; past about 500 such jobs, sum only open jobs plus a stored done total"
+    },
+    {
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,

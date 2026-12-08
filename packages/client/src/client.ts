@@ -1,7 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
   ClaimStage,
-  Estimate, JobHistoryFilter, InfraReviewInput,
+  Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
@@ -68,6 +68,8 @@ function taskCalls(send: Send) {
     },
     /** v3.32: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
+    /** v3.58: the work lane's combined Grafana free-plan numbers over live jobs with an infra estimate, without `exclude`. */
+    grafanaUsage: (exclude?: string) => send<GrafanaUsage & { jobs: number }>("GET", withQuery("/infra/grafana-usage", exclude ? { exclude } : undefined)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
     getJob: (id: string) => send<Job>("GET", `/jobs/${seg(id)}`),
     // v3: jobs (both bases)
