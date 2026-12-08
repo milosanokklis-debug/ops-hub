@@ -427,6 +427,15 @@ describe("v3.58 a project without a repo: the Qualifier picks it", () => {
     expect(r.status, await r.clone().text()).toBe(201);
   });
 
+  it("a change job with related_repos and no repo is 422 bad_body and makes no job", async () => {
+    const p = (await (await personCall("POST", "/projects", hubBody({ repos: undefined }))).json()) as Project;
+    const r = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Fix", prompt: "Fix it", related_repos: [HUB_OK], idempotency_key: `c4-${p.id}` });
+    expect(r.status).toBe(422);
+    expect(await errorOf(r)).toBe("bad_body");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE project_id = ? AND project_role = 'change'").bind(p.id).first<{ n: number }>();
+    expect(n!.n).toBe(0);
+  });
+
   it("hub lane: a repo outside hub_repos is still 403 not_hub_repo", async () => {
     const r = await personCall("POST", "/projects", hubBody({ repos: ["someone/else"] }));
     expect(r.status).toBe(403);
