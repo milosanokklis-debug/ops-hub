@@ -1,7 +1,7 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import type { Lane } from "../auth";
 import { loadSettings } from "../settings";
-import { iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
+import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
 import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
@@ -392,7 +392,6 @@ async function addChange(c: Ctx): Promise<Response> {
 
 const SCHEDULE_COLS = "id, project_id, cadence, at_hhmm, weekday, title, prompt, next_run_at, ended_at, created_by, created_at, updated_at";
 interface ScheduleRow { id: string; project_id: string; cadence: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; next_run_at: string; ended_at: string | null }
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** The schedule fields of `b` over `base`: cadence daily (no weekday) or weekly (a weekday), at_hhmm Eastern, title, prompt. */
 function scheduleFields(b: Record<string, unknown>, base?: ScheduleRow) {

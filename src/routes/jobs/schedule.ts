@@ -8,13 +8,13 @@ import { badBody, int, onlyKeys } from "../../validate";
 import { wrongLane } from "../tasks";
 import { auditRow, badState, JOB_DATA, jobHead, meta, oneJob } from "./shared";
 
-export interface Schedule { start_at: string | null; after_job_id: string | null; after_delay_min: number | null }
+interface Schedule { start_at: string | null; after_job_id: string | null; after_delay_min: number | null }
 
 /** SQL on `jobs`: a held (scheduled, not yet released) draft. */
 export const HELD = "state = 'draft' AND released_at IS NULL AND (start_at IS NOT NULL OR after_job_id IS NOT NULL)";
 
 const MAX_DELAY_MIN = 30 * 24 * 60;
-export const badTime = (detail: string) => new HttpError(400, "bad_time", detail);
+const badTime = (detail: string) => new HttpError(400, "bad_time", detail);
 
 /**
  * The schedule fields of a create or reschedule body, or null when it has none: `start_at` (a time in the hub time
