@@ -206,6 +206,16 @@ describe("v3.40 jobs of an AUTO project are auto-approved", () => {
     }
   });
 
+  it("v3.58: a change job without a repo stays awaiting_approval", async () => {
+    const p = await autoProject([sec("a")]);
+    const id = await changeJob(p.id);
+    await waiting(id);
+    await env.DB.prepare("UPDATE jobs SET repo = '' WHERE id = ?").bind(id).run();
+    await tick(t0 + TICK);
+    expect((await job(id)).state).toBe("awaiting_approval");
+    expect(await approvals(id)).toEqual([]);
+  });
+
   it("step 3: logs the auto-approval once on the project and approves once over later ticks", async () => {
     const p = await autoProject([sec("a")]);
     await tick(t0);
