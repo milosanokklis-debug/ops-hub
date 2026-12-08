@@ -98,9 +98,9 @@ describe("console calls (v3.16)", () => {
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
   });
 
-  it("AC-6.3 the client package is version 0.21.0", () => {
+  it("AC-6.3 the client package is version 0.22.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.21.0");
+    expect(pkg.version).toBe("0.22.0");
   });
 });
 
@@ -136,3 +136,32 @@ describe("v3.18 usage windows, runs and PR calls", () => {
     expect(seen[1].body).toEqual(run);
   });
 });
+
+describe("console terminals (v3.59)", () => {
+  it("person terminal calls and ?terminal; device claim sends the terminal", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: "https://hub.example", fetch: f });
+    await c.consoleTerminals("hub");
+    await c.openTerminal("hub", { name: "quick" });
+    await c.renameTerminal("hub", 2, "builds");
+    await c.closeTerminal("hub", 2);
+    await c.getConsole("hub", 2);
+    await c.consoleMessages("hub", { terminal: 2, after: 3 });
+    await c.postConsoleMessage("hub", "hi", 2);
+    await c.stopConsole("hub", 2);
+    await c.resetConsole("hub", 3);
+    await c.postConsoleMessage("hub", "one");
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      "GET /v1/consoles/hub/terminals", "POST /v1/consoles/hub/terminals", "POST /v1/consoles/hub/terminals/2", "POST /v1/consoles/hub/terminals/2/close",
+      "GET /v1/consoles/hub?terminal=2", "GET /v1/consoles/hub/messages?terminal=2&after=3", "POST /v1/consoles/hub/messages?terminal=2",
+      "POST /v1/consoles/hub/stop?terminal=2", "POST /v1/consoles/hub/reset?terminal=3", "POST /v1/consoles/hub/messages",
+    ]);
+    expect(seen.slice(1, 4).map((s) => s.body)).toEqual([{ name: "quick" }, { name: "builds" }, {}]);
+    const keys = await generateDeviceKeys();
+    const d = deviceClient({ baseUrl: "https://hub.example", deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await d.consoleClaim({ terminal: 2 });
+    await d.consoleClaim();
+    expect(seen.slice(-2).map((s) => [s.path, s.body])).toEqual([["/d/v1/console/claim", { terminal: 2 }], ["/d/v1/console/claim", {}]]);
+  });
+});
+

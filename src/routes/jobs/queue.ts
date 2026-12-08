@@ -128,7 +128,7 @@ export async function qualify(c: Ctx): Promise<Response> {
   if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
   // v3.32: optional, so an older controller still qualifies; stored as JSON text, null when not given.
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
-  // v3.59: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
+  // v3.60: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
   const infra = keepApproval(b.infra_estimate === undefined ? null : JSON.stringify(infraEstimateBody(b.infra_estimate)));
   // v3.4: never while an owner question is open (lane and existence are checked first).
   await jobHead(c, c.params[0]);

@@ -21,7 +21,7 @@ beforeEach(async () => {
   d = await makeDevice("work");
 });
 
-describe("GET /infra/grafana-usage (v3.59)", () => {
+describe("GET /infra/grafana-usage (v3.60)", () => {
   it("AC-2 sums the live work-lane jobs (the review's numbers when present, else the estimate's); exclude drops one", async () => {
     const reviewed = await job("work", "review", g(1000, 5, 1), g(1500, 6, 2));
     const estimated = await job("work", "qualifying", g(200, 1, 0.5));

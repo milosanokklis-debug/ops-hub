@@ -81,6 +81,12 @@ describe("v3.43 hot queries never scan a table", () => {
     }, [/FROM console_messages WHERE lane = consoles.lane/]);
     await expectNoScans("POST /console/renew", async () => expect((await consoleCall(d, "POST", "/console/renew", {}, token)).status).toBe(200),
       [/turn_token_hash = \?/]);
+    expect((await personCall("POST", `/consoles/${d.lane}/terminals`, {})).status).toBe(201);
+    await personCall("POST", `/consoles/${d.lane}/messages?terminal=2`, { text: "two" });
+    await expectNoScans("POST /console/claim terminal 2", async () => expect((await consoleCall(d, "POST", "/console/claim", { terminal: 2 })).status).toBe(200),
+      [/FROM console_messages WHERE lane = consoles.lane/, /FROM consoles WHERE lane = \? AND terminal = \?/]);
+    await expectNoScans("GET /consoles/:lane/messages?terminal=2", async () => expect((await personCall("GET", `/consoles/${d.lane}/messages?terminal=2&after=0`)).status).toBe(200),
+      [/FROM console_messages WHERE lane = \? AND terminal = \?/]);
   });
 
   it("heartbeat, commands claim and GET /changes", async () => {

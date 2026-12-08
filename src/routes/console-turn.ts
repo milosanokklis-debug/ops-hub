@@ -3,7 +3,7 @@ import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { oneOf, onlyKeys, reqStr, str } from "../validate";
+import { int, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
   ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, loadConsoleWithSeq, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
@@ -30,49 +30,57 @@ export async function liveTurn(c: Ctx): Promise<ConsoleRow> {
 
 const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stopping";
 
+const pendingOf = (r: ConsoleRow, now: number) =>
+  ({ state: stateOf(r, now), turn: dueTurn(r, now), stop: stopOf(r, now), turn_id: held(r, now) ? r.turn_id : null, holder: held(r, now) ? r.turn_device_id : null });
+
+/** One read for every open terminal; the top-level fields are terminal 1's (v3.16 listeners read only those). */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const r = await loadConsole(c.env.DB, c.caller.lane!);
-  return json({ state: stateOf(r, c.now), turn: dueTurn(r, c.now), stop: stopOf(r, c.now), turn_id: held(r, c.now) ? r.turn_id : null, holder: held(r, c.now) ? r.turn_device_id : null });
+  const { results } = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal").bind(c.caller.lane!).all<ConsoleRow>();
+  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, ...pendingOf(r, c.now) })) });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
 const remainder = (seq: string) => `
-  owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'owner'),
-  first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
-  last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
-  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event'),
-  urgent_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND seq > ${seq} AND role = 'event' AND json_extract(body, '$.urgent'))`;
+  owner_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal AND seq > ${seq} AND role = 'owner'),
+  first_event_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal AND seq > ${seq} AND role = 'event'),
+  last_event_at = (SELECT MAX(created_at) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal AND seq > ${seq} AND role = 'event'),
+  events_waiting = (SELECT COUNT(*) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal AND seq > ${seq} AND role = 'event'),
+  urgent_waiting_at = (SELECT MIN(created_at) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal AND seq > ${seq} AND role = 'event' AND json_extract(body, '$.urgent'))`;
 const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_token_hash = NULL, turn_claimed_at = NULL, turn_expires_at = NULL, turn_resets = NULL, status = NULL";
 
 async function claim(c: Ctx): Promise<Response> {
-  onlyKeys(jsonBody(c), []);
+  const b = jsonBody(c);
+  onlyKeys(b, ["terminal"]);
+  const terminal = b.terminal === undefined ? 1 : int(b.terminal, "terminal", 1);
   const db = c.env.DB;
   const lane = c.caller.lane!;
   const me = deviceId(c.caller);
-  const cur = await loadConsole(db, lane);
+  const cur = await db.prepare("SELECT * FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(lane, terminal).first<ConsoleRow>();
+  // A closed or unknown terminal has nothing to hand out.
+  if (!cur) return new Response(null, { status: 204 });
   const mine = !!cur.turn_id && cur.turn_device_id === me;
   // Another device's live turn blocks; the claiming device's own turn (a restart) or an expired one is ended.
   if (held(cur, c.now) && !mine) return new Response(null, { status: 204 });
   // The note on an ended turn is written only when the console no longer holds it (this claim's update won).
   const ended = (newTurn: string | null) => cur.turn_id ? [db.prepare(
-    `INSERT INTO console_messages (lane, role, kind, body, created_at)
-     SELECT ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id IS ?)`,
-  ).bind(lane, JSON.stringify({ text: "The previous turn ended without finishing; its messages were not answered." }), iso(c.now), lane, newTurn)] : [];
-  const same = "lane = ?2 AND consumed_seq = ?3 AND COALESCE(turn_id, '') = ?4";
+    `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
+     SELECT ?1, ?2, 'system', 'error', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND turn_id IS ?5)`,
+  ).bind(lane, terminal, JSON.stringify({ text: "The previous turn ended without finishing; its messages were not answered." }), iso(c.now), newTurn)] : [];
+  const same = (t: string) => `lane = ?2 AND terminal = ${t} AND closed_at IS NULL AND consumed_seq = ?3 AND COALESCE(turn_id, '') = ?4`;
   const sameBinds = [lane, cur.consumed_seq, cur.turn_id ?? ""];
   const idleCur = { ...cur, turn_id: null, turn_expires_at: null };
   const kindDue = dueTurn(idleCur, c.now);
   const { results: msgs } = kindDue
-    ? await db.prepare(`SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND seq > ? AND role IN ('owner', 'event') ORDER BY seq LIMIT ?`)
-      .bind(lane, cur.consumed_seq, MAX_CLAIM).all<MessageRow>()
+    ? await db.prepare(`SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND terminal = ? AND seq > ? AND role IN ('owner', 'event') ORDER BY seq LIMIT ?`)
+      .bind(lane, terminal, cur.consumed_seq, MAX_CLAIM).all<MessageRow>()
     : { results: [] as MessageRow[] };
   if (msgs.length === 0) {
     // Nothing to hand out: the waiting flags are recomputed (so pending stops offering a turn), and a restarted
     // device's own turn ends with the console idle again.
     await db.batch([
-      db.prepare(`UPDATE consoles SET ${remainder("?5")}${mine ? `, ${NO_TURN}, state = 'idle'` : ""}, updated_at = ?1 WHERE ${same}`)
-        .bind(iso(c.now), ...sameBinds, cur.consumed_seq),
+      db.prepare(`UPDATE consoles SET ${remainder("?5")}${mine ? `, ${NO_TURN}, state = 'idle'` : ""}, updated_at = ?1 WHERE ${same("?6")}`)
+        .bind(iso(c.now), ...sameBinds, cur.consumed_seq, terminal),
       ...(mine ? ended(null) : []),
     ]);
     return new Response(null, { status: 204 });
@@ -87,14 +95,14 @@ async function claim(c: Ctx): Promise<Response> {
     db.prepare(
       `UPDATE consoles SET state = 'running', turn_id = ?5, turn_kind = ?6, turn_device_id = ?7, turn_token_hash = ?8, turn_claimed_at = ?9,
          turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
-       WHERE ${same} RETURNING session_id`,
-    ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, kind, me, await hashTurnToken(token), at, expires),
+       WHERE ${same("?11")} RETURNING session_id`,
+    ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, kind, me, await hashTurnToken(token), at, expires, terminal),
     ...ended(turnId),
   ]);
   const got = (upd.results as { session_id: string | null }[])[0];
   // Lost a race with another claim or a stop: nothing was handed out.
   if (!got) return new Response(null, { status: 204 });
-  return json({ turn_id: turnId, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
+  return json({ turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
 }
 
 async function append(c: Ctx): Promise<Response> {
@@ -116,13 +124,13 @@ async function append(c: Ctx): Promise<Response> {
     const id = str(o.id, `messages[${i}].id`, { optional: true, max: 100 }) ?? null;
     // Only while the turn is still held; a repeated id of this turn is ignored (unique index).
     return db.prepare(
-      `INSERT INTO console_messages (lane, role, kind, body, created_at, turn_id, client_id)
-       SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)
+      `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at, turn_id, client_id)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)
        ON CONFLICT (turn_id, client_id) WHERE client_id IS NOT NULL DO NOTHING`,
-    ).bind(t.lane, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
+    ).bind(t.lane, t.terminal, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
   });
   await db.batch(stmts);
-  const r = await loadConsoleWithSeq(db, t.lane);
+  const r = await loadConsoleWithSeq(db, t.lane, t.terminal);
   return json({ last_seq: r.last_seq, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
@@ -141,7 +149,7 @@ async function setState(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   await db.prepare(`UPDATE consoles SET ${sess.set}, status = CASE WHEN ? THEN ? ELSE status END, updated_at = ? WHERE lane = ? AND turn_id = ?`)
     .bind(...sess.binds, status !== undefined ? 1 : 0, status ?? null, iso(c.now), t.lane, t.turn_id).run();
-  const r = await loadConsole(db, t.lane);
+  const r = await loadConsole(db, t.lane, t.terminal);
   return json({ state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
@@ -158,13 +166,13 @@ async function finish(c: Ctx): Promise<Response> {
   await db.batch([
     // The detail goes in first, and only while this turn is still held (a restart claim may have ended it).
     ...(outcome === "error" && detail ? [db.prepare(
-      `INSERT INTO console_messages (lane, role, kind, body, created_at)
-       SELECT ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)`,
-    ).bind(t.lane, JSON.stringify({ text: detail }), at, t.lane, t.turn_id)] : []),
+      `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
+       SELECT ?, ?, 'system', 'error', ?, ? WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)`,
+    ).bind(t.lane, t.terminal, JSON.stringify({ text: detail }), at, t.lane, t.turn_id)] : []),
     db.prepare(`UPDATE consoles SET ${sess.set}, state = ?, ${NO_TURN}, updated_at = ? WHERE lane = ? AND turn_id = ?`)
       .bind(...sess.binds, outcome === "error" ? "error" : "idle", at, t.lane, t.turn_id),
   ]);
-  return json(await consoleView(db, t.lane, c.now));
+  return json(await consoleView(db, t.lane, t.terminal, c.now));
 }
 
 async function renew(c: Ctx): Promise<Response> {
@@ -173,7 +181,7 @@ async function renew(c: Ctx): Promise<Response> {
   const expires = iso(Math.min(c.now + TURN_MS, Date.parse(t.turn_claimed_at!) + TURN_MAX_MS));
   const db = c.env.DB;
   await db.prepare("UPDATE consoles SET turn_expires_at = ?, updated_at = ? WHERE lane = ? AND turn_id = ?").bind(expires, iso(c.now), t.lane, t.turn_id).run();
-  const r = await loadConsole(db, t.lane);
+  const r = await loadConsole(db, t.lane, t.terminal);
   return json({ expires_at: r.turn_expires_at, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
@@ -186,15 +194,16 @@ async function archive(c: Ctx): Promise<Response> {
   const reason = oneOf(b.reason, "reason", ["idle", "context", "owner"] as const);
   const note = str(b.note, "note", { optional: true, nullable: true, max: 4000 }) ?? null;
   const row = await c.env.DB.prepare(
-    `INSERT INTO console_archives (id, lane, session_id, reason, note, from_seq, to_seq, created_at)
-     SELECT ?, lane, ?, ?, ?, ${ARCHIVE_FROM}, consumed_seq, ? FROM consoles WHERE lane = ? AND turn_id = ? AND ${ARCHIVE_FROM} <= consumed_seq
+    `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
+     SELECT ?, lane, terminal, ?, ?, ?, ${ARCHIVE_FROM}, consumed_seq, ? FROM consoles WHERE lane = ? AND turn_id = ? AND ${ARCHIVE_FROM} <= consumed_seq
      RETURNING ${ARCHIVE_COLS}`,
   ).bind(crypto.randomUUID(), sid, reason, note, iso(c.now), t.lane, t.turn_id).first();
   if (row) return json(row, 201);
   const cur = await c.env.DB.prepare(
     `SELECT c.turn_id, ${ARCHIVE_COLS.replace(/\b(\w+)\b/g, "a.$1")} FROM consoles c
-     LEFT JOIN console_archives a ON a.lane = c.lane AND a.session_id = ? AND a.to_seq = c.consumed_seq WHERE c.lane = ?`,
-  ).bind(sid, t.lane).first<{ turn_id: string | null; id: string | null } & Record<string, unknown>>();
+     LEFT JOIN console_archives a ON a.lane = c.lane AND a.terminal = c.terminal AND a.session_id = ? AND a.to_seq = c.consumed_seq
+     WHERE c.lane = ? AND c.terminal = ?`,
+  ).bind(sid, t.lane, t.terminal).first<{ turn_id: string | null; id: string | null } & Record<string, unknown>>();
   if (cur?.turn_id !== t.turn_id) throw new HttpError(409, "turn_ended", "the turn ended before the archive was written");
   if (cur.id) {
     const { turn_id: _t, ...stored } = cur;

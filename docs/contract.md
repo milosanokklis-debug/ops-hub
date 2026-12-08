@@ -57,7 +57,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /commands; POST, GET /admin/sweeps; GET /admin/auditors; minute loop `auditors` | Commands carry `reason` (`scheduled`, `early`, `manual`), sweep reports `trigger`; an early sweep that freed nothing backs off; lane-sweep gets `stats.sweep`. Migration 0037. Old fields and bodies unchanged; see v3.56 | v3.56 |
 | POST /jobs, POST /console/jobs; PATCH /jobs/:id/schedule, /console/jobs/:id/schedule; GET /jobs?scheduled=1; job reads; POST, GET /projects/:id/schedules, PATCH, DELETE /projects/:id/schedules/:sid (and /console/projects/...) | Optional `start_at` or `after` holds a new v3 job as a draft until it is due; reads carry `scheduled`; repeating schedules on projects. Migration 0038. Bodies without the new fields unchanged; see v3.57 | v3.57 |
 | POST /projects, POST /console/projects; POST /projects/:id/jobs; queue claim `stage: approved`; minute loop `projects` (auto-approve) | `repos` is optional (or `[]`): the planning and change jobs have no repo and the Qualifier picks it; a job without a repo is never auto-approved nor claimed by a Builder. Bodies with repos unchanged; see v3.58 | v3.58 |
-| POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0039. Bodies without the new field unchanged; see v3.59 | v3.59 |
+| GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
+| POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0040. Bodies without the new field unchanged; see v3.60 | v3.60 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1035,7 +1036,7 @@ Drive and merge permission:
 | POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
 | POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
-| POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.59); in an `event` turn 403 `forbidden` |
+| POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.60); in an `event` turn 403 `forbidden` |
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
@@ -1825,7 +1826,39 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   with POST /queue/:id/qualify `repo`.
 - **Client 0.20.0.** `ProjectInput.repos` is optional.
 
-## Contract v3.59: work-lane infra estimate, review and cost approval
+## Contract v3.59: lane console terminals
+
+- **Terminals.** A lane console has terminals, numbered per lane. Terminal 1 is the v3.16 console: always open, it
+  cannot be closed, and it is the only one that gets `event` messages and event turns (the event wake and its debounce
+  are unchanged). A lane has at most 3 open terminals (`MAX_TERMINALS`), terminal 1 included. A new terminal gets the
+  lane's highest terminal + 1, so a number is never reused. Each has an optional `name` (1 to 40 chars; shown as
+  `Terminal <n>` while unset), its own messages, `session_id`, `resets`, waiting work and turn.
+- **Console fields.** The Console gains `terminal` and `name`; ConsoleMessage and ConsoleArchive gain `terminal`.
+- **Person routes.** `?terminal=<n>` (default 1) on GET /consoles/:lane, GET and POST /consoles/:lane/messages,
+  POST /consoles/:lane/stop and POST /consoles/:lane/reset scopes them to that terminal; a terminal that is not open is
+  404, a bad value 422 `bad_body`.
+
+| Route | Body | Effect |
+|---|---|---|
+| GET /consoles/:lane/terminals | | 200 the open terminals' Consoles, terminal 1 first |
+| POST /consoles/:lane/terminals | `{name?}` | 201 the new terminal's Console; 409 `terminal_cap` when 3 are open |
+| POST /consoles/:lane/terminals/:n | `{name}` | Renames an open terminal; 200 its Console |
+| POST /consoles/:lane/terminals/:n/close | {} | n >= 2 (terminal 1 is 422 `bad_body`). 409 `turn_running` while a turn is held (stop it first). Drops the terminal's waiting messages, archives its session (reason `owner`, note `closed from the page`, range: that terminal's messages after its last archive), sets `closed_at` and adds a `system` message to terminal 1. 200 the open terminals |
+
+- **Device routes.** GET /console/pending stays one read: its top-level fields are terminal 1's (as before), plus
+  `terminals: [{terminal, state, turn, stop, turn_id, holder}]` for every open terminal. POST /console/claim takes
+  `{terminal?}` (an integer >= 1, default 1); `200` adds `terminal`; a closed or unknown terminal is 204. The turn
+  token names its terminal: messages, state, finish, renew and archive act only on that terminal's row and messages.
+  GET /console/archives lists the archives of every terminal of the lane, each with its `terminal`; an archive's
+  messages are its terminal's only.
+- **Back-compat.** A listener that claims with `{}` and a website that sends no `?terminal=` work on terminal 1 exactly
+  as before. Migration 0039 rebuilds `consoles` with primary key `(lane, terminal)` and the columns `terminal`, `name`,
+  `opened_at`, `closed_at`; every existing row is terminal 1 with its session, `consumed_seq` and `resets`. Existing
+  messages and archives are terminal 1. The `console_events` trigger updates terminal 1 only.
+- **Client 0.21.0.** `consoleTerminals`, `openTerminal`, `renameTerminal`, `closeTerminal`; `terminal` on `getConsole`,
+  `postConsoleMessage`, `stopConsole`, `resetConsole`, `consoleMessages` and `consoleClaim`; the new fields above.
+
+## Contract v3.60: work-lane infra estimate, review and cost approval
 
 - **Numbers.** `cost_usd_month` (dollars a month), `grafana_queries_day`, `grafana_active_series`,
   `grafana_logs_gb_month`, `grafana_traces_gb_month`, `storage_mb_month`, `latency_ms_p95`: each a number from 0 to
@@ -1850,8 +1883,8 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   logs_gb_month, traces_gb_month, jobs}`: the sums over work-lane jobs with an `infra_estimate` that are not
   cancelled, using `infra_review.final` when present, else the estimate. One row read per such job.
 - **Reads.** v3 job reads (not `fields=summary`) carry `infra_estimate` and `infra_review`, objects or null.
-- **Storage.** Migration 0039 adds `jobs.infra_estimate` and `jobs.infra_review` (JSON text, null) and the partial
-  index `jobs_infra`. A hub before v3.59 answers 422 `bad_body` (unknown field) to `infra_estimate` and 404 to the new
+- **Storage.** Migration 0040 adds `jobs.infra_estimate` and `jobs.infra_review` (JSON text, null) and the partial
+  index `jobs_infra`. A hub before v3.60 answers 422 `bad_body` (unknown field) to `infra_estimate` and 404 to the new
   routes.
-- **Client 0.21.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
+- **Client 0.22.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
   calls `grafanaUsage`, `putInfraReview`, `approveInfra` and `console.approveInfra`.

@@ -38,7 +38,7 @@ const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, rep
 const SCHED_COL = `CASE WHEN start_at IS NULL AND after_job_id IS NULL THEN NULL ELSE json_object('start_at', start_at, 'after_job_id', after_job_id,
   'after_delay_min', after_delay_min, 'trigger_failed', json(CASE WHEN trigger_failed_at IS NULL THEN 'false' ELSE 'true' END), 'released_at', released_at,
   'due_at', COALESCE(start_at, (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', t.updated_at, '+' || jobs.after_delay_min || ' minutes') FROM jobs t WHERE t.id = jobs.after_job_id AND t.state = 'done'))) END AS scheduled`;
-/** v3.59: the work-lane infra estimate and review, JSON text on the row, objects (or null) in the job shape. */
+/** v3.60: the work-lane infra estimate and review, JSON text on the row, objects (or null) in the job shape. */
 export const INFRA_COLS = ["infra_estimate", "infra_review"] as const;
 export const JOB_COLS = [...[...V1_COLS, ...V3_COLS, ...JSON_COLS, "estimate", ...INFRA_COLS].map((k) => READ_COLS[k] ?? k), CHAT_COLS, SCHED_COL].join(", ");
 export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience, answered_by";
