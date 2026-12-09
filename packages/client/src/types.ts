@@ -462,7 +462,7 @@ export interface ProjectSummary {
 
 /** v3.42: the claim stages of POST /queue/claim (`audit`: an approved audit job, hub-lane devices). */
 export type ClaimStage = "qualifying" | "approved" | "audit";
-export type AuditorKey = "agent-audit" | "hub-audit" | "lane-sweep";
+export type AuditorKey = "agent-audit" | "agent-improver" | "hub-audit" | "lane-sweep";
 export type Cadence = "hourly" | "daily" | "weekly" | "monthly";
 /** v3.54: why an auditor cannot start: a run_now 409 detail starts with `<reason>:`. */
 export type AuditorBlockedReason = "kill_switch" | "disabled" | "selftest_failed" | "job_open";
