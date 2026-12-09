@@ -59,6 +59,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /projects, POST /console/projects; POST /projects/:id/jobs; queue claim `stage: approved`; minute loop `projects` (auto-approve) | `repos` is optional (or `[]`): the planning and change jobs have no repo and the Qualifier picks it; a job without a repo is never auto-approved nor claimed by a Builder. Bodies with repos unchanged; see v3.58 | v3.58 |
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
+| POST /admin/auditors/:key/test; minute loop `auditors` | The test run also takes `targets` (1-30) or `all: true` (stored in `test_target` newline-joined or `*`), and a hub-lane console owner turn may start it. Migration 0041 makes agent-improver monthly. A `{target}` body is unchanged; see v3.61 | v3.61 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1867,3 +1868,18 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   /admin/findings, and drafts its per-agent records as target notes (POST /admin/target-notes). No other route or
   body changes.
 - **Client.** `AuditorKey` gains `"agent-improver"`.
+
+## Contract v3.61: agent-improver runs
+
+- **POST /admin/auditors/:key/test** takes exactly one of `target` (string, up to 300 characters, as in v3.49),
+  `targets` (an array of 1-30 strings, each up to 300 characters) or `all` (`true`). Two of them: 400 `bad_request`; a
+  bad value: 422. `jobs.test_target` stores the target, the list joined with newlines, or `*` (every target). The title
+  reads `on <target>`, `on <n> targets` or `on all targets`. The kill-switch, self-test and one-audit-job-at-a-time
+  refusals are unchanged.
+- **Auth.** The owner (a person), or the hub-lane console in a live owner turn (signed device call with
+  `X-Console-Token`; the job's `created_by` is `console:hub`). A console event turn, a device without a turn and
+  another lane's console stay 403.
+- **Listener.** opsctl reads a newline list or `*` in `test_target` (opsctl first: an older listener fails a job whose
+  `test_target` is a list).
+- **Migration 0041** sets agent-improver's `cadence` to `monthly` where it is still `weekly`; PATCH /admin/auditors/:key
+  can still change it. Other auditors unchanged.
