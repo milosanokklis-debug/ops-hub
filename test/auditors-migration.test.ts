@@ -27,7 +27,7 @@ describe("migration 0027 (auditors)", () => {
 
     await applyD1Migrations(db, all);
 
-    expect((await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents ORDER BY key").all()).results).toEqual([
+    expect((await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key != 'agent-improver' ORDER BY key").all()).results).toEqual([
       { key: "agent-audit", enabled: 0, cadence: "weekly", next_run_at: null },
       { key: "hub-audit", enabled: 0, cadence: "weekly", next_run_at: null },
       { key: "lane-sweep", enabled: 0, cadence: "daily", next_run_at: null },
@@ -79,5 +79,14 @@ describe("migration 0037 (sweep reason)", () => {
     expect(await cols("sweeps")).toContain("trigger");
     expect(await indexes("sweeps")).toContain("sweeps_created");
     expect((await db.prepare("SELECT DISTINCT reason FROM commands").all()).results).toEqual([{ reason: null }]);
+  });
+});
+
+describe("migration 0040 (agent-improver)", () => {
+  it("seeds agent-improver disabled and weekly", async () => {
+    expect(all.map((m) => m.name)).toContain("0040_agent_improver.sql");
+    await applyD1Migrations(db, all);
+    expect(await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key = 'agent-improver'").first())
+      .toEqual({ key: "agent-improver", enabled: 0, cadence: "weekly", next_run_at: null });
   });
 });
