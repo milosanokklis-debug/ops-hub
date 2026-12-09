@@ -58,6 +58,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs, POST /console/jobs; PATCH /jobs/:id/schedule, /console/jobs/:id/schedule; GET /jobs?scheduled=1; job reads; POST, GET /projects/:id/schedules, PATCH, DELETE /projects/:id/schedules/:sid (and /console/projects/...) | Optional `start_at` or `after` holds a new v3 job as a draft until it is due; reads carry `scheduled`; repeating schedules on projects. Migration 0038. Bodies without the new fields unchanged; see v3.57 | v3.57 |
 | POST /projects, POST /console/projects; POST /projects/:id/jobs; queue claim `stage: approved`; minute loop `projects` (auto-approve) | `repos` is optional (or `[]`): the planning and change jobs have no repo and the Qualifier picks it; a job without a repo is never auto-approved nor claimed by a Builder. Bodies with repos unchanged; see v3.58 | v3.58 |
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
+| GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1855,3 +1856,14 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   messages and archives are terminal 1. The `console_events` trigger updates terminal 1 only.
 - **Client 0.21.0.** `consoleTerminals`, `openTerminal`, `renameTerminal`, `closeTerminal`; `terminal` on `getConsole`,
   `postConsoleMessage`, `stopConsole`, `resetConsole`, `consoleMessages` and `consoleClaim`; the new fields above.
+
+## Contract v3.60: agent-improver
+
+- **New auditor.** Migration 0040 seeds `agent-improver` in `improvement_agents`: disabled, weekly. GET /admin/auditors
+  lists it (ordered by key, after `agent-audit`). It runs like `agent-audit`: when due, the minute loop opens one audit
+  job with `jobs.auditor` = `agent` = `agent-improver` on `milosanokklis-debug/ops-controller` with no related repos,
+  and POST /admin/auditors/:key/test accepts it.
+- **Findings.** `kind` stays a free string; agent-improver files fixes and `enhance` findings through POST
+  /admin/findings, and drafts its per-agent records as target notes (POST /admin/target-notes). No other route or
+  body changes.
+- **Client.** `AuditorKey` gains `"agent-improver"`.

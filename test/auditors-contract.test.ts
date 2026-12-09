@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import contract from "../docs/contract.md?raw";
-import type { Auditor, AuditorsResponse, ClaimStage, Command, CommandKind, Finding, FindingsResponse, FixRequest, Job, SweepReport, SweepStats } from "../packages/client/src/types";
+import type { Auditor, AuditorKey, AuditorsResponse, ClaimStage, Command, CommandKind, Finding, FindingsResponse, FixRequest, Job, SweepReport, SweepStats } from "../packages/client/src/types";
 
 describe("contract v3.42 (auditors)", () => {
   it("documents every auditor route, the claim stage, the sweep command and the after-fix rules", () => {
@@ -60,5 +60,18 @@ describe("contract v3.56 (lane-sweep reasons, back-off and stats)", () => {
     const st: Pick<SweepStats, "runs" | "period_days"> = { runs: 1, period_days: 7 };
     const a: Auditor["stats"]["sweep"] = null;
     expect([r, t, st, a]).toHaveLength(4);
+  });
+});
+
+describe("contract v3.60 (agent-improver)", () => {
+  it("documents the agent-improver auditor, its repo, the enhance kind and migration 0040", () => {
+    const at = contract.indexOf("## Contract v3.60: agent-improver");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.59"));
+    const v360 = contract.slice(at);
+    for (const s of ["`agent-improver`", "weekly", "milosanokklis-debug/ops-controller", "`enhance`", "0040", "GET /admin/auditors"])
+      expect(v360, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/auditors.* \| v3\.60 \|/);
+    const k: AuditorKey = "agent-improver";
+    expect(k).toBe("agent-improver");
   });
 });
