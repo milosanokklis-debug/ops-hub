@@ -70,10 +70,10 @@ describe("auditor test run (v3.49)", () => {
     expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
   });
 
-  it("refuses a device and a console turn with 403", async () => {
+  it("refuses a device and a console event turn with 403", async () => {
     const hub = await makeDevice("hub");
     expect((await deviceCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" })).status).toBe(403);
-    expect((await consoleCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" }, await consoleTurn(hub))).status).toBe(403);
+    expect((await consoleCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" }, await consoleTurn(hub, "event"))).status).toBe(403);
   });
 
   it("lists running_test true only while the test job is open", async () => {
@@ -100,5 +100,55 @@ describe("auditor test run (v3.49)", () => {
     const jobs = await db.prepare("SELECT test_target, idempotency_key FROM jobs WHERE auditor = 'agent-audit' AND state = 'approved'").all();
     expect(jobs.results).toEqual([{ test_target: null, idempotency_key: `audit:agent-audit:${due}` }]);
     expect(await db.prepare("SELECT last_run_at FROM improvement_agents WHERE key = 'agent-audit'").first()).toEqual({ last_run_at: new Date(T).toISOString() });
+  });
+});
+
+describe("auditor test run from the hub console, target lists and all (v3.61)", () => {
+  const path = "/admin/auditors/agent-improver/test";
+  const stored = async (r: Response) => {
+    expect(r.status).toBe(201);
+    const job = (await r.json()) as { id: string; title: string };
+    const row = await db.prepare("SELECT test_target, created_by FROM jobs WHERE id = ?").bind(job.id).first<{ test_target: string; created_by: string }>();
+    return { ...row!, title: job.title };
+  };
+
+  beforeEach(async () => {
+    await db.batch([
+      db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
+      db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+      db.prepare("UPDATE improvement_agents SET selftest_state = NULL"),
+    ]);
+  });
+
+  it("lets an owner console turn on the hub lane start a test job, as the hub console", async () => {
+    const hub = await makeDevice("hub");
+    const row = await stored(await consoleCall(hub, "POST", path, { target: "agents/qualifier.md" }, await consoleTurn(hub)));
+    expect(row).toMatchObject({ test_target: "agents/qualifier.md", created_by: "console:hub" });
+  });
+
+  it("refuses an event turn, a device and another lane's owner console turn with 403", async () => {
+    const hub = await makeDevice("hub");
+    const work = await makeDevice("work");
+    expect((await consoleCall(hub, "POST", path, { all: true }, await consoleTurn(hub, "event"))).status).toBe(403);
+    expect((await deviceCall(hub, "POST", path, { all: true })).status).toBe(403);
+    expect((await consoleCall(work, "POST", path, { all: true }, await consoleTurn(work))).status).toBe(403);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
+  });
+
+  it("stores a targets list newline-joined and all as *", async () => {
+    expect(await stored(await personCall("POST", path, { targets: ["agents/a.md", "agents/b.md"] })))
+      .toMatchObject({ test_target: "agents/a.md\nagents/b.md", title: "Audit test: agent-improver on 2 targets" });
+    await db.prepare("UPDATE jobs SET state = 'done' WHERE auditor IS NOT NULL").run();
+    expect(await stored(await personCall("POST", path, { all: true })))
+      .toMatchObject({ test_target: "*", title: "Audit test: agent-improver on all targets" });
+  });
+
+  it("takes exactly one of target, targets or all", async () => {
+    expect((await personCall("POST", path, { target: "agents/a.md", all: true })).status).toBe(400);
+    expect((await personCall("POST", path, { target: "agents/a.md", targets: ["agents/b.md"] })).status).toBe(400);
+    for (const body of [{ all: false }, { targets: [] }, { targets: "agents/a.md" }, { targets: [1] }, { targets: ["x".repeat(301)] },
+      { targets: Array.from({ length: 31 }, (_, i) => `agents/${i}.md`) }])
+      expect((await personCall("POST", path, body)).status, JSON.stringify(body)).toBe(422);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
   });
 });

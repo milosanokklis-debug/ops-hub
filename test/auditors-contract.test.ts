@@ -75,3 +75,13 @@ describe("contract v3.60 (agent-improver)", () => {
     expect(k).toBe("agent-improver");
   });
 });
+
+describe("contract v3.61 (agent-improver runs)", () => {
+  it("documents console owner turns, targets and all, and the monthly migration 0041", () => {
+    const at = contract.indexOf("## Contract v3.61: agent-improver runs");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.60"));
+    const v361 = contract.slice(at);
+    for (const s of ["`targets`", "`all`", "`*`", "owner", "console", "0041", "monthly", "test_target"]) expect(v361, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/auditors\/:key\/test.* \| v3\.61 \|/);
+  });
+});

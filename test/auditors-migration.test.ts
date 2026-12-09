@@ -82,11 +82,21 @@ describe("migration 0037 (sweep reason)", () => {
   });
 });
 
-describe("migration 0040 (agent-improver)", () => {
-  it("seeds agent-improver disabled and weekly", async () => {
+describe("migrations 0040 and 0041 (agent-improver)", () => {
+  it("seeds agent-improver disabled, then makes it monthly", async () => {
     expect(all.map((m) => m.name)).toContain("0040_agent_improver.sql");
+    expect(all.map((m) => m.name)).toContain("0041_agent_improver_monthly.sql");
     await applyD1Migrations(db, all);
     expect(await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key = 'agent-improver'").first())
-      .toEqual({ key: "agent-improver", enabled: 0, cadence: "weekly", next_run_at: null });
+      .toEqual({ key: "agent-improver", enabled: 0, cadence: "monthly", next_run_at: null });
+  });
+
+  it("0041 leaves a cadence the owner already changed, and the other auditors, alone", async () => {
+    await applyD1Migrations(db, all);
+    await db.prepare("UPDATE improvement_agents SET cadence = 'daily' WHERE key = 'agent-improver'").run();
+    const cadences = async () => (await db.prepare("SELECT key, cadence FROM improvement_agents ORDER BY key").all()).results;
+    const before = await cadences();
+    for (const q of all.find((m) => m.name === "0041_agent_improver_monthly.sql")!.queries) await db.prepare(q).run();
+    expect(await cadences()).toEqual(before);
   });
 });
