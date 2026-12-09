@@ -146,7 +146,7 @@ describe("auditor test run from the hub console, target lists and all (v3.61)", 
   it("takes exactly one of target, targets or all", async () => {
     expect((await personCall("POST", path, { target: "agents/a.md", all: true })).status).toBe(400);
     expect((await personCall("POST", path, { target: "agents/a.md", targets: ["agents/b.md"] })).status).toBe(400);
-    for (const body of [{ all: false }, { targets: [] }, { targets: "agents/a.md" }, { targets: [1] }, { targets: ["x".repeat(301)] },
+    for (const body of [{ all: false }, { targets: [] }, { targets: ["agents/a.md\nagents/b.md"] }, { targets: "agents/a.md" }, { targets: [1] }, { targets: ["x".repeat(301)] },
       { targets: Array.from({ length: 31 }, (_, i) => `agents/${i}.md`) }])
       expect((await personCall("POST", path, body)).status, JSON.stringify(body)).toBe(422);
     expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
