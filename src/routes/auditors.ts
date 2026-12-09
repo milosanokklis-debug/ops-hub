@@ -205,6 +205,7 @@ function testTargets(b: Record<string, unknown>): [string, string] {
   if (b.targets !== undefined) {
     if (!Array.isArray(b.targets) || b.targets.length < 1 || b.targets.length > 30) throw badBody("targets must be an array of 1-30 strings");
     const list = b.targets.map((t, i) => reqStr(t, `targets[${i}]`, 300));
+    if (list.some((t) => t.includes("\n"))) throw badBody("a target may not contain a newline");
     return [list.join("\n"), list.length === 1 ? list[0] : `${list.length} targets`];
   }
   const target = reqStr(b.target, "target", 300);
