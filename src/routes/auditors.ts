@@ -406,8 +406,9 @@ async function postFix(c: Ctx): Promise<Response> {
     agent: oneOf(b.agent, "agent", AGENTS),
     tier: oneOf(b.tier, "tier", ["opus", "sonnet"] as const),
     mode: b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES),
-    owner_approval: b.approval !== undefined && oneOf(b.approval, "approval", ["owner"] as const) === "owner",
   };
+  if (b.approval !== undefined) oneOf(b.approval, "approval", ["owner"] as const);
+  const owner = b.approval !== undefined;
   const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
   const db = c.env.DB;
   const [id] = c.params;
@@ -420,14 +421,14 @@ async function postFix(c: Ctx): Promise<Response> {
   const now = iso(c.now);
   if (dry) {
     return json({ dry_run: true, job: {
-      lane: "hub", flow: "v3", state: j.owner_approval ? "awaiting_approval" : "approved", drive: j.owner_approval ? "plan" : "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
+      lane: "hub", flow: "v3", state: owner ? "awaiting_approval" : "approved", drive: owner ? "plan" : "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
       created_by: c.caller.actor, idempotency_key: key, auditor: null,
     }, ...(f ? {} : { finding: null }) });
   }
   const token = newToken();
   const jobId = crypto.randomUUID();
   await db.batch([
-    ...approvedJobInsert(db, { id: jobId, ...j, auditor: null, key, actor: c.caller.actor, at: now, token },
+    ...approvedJobInsert(db, { id: jobId, ...j, owner_approval: owner, auditor: null, key, actor: c.caller.actor, at: now, token },
       `EXISTS (SELECT 1 FROM findings f WHERE f.id = ? AND NOT ${FIX_HELD})`, [id]),
     db.prepare("UPDATE findings SET fix_job_id = ?, state = 'fixing', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)")
       .bind(jobId, now, id, token),
