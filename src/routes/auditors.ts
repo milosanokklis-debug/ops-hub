@@ -64,20 +64,21 @@ async function killSwitchOn(db: D1Database): Promise<boolean> {
 
 interface ApprovedJob {
   id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
-  auditor: string | null; key: string; actor: string; at: string; token: string; test_target?: string;
+  auditor: string | null; key: string; actor: string; at: string; token: string; test_target?: string; owner_approval?: boolean;
 }
 
 /**
  * v3.42: an audit or fix job: a hub-lane v3 job in AUTO drive, inserted straight into `approved` (path `.`), with its
- * job.created event. The insert happens only while `guard` (SQL with binds `gb`) holds and the idempotency key is new.
+ * job.created event; with `owner_approval`, a PLAN-drive job in `awaiting_approval` that only the owner approves. The insert happens only while `guard` (SQL with binds `gb`) holds and the idempotency key is new.
  */
 export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
          handoff, brief, agent, tier, mode, auditor, test_target)
-       SELECT ?, 'hub', ?, '.', ?, ?, ?, 'approved', 0, ?, ?, ?, 'v3', ?, ?, 'auto', ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor,
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, ?, 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.owner_approval ? "awaiting_approval" : "approved", j.at, j.at, j.token, JSON.stringify(j.related), j.actor,
+      j.owner_approval ? "plan" : "auto", j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor,
       j.test_target ?? null, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
@@ -276,8 +277,9 @@ async function listSweeps(c: Ctx): Promise<Response> {
 }
 
 const METRICS = ["cost_usd", "num_turns", "duration_ms", "tokens", "failure_rate"] as const;
-/** SQL on findings `f`: its fix job is open or merged (any state but dead or failed). */
-const FIX_HELD = "EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state NOT IN ('dead', 'failed'))";
+/** SQL on findings `f`: its fix job is open or merged (any state but dead or failed), and not a PLAN job the owner sent back. */
+const FIX_HELD = `EXISTS (SELECT 1 FROM jobs j WHERE j.id = f.fix_job_id AND j.state NOT IN ('dead', 'failed')
+  AND NOT (j.drive = 'plan' AND j.state IN ('draft', 'qualifying', 'needs_answers')))`;
 const LIST_CAP = 200;
 
 const duplicate = (detail: string) => new HttpError(409, "duplicate", detail);
@@ -385,11 +387,14 @@ async function postTargetNote(c: Ctx): Promise<Response> {
   return json(row, 201);
 }
 
-/** v3.42: a fix job for a finding: validated like qualify, then created approved in AUTO drive on the hub lane. */
+/**
+ * v3.42: a fix job for a finding: validated like qualify, then created approved in AUTO drive on the hub lane.
+ * `approval: "owner"`: created in awaiting_approval, PLAN drive, for the owner to approve.
+ */
 async function postFix(c: Ctx): Promise<Response> {
   assertAdmin(c);
   const b = jsonBody(c);
-  onlyKeys(b, ["repo", "related_repos", "title", "prompt", "handoff", "brief", "agent", "tier", "mode", "dry_run"]);
+  onlyKeys(b, ["repo", "related_repos", "title", "prompt", "handoff", "brief", "agent", "tier", "mode", "approval", "dry_run"]);
   const repo = repoName(b.repo, "repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const title = reqStr(b.title, "title", 1000);
@@ -401,6 +406,7 @@ async function postFix(c: Ctx): Promise<Response> {
     agent: oneOf(b.agent, "agent", AGENTS),
     tier: oneOf(b.tier, "tier", ["opus", "sonnet"] as const),
     mode: b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES),
+    owner_approval: b.approval !== undefined && oneOf(b.approval, "approval", ["owner"] as const) === "owner",
   };
   const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
   const db = c.env.DB;
@@ -414,7 +420,7 @@ async function postFix(c: Ctx): Promise<Response> {
   const now = iso(c.now);
   if (dry) {
     return json({ dry_run: true, job: {
-      lane: "hub", flow: "v3", state: "approved", drive: "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
+      lane: "hub", flow: "v3", state: j.owner_approval ? "awaiting_approval" : "approved", drive: j.owner_approval ? "plan" : "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
       created_by: c.caller.actor, idempotency_key: key, auditor: null,
     }, ...(f ? {} : { finding: null }) });
   }
