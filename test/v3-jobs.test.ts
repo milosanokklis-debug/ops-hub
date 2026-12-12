@@ -179,7 +179,8 @@ describe("v3 job lifecycle", () => {
     expect(r.state).toBe("qualifying");
     expect(r.decision_note).toBe("Use the existing client.");
     expect((await types(j.id)).at(-1)).toBe("job.rejected");
-    expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(409);
+    // v3.62: a sent-back job keeps its handoff; a device still may not approve it (the owner may: approve-anytime).
+    expect((await deviceCall(d, "POST", `/jobs/${j.id}/approve`, {})).status).toBe(403);
 
     const c = await claimStage(d, "qualifying");
     expect(((await c.json()) as Job).id).toBe(j.id);
