@@ -75,10 +75,10 @@ export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", g
   return [
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
-         handoff, brief, agent, tier, mode, auditor, test_target)
-       SELECT ?, 'hub', ?, '.', ?, ?, ?, ?, 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+         handoff, handoff_at, brief, agent, tier, mode, auditor, test_target)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, ?, 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
     ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.owner_approval ? "awaiting_approval" : "approved", j.at, j.at, j.token, JSON.stringify(j.related), j.actor,
-      j.owner_approval ? "plan" : "auto", j.handoff, j.brief, j.agent, j.tier, j.mode, j.auditor,
+      j.owner_approval ? "plan" : "auto", j.handoff, j.at, j.brief, j.agent, j.tier, j.mode, j.auditor,
       j.test_target ?? null, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
