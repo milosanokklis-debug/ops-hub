@@ -66,6 +66,8 @@ export interface Job {
   /** v3.2: present on v3 jobs only (v1 jobs keep exactly the v1 fields). */
   flow?: "v3";
   handoff?: string | null;
+  /** v3.63: when the handoff was last stored (qualify or fix-job create); null without a handoff. */
+  handoff_at?: string | null;
   brief?: string | null;
   agent?: string | null;
   tier?: Tier | null;

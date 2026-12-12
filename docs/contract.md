@@ -60,6 +60,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
+| GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
 | GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. The test run also takes `targets` (1-30) or `all: true`, and a hub-lane console owner turn may start it. A `{target}` body from the owner and other auditors unchanged; see v3.62 | v3.62 |
 | POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.62 | v3.62 |
 
@@ -1881,6 +1882,17 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `needs_answers`, or `failed`/`dead`), its finding no longer counts as held: POST /admin/findings and a new fix for it
   are accepted again.
 - **Client.** `FixRequest` gains `approval?: "owner"`.
+
+## Contract v3.63: handoff time
+
+- **`handoff_at`** (ISO time or null) on every full job read (GET /jobs, GET /jobs/:id and the job each job route
+  returns; not on `fields=summary`). POST /queue/:id/qualify sets it to the qualify time on every qualify, so a
+  re-qualify after a reject or chat replaces `handoff` and moves `handoff_at`. A fix job (POST /admin/findings/:id/fix
+  and the auditor loop) is created with it set. Jobs without a handoff read null. A reject or chat message keeps the
+  stored handoff and its time until the next qualify.
+- **Migration 0042** adds `jobs.handoff_at` and backfills it from the job's latest `job.qualified` event, else
+  `updated_at`, for jobs with a non-empty handoff.
+- **Client 0.23.0.** `Job` gains `handoff_at?: string | null`.
 
 ## Contract v3.62: hub-improver
 

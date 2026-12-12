@@ -151,8 +151,8 @@ export async function qualify(c: Ctx): Promise<Response> {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
       guard: `NOT ${PLAN_UNREAD}`,
-      set: "handoff = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
-      binds: [handoff, brief, agent, tier, mode, reasoning, repo, related, estimate],
+      set: "handoff = ?, handoff_at = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL",
+      binds: [handoff, iso(c.now), brief, agent, tier, mode, reasoning, repo, related, estimate],
     };
   });
 }

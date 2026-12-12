@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys, personClient, verifySignature, canonicalString } from "../src/index.js";
 
@@ -89,5 +90,17 @@ describe("contract v3 calls", () => {
     const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
     await c.getJob("j 1");
     expect(seen.map(line)).toEqual(["GET /d/v1/jobs/j%201"]);
+  });
+
+  it("v3.63 getJob returns handoff_at; the client is 0.23.0", async () => {
+    const keys = await generateDeviceKeys();
+    const at = "2026-12-12T10:00:00.000Z";
+    const f = (async () => Response.json({ id: "j1", handoff: "# H", handoff_at: at })) as typeof fetch;
+    const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    const job = await c.getJob("j1");
+    const got: string | null | undefined = job.handoff_at;
+    expect(got).toBe(at);
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect(pkg.version).toBe("0.23.0");
   });
 });
