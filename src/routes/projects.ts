@@ -73,11 +73,28 @@ async function full(db: D1Database, p: ProjectRow) {
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key"]);
-  const lane = oneOf(b.lane, "lane", LANES);
+  return insertProject(c, oneOf(b.lane, "lane", LANES), b, reqStr(b.idempotency_key, "idempotency_key", 500));
+}
+
+/** v3.62: the device holding a running hub-improver audit job proposes its one hub project (key `hub-improver:<job id>`). */
+async function proposeProject(c: Ctx): Promise<Response> {
+  const [id] = c.params;
+  const k = c.caller;
+  const held = k.kind === "device" && !k.console && k.turnToken === undefined && await c.env.DB.prepare(
+    "SELECT 1 FROM jobs WHERE id = ? AND auditor = 'hub-improver' AND lane = 'hub' AND state = 'building' AND claimed_by = ? AND lease_expires_at > ?",
+  ).bind(id, k.deviceId, iso(c.now)).first();
+  if (!held) throw forbidden("only the device running this hub-improver audit job proposes its project");
+  const b = jsonBody(c);
+  onlyKeys(b, ["title", "proposal", "repos", "idempotency_key"]);
+  if (b.idempotency_key !== `hub-improver:${id}`) throw badBody(`idempotency_key must be hub-improver:${id}`);
+  return insertProject(c, "hub", b, `hub-improver:${id}`);
+}
+
+/** A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. */
+async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key: string): Promise<Response> {
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
-  const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
@@ -480,6 +497,7 @@ async function get(c: Ctx): Promise<Response> {
 
 export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/projects$/, bases: ["device", "person"], handler: createProject },
+  { method: "POST", pattern: /^\/queue\/([^/]+)\/project$/, bases: ["device", "person"], handler: proposeProject },
   { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: listProjects },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },

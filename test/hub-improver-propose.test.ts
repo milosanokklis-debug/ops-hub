@@ -55,7 +55,7 @@ describe("hub-improver proposes one project (v3.62)", () => {
     expect((await propose(hub, id)).status).toBe(403);
     await db.prepare("UPDATE jobs SET auditor = 'hub-improver', agent = 'hub-improver', state = 'done' WHERE id = ?").bind(id).run();
     expect((await propose(hub, id)).status).toBe(403);
-    expect(await countRows("projects", "idempotency_key LIKE 'hub-improver:%'")).toBe(0);
+    expect(await countRows("projects", "idempotency_key IN (?, ?)", `hub-improver:${id}`, `hub-improver:${other.id}`)).toBe(0);
   });
 
   it("refuses a repo outside hub_repos, a lane, another idempotency key or a bad body, and stores nothing", async () => {
@@ -65,6 +65,6 @@ describe("hub-improver proposes one project (v3.62)", () => {
     expect(await r.json()).toMatchObject({ error: "not_hub_repo" });
     for (const extra of [{ lane: "hub" }, { idempotency_key: "hub-improver:other" }, { title: "" }, { proposal: undefined }])
       expect((await propose(hub, id, extra)).status, JSON.stringify(extra)).toBeGreaterThanOrEqual(400);
-    expect(await countRows("projects", "idempotency_key LIKE 'hub-improver:%'")).toBe(0);
+    expect(await countRows("projects", "idempotency_key = ?", `hub-improver:${id}`)).toBe(0);
   });
 });

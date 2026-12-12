@@ -10,7 +10,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
-  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary,
+  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -168,6 +168,8 @@ export function deviceClient(o: DeviceClientOptions) {
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
     claim: (q?: { stage: ClaimStage; exclude_projects?: boolean }) => send<Job | null>("POST", "/queue/claim", q),
+    /** v3.62: the hub-improver audit job this device runs proposes its one hub project (key `hub-improver:<job id>`). */
+    proposeProject: (id: string, p: ProposeProjectInput) => send<Project>("POST", `/queue/${seg(id)}/project`, p),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
     /** v3.5: audience owner or steven (default: owner for v1 and qualifying jobs, steven while building). */
     ask: (id: string, text: string, audience?: "owner" | "steven") => send<Job>("POST", `/queue/${seg(id)}/ask`, audience ? { text, audience } : { text }),

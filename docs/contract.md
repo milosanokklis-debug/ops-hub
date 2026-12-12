@@ -61,6 +61,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
 | GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. Other auditors unchanged; see v3.62 | v3.62 |
+| POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.62 | v3.62 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1887,4 +1888,11 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   lists it (ordered by key, after `hub-audit`). When due, the minute loop opens one audit job with `jobs.auditor` =
   `agent` = `hub-improver` on `milosanokklis-debug/ops-controller` with `milosanokklis-debug/ops-hub` related, and POST
   /admin/auditors/:key/test accepts it. `agent-improver` is unchanged.
-- **Client.** `AuditorKey` gains `"hub-improver"`.
+- **POST /queue/:id/project** (new). Body `title`, `proposal`, optional `repos` and `idempotency_key`, which must be
+  `hub-improver:<job id>` (else 422 bad body; `lane` and other keys too). Only a device holding job `:id` while it is a
+  hub-lane `hub-improver` audit job in `building` under a live lease may call it; every other caller (a person, a
+  console turn, another device, another auditor's or a builder's job, a finished job) gets 403 forbidden. Repos outside
+  hub_repos: 403 `not_hub_repo`. It creates the project as POST /projects does with lane `hub`: PLAN drive, state
+  `planning`, its planning job qualifying, nothing started; 201 the first time, 200 with the same project after.
+- **Client 0.22.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
+  `ProposeProjectInput`.
