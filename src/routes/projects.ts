@@ -73,7 +73,9 @@ async function full(db: D1Database, p: ProjectRow) {
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key"]);
-  return insertProject(c, oneOf(b.lane, "lane", LANES), b, reqStr(b.idempotency_key, "idempotency_key", 500));
+  const key = reqStr(b.idempotency_key, "idempotency_key", 500);
+  if (key.startsWith("hub-improver:")) throw badBody("hub-improver: keys belong to POST /queue/:id/project");
+  return insertProject(c, oneOf(b.lane, "lane", LANES), b, key);
 }
 
 /** v3.62: the device holding a running hub-improver audit job proposes its one hub project (key `hub-improver:<job id>`). */
