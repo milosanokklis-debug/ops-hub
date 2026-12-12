@@ -59,6 +59,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /projects, POST /console/projects; POST /projects/:id/jobs; queue claim `stage: approved`; minute loop `projects` (auto-approve) | `repos` is optional (or `[]`): the planning and change jobs have no repo and the Qualifier picks it; a job without a repo is never auto-approved nor claimed by a Builder. Bodies with repos unchanged; see v3.58 | v3.58 |
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
+| POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1509,7 +1510,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   `auditor`). This is the auditor's memory. **POST /admin/findings/:id/notes** `{text}` → 201 (404 unknown finding).
   **POST /admin/target-notes** `{auditor, target, text}` → 201, for a target with no finding.
 - **POST /admin/findings/:id/fix** `{repo, related_repos?, title, prompt, handoff, brief? (default the title), agent
-  (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), dry_run?}`.
+  (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), approval? (v3.61), dry_run?}`.
   Order: 422 bad body, 404 unknown finding, 403 `not_hub_repo` (repos checked against hub_repos), 409 `duplicate` when
   the finding has an open or merged fix. With `dry_run: true`: 200 `{dry_run: true, job: <the row it would create>}`,
   nothing written; an unknown finding id is not 404 there (v3.52). Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
@@ -1867,3 +1868,14 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   /admin/findings, and drafts its per-agent records as target notes (POST /admin/target-notes). No other route or
   body changes.
 - **Client.** `AuditorKey` gains `"agent-improver"`.
+
+## Contract v3.61: fix jobs for owner approval
+
+- **POST /admin/findings/:id/fix** takes an optional `approval: "owner"` (any other value: 422 bad body). With it the
+  job is inserted like any fix job (handoff, brief, agent, tier, mode, finding `fixing`) but in `awaiting_approval`,
+  drive `plan`: a hub-lane PLAN job, so only the owner approves it (the v3.25 rule: no device, no console event turn).
+  `dry_run: true` reports that state and drive. Without `approval` the job is `approved`, drive `auto`, as before.
+- **Freed finding.** When the owner rejects or cancels such a job (it is back in `draft`, `qualifying` or
+  `needs_answers`, or `failed`/`dead`), its finding no longer counts as held: POST /admin/findings and a new fix for it
+  are accepted again.
+- **Client.** `FixRequest` gains `approval?: "owner"`.
