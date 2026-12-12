@@ -8,7 +8,6 @@ const T = Date.parse("2026-12-01T10:00:00.000Z");
 const db = env.DB;
 const REPOS = ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"];
 
-/** A hub device holding a running (building) audit job of `key`. */
 async function running(key: string): Promise<{ hub: TestDevice; id: string }> {
   await db.batch([
     db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
