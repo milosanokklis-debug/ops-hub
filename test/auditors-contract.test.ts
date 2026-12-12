@@ -75,3 +75,15 @@ describe("contract v3.60 (agent-improver)", () => {
     expect(k).toBe("agent-improver");
   });
 });
+
+describe("contract v3.61 (fix jobs that wait for the owner)", () => {
+  it("documents approval owner on the fix route and types it", () => {
+    const at = contract.indexOf("## Contract v3.61: fix jobs for owner approval");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.60"));
+    const v361 = contract.slice(at);
+    for (const s of ['`approval: "owner"`', "`awaiting_approval`", "`plan`", "422", "rejects or cancels"]) expect(v361, s).toContain(s);
+    expect(contract).toMatch(/\| POST \/admin\/findings\/:id\/fix \| .* \| v3\.61 \|/);
+    const f: FixRequest = { repo: "r", title: "t", prompt: "p", handoff: "h", agent: "ops-builder", tier: "opus", approval: "owner" };
+    expect(f.approval).toBe("owner");
+  });
+});

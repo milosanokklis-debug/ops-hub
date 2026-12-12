@@ -507,6 +507,7 @@ export interface FindingsResponse {
 export interface FixRequest {
   repo: string; related_repos?: string[]; title: string; prompt: string; handoff: string; brief?: string;
   agent: "ops-builder" | "ui-builder" | "local-builder" | "ui-forge"; tier: "opus" | "sonnet"; mode?: "light" | "critical"; dry_run?: boolean;
+  /** v3.61: "owner": the job waits in awaiting_approval, PLAN drive, for the owner */ approval?: "owner";
 }
 /** v3.42: a sweep report (POST /admin/sweeps returns it, GET /admin/sweeps lists them). */
 export interface SweepReport {
