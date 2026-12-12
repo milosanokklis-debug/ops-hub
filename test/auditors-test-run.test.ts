@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { auditorsLoop } from "../src/loops/auditors";
-import { consoleCall, consoleTurn } from "./console-helpers";
+import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 
 const db = env.DB;
@@ -70,10 +70,10 @@ describe("auditor test run (v3.49)", () => {
     expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
   });
 
-  it("refuses a device and a console turn with 403", async () => {
+  it("refuses a device and a console event turn with 403", async () => {
     const hub = await makeDevice("hub");
     expect((await deviceCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" })).status).toBe(403);
-    expect((await consoleCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" }, await consoleTurn(hub))).status).toBe(403);
+    expect((await consoleCall(hub, "POST", "/admin/auditors/agent-audit/test", { target: "a" }, await consoleTurn(hub, "event"))).status).toBe(403);
   });
 
   it("lists running_test true only while the test job is open", async () => {
@@ -100,5 +100,66 @@ describe("auditor test run (v3.49)", () => {
     const jobs = await db.prepare("SELECT test_target, idempotency_key FROM jobs WHERE auditor = 'agent-audit' AND state = 'approved'").all();
     expect(jobs.results).toEqual([{ test_target: null, idempotency_key: `audit:agent-audit:${due}` }]);
     expect(await db.prepare("SELECT last_run_at FROM improvement_agents WHERE key = 'agent-audit'").first()).toEqual({ last_run_at: new Date(T).toISOString() });
+  });
+});
+
+describe("auditor test run from the hub console, target lists and all (v3.62)", () => {
+  const path = "/admin/auditors/hub-improver/test";
+  const stored = async (r: Response) => {
+    expect(r.status).toBe(201);
+    const job = (await r.json()) as { id: string; title: string };
+    const row = await db.prepare("SELECT test_target, created_by FROM jobs WHERE id = ?").bind(job.id).first<{ test_target: string; created_by: string }>();
+    await db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(job.id).run();
+    return { ...row!, title: job.title };
+  };
+  const ownerTurn = async (body: unknown) => {
+    const hub = await makeDevice("hub");
+    return consoleCall(hub, "POST", path, body, await consoleTurn(hub));
+  };
+
+  beforeEach(async () => {
+    await resetConsoles();
+    await db.batch([
+      db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
+      db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+      db.prepare("UPDATE improvement_agents SET selftest_state = NULL"),
+    ]);
+  });
+
+  it("lets a hub-lane owner console turn start a test job on a target, a list or all, as the hub console", async () => {
+    expect(await stored(await ownerTurn({ target: "system" })))
+      .toMatchObject({ test_target: "system", created_by: "console:hub", title: "Audit test: hub-improver on system" });
+    await resetConsoles();
+    expect(await stored(await ownerTurn({ targets: ["system", "other"] })))
+      .toMatchObject({ test_target: "system\nother", created_by: "console:hub", title: "Audit test: hub-improver on 2 targets" });
+    await resetConsoles();
+    expect(await stored(await ownerTurn({ all: true })))
+      .toMatchObject({ test_target: "*", created_by: "console:hub", title: "Audit test: hub-improver on all targets" });
+    expect(await stored(await personCall("POST", path, { all: true }))).toMatchObject({ test_target: "*", created_by: expect.stringMatching(/^person:/) });
+  });
+
+  it("refuses an event turn, a device and another lane's owner console turn with 403", async () => {
+    const hub = await makeDevice("hub");
+    const work = await makeDevice("work");
+    expect((await consoleCall(hub, "POST", path, { all: true }, await consoleTurn(hub, "event"))).status).toBe(403);
+    await resetConsoles();
+    expect((await deviceCall(hub, "POST", path, { all: true })).status).toBe(403);
+    expect((await consoleCall(work, "POST", path, { all: true }, await consoleTurn(work))).status).toBe(403);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
+  });
+
+  it("keeps the one-audit-job-at-a-time guard for an owner console turn", async () => {
+    await stored(await personCall("POST", path, { target: "system" }));
+    await db.prepare("UPDATE jobs SET state = 'building' WHERE auditor = 'hub-improver'").run();
+    expect((await ownerTurn({ all: true })).status).toBe(409);
+  });
+
+  it("takes exactly one of target, targets or all", async () => {
+    expect((await personCall("POST", path, { target: "system", all: true })).status).toBe(400);
+    expect((await personCall("POST", path, { target: "system", targets: ["system"] })).status).toBe(400);
+    for (const body of [{ all: false }, { targets: [] }, { targets: ["a\nb"] }, { targets: "system" }, { targets: [1] }, { targets: ["x".repeat(301)] },
+      { targets: Array.from({ length: 31 }, (_, i) => `t${i}`) }])
+      expect((await personCall("POST", path, body)).status, JSON.stringify(body)).toBe(422);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
   });
 });

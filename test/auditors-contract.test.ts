@@ -94,10 +94,12 @@ describe("contract v3.62 (hub-improver)", () => {
     expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.61"));
     const v362 = contract.slice(at);
     for (const s of ["`hub-improver`", "monthly", "milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub", "0041", "GET /admin/auditors",
-      "POST /queue/:id/project", "`hub-improver:<job id>`", "not_hub_repo", "`proposeProject`", "0.22.0"])
+      "POST /queue/:id/project", "`hub-improver:<job id>`", "not_hub_repo", "`proposeProject`", "0.22.0",
+      "`targets`", "`all: true`", "`*`", "owner turn", "console:hub", "test_target", "#135"])
       expect(v362, s).toContain(s);
     expect(contract).toMatch(/\| .*\/admin\/auditors.* \| v3\.62 \|/);
     expect(contract).toMatch(/\| POST \/queue\/:id\/project \| .* \| v3\.62 \|/);
+    expect(contract).toMatch(/\| .*\/admin\/auditors\/:key\/test.* \| v3\.62 \|/);
     const k: AuditorKey = "hub-improver";
     expect(k).toBe("hub-improver");
   });
