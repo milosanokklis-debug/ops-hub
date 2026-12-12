@@ -1901,5 +1901,6 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   console turn, another device, another auditor's or a builder's job, a finished job) gets 403 forbidden. Repos outside
   hub_repos: 403 `not_hub_repo`. It creates the project as POST /projects does with lane `hub`: PLAN drive, state
   `planning`, its planning job qualifying, nothing started; 201 the first time, 200 with the same project after.
+  POST /projects (and /console/projects) refuse an `idempotency_key` starting `hub-improver:` with 422.
 - **Client 0.22.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
   `ProposeProjectInput`.
