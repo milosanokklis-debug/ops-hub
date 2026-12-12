@@ -66,4 +66,10 @@ describe("hub-improver proposes one project (v3.62)", () => {
       expect((await propose(hub, id, extra)).status, JSON.stringify(extra)).toBeGreaterThanOrEqual(400);
     expect(await countRows("projects", "idempotency_key = ?", `hub-improver:${id}`)).toBe(0);
   });
+
+  it("keeps the hub-improver: keys for the route: POST /projects refuses them (422)", async () => {
+    const r = await personCall("POST", "/projects", { lane: "hub", title: "t", proposal: "p", idempotency_key: "hub-improver:J1" });
+    expect(r.status).toBe(422);
+    expect(await countRows("projects", "idempotency_key = 'hub-improver:J1'")).toBe(0);
+  });
 });
