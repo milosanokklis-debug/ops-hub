@@ -60,7 +60,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
-| GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. Other auditors unchanged; see v3.62 | v3.62 |
+| GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. The test run also takes `targets` (1-30) or `all: true`, and a hub-lane console owner turn may start it. A `{target}` body from the owner and other auditors unchanged; see v3.62 | v3.62 |
 | POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.62 | v3.62 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -1888,6 +1888,13 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   lists it (ordered by key, after `hub-audit`). When due, the minute loop opens one audit job with `jobs.auditor` =
   `agent` = `hub-improver` on `milosanokklis-debug/ops-controller` with `milosanokklis-debug/ops-hub` related, and POST
   /admin/auditors/:key/test accepts it. `agent-improver` is unchanged.
+- **POST /admin/auditors/:key/test** (the route part of the closed #135) takes exactly one of `target` (string, up to
+  300 characters, as in v3.49), `targets` (an array of 1-30 strings, each up to 300 characters, no newline) or `all: true`
+  (nothing else). Two of them: 400 `bad_request`; a bad value: 422. `jobs.test_target` stores the target, the list joined
+  with newlines, or `*` (every target); the title reads `on <target>`, `on <n> targets` or `on all targets`. Callers:
+  the owner (a person), or the hub-lane console in a live owner turn (signed device call with `X-Console-Token`; the
+  job's `created_by` is `console:hub`). A console event turn, a device without a turn and another lane's console stay
+  403. The kill-switch, self-test and one-audit-job-at-a-time refusals are unchanged.
 - **POST /queue/:id/project** (new). Body `title`, `proposal`, optional `repos` and `idempotency_key`, which must be
   `hub-improver:<job id>` (else 422 bad body; `lane` and other keys too). Only a device holding job `:id` while it is a
   hub-lane `hub-improver` audit job in `building` under a live lease may call it; every other caller (a person, a

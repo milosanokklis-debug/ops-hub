@@ -18,7 +18,7 @@ import { liveTurn } from "./console-turn";
 
 type Handler = (c: Ctx) => Promise<Response>;
 
-async function asConsole(c: Ctx): Promise<Ctx> {
+export async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");

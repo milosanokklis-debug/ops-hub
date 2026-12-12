@@ -7,6 +7,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
+import { asConsole } from "./console-jobs";
 
 const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improver", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
@@ -185,19 +186,47 @@ async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
   if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
 }
 
-/** v3.49: a one-shot audit job on one target; the auditor's schedule is not touched. */
-async function postTest(c: Ctx): Promise<Response> {
+/** v3.62: the owner, or the hub-lane console in a live owner turn (acting as console:hub); 403 otherwise. */
+async function ownerOrHubConsole(c: Ctx): Promise<Ctx> {
+  if (c.caller.kind === "device" && c.caller.turnToken !== undefined && c.caller.lane === "hub") {
+    const cc = await asConsole(c);
+    if (cc.caller.turnKind === "owner") return cc;
+  }
   assertOwner(c);
+  return c;
+}
+
+/** v3.62: exactly one of `target`, `targets` (1-30) or `all: true` -> [jobs.test_target, its title text]. */
+function testTargets(b: Record<string, unknown>): [string, string] {
+  if (["target", "targets", "all"].filter((k) => b[k] !== undefined).length > 1)
+    throw new HttpError(400, "bad_request", "send exactly one of target, targets or all");
+  if (b.all !== undefined) {
+    if (b.all !== true) throw badBody("all must be true");
+    return ["*", "all targets"];
+  }
+  if (b.targets !== undefined) {
+    if (!Array.isArray(b.targets) || b.targets.length < 1 || b.targets.length > 30) throw badBody("targets must be an array of 1-30 strings");
+    const list = b.targets.map((t, i) => reqStr(t, `targets[${i}]`, 300));
+    if (list.some((t) => t.includes("\n"))) throw badBody("a target may not contain a newline");
+    return [list.join("\n"), list.length === 1 ? list[0] : `${list.length} targets`];
+  }
+  const target = reqStr(b.target, "target", 300);
+  return [target, target];
+}
+
+/** v3.49: a one-shot audit job on its target(s) (v3.62: a list or all); the auditor's schedule is not touched. */
+async function postTest(c: Ctx): Promise<Response> {
+  c = await ownerOrHubConsole(c);
   const [key] = c.params;
   const repos = Object.hasOwn(AUDIT_REPOS, key) ? AUDIT_REPOS[key] : undefined;
   if (!repos) throw new HttpError(400, "bad_request", `only ${Object.keys(AUDIT_REPOS).join(", ")} have a test run`);
   const b = jsonBody(c);
-  onlyKeys(b, ["target"]);
-  const target = reqStr(b.target, "target", 300);
+  onlyKeys(b, ["target", "targets", "all"]);
+  const [target, label] = testTargets(b);
   const db = c.env.DB;
   await assertHubRepos(db, "hub", repos);
   const id = crypto.randomUUID();
-  const title = `Audit test: ${key} on ${target}`;
+  const title = `Audit test: ${key} on ${label}`;
   const [ins] = await db.batch(approvedJobInsert(db, {
     id, repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title, agent: key, tier: "opus", mode: "light",
     auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), test_target: target,
