@@ -60,6 +60,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
+| POST /jobs/:id/approve | A person also approves a job in `qualifying` or `needs_answers` that has a stored handoff: it approves the latest one, clears the lease and closes the open owner questions. Devices and the console: `awaiting_approval` only, unchanged; see v3.62 | v3.62 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -447,7 +448,7 @@ retried, then dead.
 |---|---|---|
 | `draft` | Created, not yet in the queue | Person or device of the lane: POST /jobs/:id/submit |
 | `qualifying` | Waiting for a Qualifier (lease_expires_at null) or held by one (lease set) | Qualifier: ask or qualify |
-| `needs_answers` | The Qualifier asked the owner; no lease | The last owner answer returns it to qualifying |
+| `needs_answers` | The Qualifier asked the owner; no lease | The last owner answer returns it to qualifying (a person may approve a stored handoff from here and from qualifying, v3.62) |
 | `awaiting_approval` | Handoff and brief stored; no lease | Person: approve or reject (or the job's own personal device, v3.11) |
 | `approved` | Waiting for a Builder | Builder: claim {stage: approved} |
 | `building` | Held by a Builder under a lease | Builder: report, complete |
@@ -537,14 +538,14 @@ Question (v3 fields):
 |---|---|---|---|
 | POST /jobs/:id/submit | Both | none | draft → qualifying. 409 bad_state in any other state |
 | POST /queue/:id/qualify | Device | (holder) {handoff, brief, agent, tier: opus or sonnet, reasoning} | qualifying → awaiting_approval, lease released. 409 bad_state while an owner question is open |
-| POST /jobs/:id/approve | Person (device: v3.11) | {note?} | awaiting_approval → approved, attempts reset to 0 |
+| POST /jobs/:id/approve | Person (device: v3.11) | {note?} | awaiting_approval → approved, attempts reset to 0. v3.62: a person also from qualifying or needs_answers when a handoff is stored |
 | POST /jobs/:id/reject | Person (device: v3.11) | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
 handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of `ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, tier one
 of `opus`, `sonnet`, mode one of `light`, `critical` (a missing or unknown agent or tier, or an unknown mode, is 422 bad_body, the hub's bad-body status, and the job stays
 qualifying), reasoning 1 to 500 on one line, note 1 to
 10,000. Approve of an awaiting_approval job that has no valid agent, tier and mode is 409 bad_state, and a claim with
-`stage: "approved"` skips such a job (204 when nothing else is ready; the same holds for a job without a mode). Approve and reject outside awaiting_approval are 409 bad_state; under /d/v1 they are 403 unless v3.11 allows
+`stage: "approved"` skips such a job (204 when nothing else is ready; the same holds for a job without a mode). Approve and reject outside awaiting_approval are 409 bad_state (v3.62: except a person's approve of a stored handoff); under /d/v1 they are 403 unless v3.11 allows
 the device.
 Events: `job.submitted`, `job.qualified`, `job.approved`, `job.rejected`.
 v3.40: a job of an active AUTO project can also be auto-approved by the hub, with no approve call (see v3.40).
@@ -1879,3 +1880,16 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `needs_answers`, or `failed`/`dead`), its finding no longer counts as held: POST /admin/findings and a new fix for it
   are accepted again.
 - **Client.** `FixRequest` gains `approval?: "owner"`.
+
+## Contract v3.62: approve any time after the first handoff
+
+- **POST /jobs/:id/approve** by a person (no device id, not a console) also moves a job in `qualifying` or
+  `needs_answers` to `approved` when it has a stored handoff (it was qualified at least once). It approves the latest
+  stored handoff, with the same agent, tier, mode and `no_repo` checks. The body stays `{note?}`.
+- **The run ends.** The same batch clears `claimed_by` and `lease_expires_at` and closes the job's open
+  owner questions (answer "(closed: the owner approved the handoff)", event `question.closed`). A running Qualifier's next
+  lease renew is `lease_lost`, and its late qualify or ask is 409, so a half-made revision never replaces the
+  approved handoff. An unread owner chat message does not block approve.
+- **Unchanged.** A job with no stored handoff, or in any other state, is 409 `bad_state`. Devices (v3.11) and the
+  console (`/console/jobs/:id/approve`) approve only in `awaiting_approval`, so they never approve a handoff the owner
+  sent back. Reject stays `awaiting_approval` only.

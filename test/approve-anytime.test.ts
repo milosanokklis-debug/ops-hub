@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import contract from "../docs/contract.md?raw";
 import { consoleCall, consoleTurn } from "./console-helpers";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
@@ -106,5 +107,15 @@ describe("v3.62 the owner approves a stored handoff any time", () => {
     expect(late.status).toBe(409);
     const row = await env.DB.prepare("SELECT state, handoff FROM jobs WHERE id = ?").bind(j.id).first<{ state: string; handoff: string }>();
     expect(row).toEqual({ state: "approved", handoff: "# Handoff" });
+  });
+});
+
+describe("contract v3.62 (approve any time after the first handoff)", () => {
+  it("documents the person-only rule, the cleared lease and the closed questions", () => {
+    const at = contract.indexOf("## Contract v3.62: approve any time after the first handoff");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.61"));
+    const v362 = contract.slice(at);
+    for (const s of ["`qualifying`", "`needs_answers`", "`lease_expires_at`", "owner questions", "`awaiting_approval` only", "`lease_lost`"]) expect(v362, s).toContain(s);
+    expect(contract).toMatch(/\| POST \/jobs\/:id\/approve \| .* \| v3\.62 \|/);
   });
 });
