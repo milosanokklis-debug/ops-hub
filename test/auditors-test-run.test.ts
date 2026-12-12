@@ -103,7 +103,7 @@ describe("auditor test run (v3.49)", () => {
   });
 });
 
-describe("auditor test run from the hub console, target lists and all (v3.62)", () => {
+describe("auditor test run from the hub console, target lists and all (v3.64)", () => {
   const path = "/admin/auditors/hub-improver/test";
   const stored = async (r: Response) => {
     expect(r.status).toBe(201);

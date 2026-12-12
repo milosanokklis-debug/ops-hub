@@ -88,18 +88,18 @@ describe("contract v3.61 (fix jobs that wait for the owner)", () => {
   });
 });
 
-describe("contract v3.62 (hub-improver)", () => {
-  it("documents the hub-improver auditor, its repos and migration 0041", () => {
-    const at = contract.indexOf("## Contract v3.62: hub-improver");
-    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.61"));
-    const v362 = contract.slice(at);
-    for (const s of ["`hub-improver`", "monthly", "milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub", "0041", "GET /admin/auditors",
-      "POST /queue/:id/project", "`hub-improver:<job id>`", "not_hub_repo", "`proposeProject`", "0.22.0",
+describe("contract v3.64 (hub-improver)", () => {
+  it("documents the hub-improver auditor, its repos and migration 0043", () => {
+    const at = contract.indexOf("## Contract v3.64: hub-improver");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.63"));
+    const v364 = contract.slice(at);
+    for (const s of ["`hub-improver`", "monthly", "milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub", "0043", "GET /admin/auditors",
+      "POST /queue/:id/project", "`hub-improver:<job id>`", "not_hub_repo", "`proposeProject`", "0.24.0", "reads per day",
       "`targets`", "`all: true`", "`*`", "owner turn", "console:hub", "test_target", "#135"])
-      expect(v362, s).toContain(s);
-    expect(contract).toMatch(/\| .*\/admin\/auditors.* \| v3\.62 \|/);
-    expect(contract).toMatch(/\| POST \/queue\/:id\/project \| .* \| v3\.62 \|/);
-    expect(contract).toMatch(/\| .*\/admin\/auditors\/:key\/test.* \| v3\.62 \|/);
+      expect(v364, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/auditors.* \| v3\.64 \|/);
+    expect(contract).toMatch(/\| POST \/queue\/:id\/project \| .* \| v3\.64 \|/);
+    expect(contract).toMatch(/\| .*\/admin\/auditors\/:key\/test.* \| v3\.64 \|/);
     const k: AuditorKey = "hub-improver";
     expect(k).toBe("hub-improver");
   });

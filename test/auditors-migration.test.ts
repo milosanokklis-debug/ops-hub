@@ -91,9 +91,9 @@ describe("migration 0040 (agent-improver)", () => {
   });
 });
 
-describe("migration 0041 (hub-improver)", () => {
+describe("migration 0043 (hub-improver)", () => {
   it("seeds hub-improver disabled and monthly, and leaves agent-improver as it was", async () => {
-    expect(all.map((m) => m.name)).toContain("0041_hub_improver.sql");
+    expect(all.map((m) => m.name)).toContain("0043_hub_improver.sql");
     await applyD1Migrations(db, all);
     expect(await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key = 'hub-improver'").first())
       .toEqual({ key: "hub-improver", enabled: 0, cadence: "monthly", next_run_at: null });

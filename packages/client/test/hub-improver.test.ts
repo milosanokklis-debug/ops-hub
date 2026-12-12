@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys } from "../src/index.js";
 
-describe("v3.62 hub-improver project proposal", () => {
+describe("v3.64 hub-improver project proposal", () => {
   it("proposeProject posts the signed body to the holder route", async () => {
     const seen: { method: string; path: string; body: unknown; signed: boolean }[] = [];
     const f = (async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -24,7 +24,7 @@ const body = (id: string, extra: Record<string, unknown> = {}) =>
   ({ title: "Hub Improver: December recommendations", proposal: "## 1. Trim prompts\nWhat/Why: ...", repos: REPOS, idempotency_key: `hub-improver:${id}`, ...extra });
 const propose = (d: TestDevice, id: string, extra: Record<string, unknown> = {}) => deviceCall(d, "POST", `/queue/${id}/project`, body(id, extra));
 
-describe("hub-improver proposes one project (v3.62)", () => {
+describe("hub-improver proposes one project (v3.64)", () => {
   beforeEach(() => resetConsoles());
 
   it("creates one hub-lane PLAN project with its planning job, and the same call returns the same project", async () => {
