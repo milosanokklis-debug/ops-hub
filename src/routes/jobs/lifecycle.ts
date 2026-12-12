@@ -28,6 +28,9 @@ export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejec
   return `${verb} by ${c.caller.actor} (setting ${perm.key})${note ? `: ${note}` : ""}`;
 }
 
+const APPROVE_STATES = ["qualifying", "needs_answers", "awaiting_approval"];
+const APPROVED_ANSWER = "(closed: the owner approved the handoff)";
+
 export async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
@@ -58,8 +61,6 @@ export async function approve(c: Ctx): Promise<Response> {
   });
 }
 
-const APPROVE_STATES = ["qualifying", "needs_answers", "awaiting_approval"];
-const APPROVED_ANSWER = "(closed: the owner approved the handoff)";
 
 export async function reject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
