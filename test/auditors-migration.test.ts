@@ -27,7 +27,7 @@ describe("migration 0027 (auditors)", () => {
 
     await applyD1Migrations(db, all);
 
-    expect((await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key != 'agent-improver' ORDER BY key").all()).results).toEqual([
+    expect((await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key NOT IN ('agent-improver', 'hub-improver') ORDER BY key").all()).results).toEqual([
       { key: "agent-audit", enabled: 0, cadence: "weekly", next_run_at: null },
       { key: "hub-audit", enabled: 0, cadence: "weekly", next_run_at: null },
       { key: "lane-sweep", enabled: 0, cadence: "daily", next_run_at: null },
@@ -88,5 +88,16 @@ describe("migration 0040 (agent-improver)", () => {
     await applyD1Migrations(db, all);
     expect(await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key = 'agent-improver'").first())
       .toEqual({ key: "agent-improver", enabled: 0, cadence: "weekly", next_run_at: null });
+  });
+});
+
+describe("migration 0041 (hub-improver)", () => {
+  it("seeds hub-improver disabled and monthly, and leaves agent-improver as it was", async () => {
+    expect(all.map((m) => m.name)).toContain("0041_hub_improver.sql");
+    await applyD1Migrations(db, all);
+    expect(await db.prepare("SELECT key, enabled, cadence, next_run_at FROM improvement_agents WHERE key = 'hub-improver'").first())
+      .toEqual({ key: "hub-improver", enabled: 0, cadence: "monthly", next_run_at: null });
+    expect(await db.prepare("SELECT key, enabled, cadence FROM improvement_agents WHERE key = 'agent-improver'").first())
+      .toEqual({ key: "agent-improver", enabled: 0, cadence: "weekly" });
   });
 });

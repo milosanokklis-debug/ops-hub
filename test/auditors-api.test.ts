@@ -14,10 +14,10 @@ const list = async () => (await (await personCall("GET", "/admin/auditors")).jso
 const one = async (key: string) => (await list()).auditors.find((a) => a.key === key)!;
 
 describe("auditor registry (v3.42)", () => {
-  it("lists the 4 seeded auditors, disabled, with the kill switch off and zero stats", async () => {
+  it("lists the 5 seeded auditors, disabled, with the kill switch off and zero stats", async () => {
     const l = await list();
     expect(l.kill_switch).toBe(false);
-    expect(l.auditors.map((a) => [a.key, a.enabled, a.cadence])).toEqual([["agent-audit", false, "weekly"], ["agent-improver", false, "weekly"], ["hub-audit", false, "weekly"], ["lane-sweep", false, "daily"]]);
+    expect(l.auditors.map((a) => [a.key, a.enabled, a.cadence])).toEqual([["agent-audit", false, "weekly"], ["agent-improver", false, "weekly"], ["hub-audit", false, "weekly"], ["hub-improver", false, "monthly"], ["lane-sweep", false, "daily"]]);
     expect(l.auditors[0]).toMatchObject({ running_job_id: null, selftest: { state: null, at: null, details: null },
       stats: { fix_jobs_started: 0, fix_jobs_merged: 0, cost_usd: 0, fix_cost_usd: 0, findings_open: 0 } });
   });

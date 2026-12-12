@@ -87,3 +87,16 @@ describe("contract v3.61 (fix jobs that wait for the owner)", () => {
     expect(f.approval).toBe("owner");
   });
 });
+
+describe("contract v3.62 (hub-improver)", () => {
+  it("documents the hub-improver auditor, its repos and migration 0041", () => {
+    const at = contract.indexOf("## Contract v3.62: hub-improver");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.61"));
+    const v362 = contract.slice(at);
+    for (const s of ["`hub-improver`", "monthly", "milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub", "0041", "GET /admin/auditors"])
+      expect(v362, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/auditors.* \| v3\.62 \|/);
+    const k: AuditorKey = "hub-improver";
+    expect(k).toBe("hub-improver");
+  });
+});
