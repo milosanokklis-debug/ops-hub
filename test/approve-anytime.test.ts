@@ -5,7 +5,7 @@ import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
 // v3.62: the owner approves the latest stored handoff from qualifying or needs_answers too, ending the Qualifier's run.
 interface Job {
-  id: string; state: string; claimed_by: string | null; lease_expires_at: string | null; attempts: number;
+  id: string; state: string; attempts: number;
   questions: { id: string; answer: string | null }[];
 }
 let seq = 0;
@@ -16,6 +16,7 @@ const body = (drive: "plan" | "auto") => {
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "opus", mode: "light", reasoning: "Small." };
 const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
 const getJob = async (id: string) => (await (await personCall("GET", `/jobs/${id}`)).json()) as Job;
+const holder = (id: string) => env.DB.prepare("SELECT claimed_by, lease_expires_at FROM jobs WHERE id = ?").bind(id).first();
 const approve = (id: string) => personCall("POST", `/jobs/${id}/approve`, {});
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 
@@ -33,7 +34,7 @@ async function sentBack(d: TestDevice, drive: "plan" | "auto" = "plan"): Promise
 /** The job claimed again by d (a live Qualifier lease), with the owner's chat read. */
 async function reclaimed(d: TestDevice, id: string): Promise<void> {
   expect((await post(d, "/queue/claim", { stage: "qualifying" })).status).toBe(200);
-  expect((await getJob(id)).claimed_by).not.toBeNull();
+  expect((await holder(id))?.claimed_by).not.toBeNull();
   await env.DB.prepare("UPDATE jobs SET chat_read_seq = (SELECT COALESCE(MAX(seq), 0) FROM job_messages WHERE job_id = ?) WHERE id = ?").bind(id, id).run();
 }
 
@@ -49,7 +50,8 @@ describe("v3.62 the owner approves a stored handoff any time", () => {
     await reclaimed(d, j.id);
     const r = await approve(j.id);
     expect(r.status).toBe(200);
-    expect(await getJob(j.id)).toMatchObject({ state: "approved", claimed_by: null, lease_expires_at: null, attempts: 0 });
+    expect(await getJob(j.id)).toMatchObject({ state: "approved", attempts: 0 });
+    expect(await holder(j.id)).toEqual({ claimed_by: null, lease_expires_at: null });
   });
 
   it("(b) a needs_answers job is approved and its open owner question is closed", async () => {
