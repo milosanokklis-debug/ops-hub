@@ -8,7 +8,7 @@ import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } f
 import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
 
-const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "lane-sweep"] as const;
+const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improver", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
 export type Cadence = keyof typeof CADENCE_MS;
 const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
@@ -20,6 +20,7 @@ export const AUDIT_REPOS: Record<string, string[]> = {
   "agent-audit": ["milosanokklis-debug/ops-controller"],
   "agent-improver": ["milosanokklis-debug/ops-controller"],
   "hub-audit": ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"],
+  "hub-improver": ["milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub"],
 };
 
 export interface AuditorRow {

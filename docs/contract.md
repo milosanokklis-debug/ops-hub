@@ -60,6 +60,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /consoles/:lane/terminals; POST /consoles/:lane/terminals/:n, /consoles/:lane/terminals/:n/close; `?terminal=` on the person console routes; GET /console/pending, POST /console/claim | Up to 3 lane console terminals per lane, each with its own chat, session and turn; pending lists them, claim takes `terminal`. Migration 0039. Without `terminal` every route is terminal 1, unchanged; see v3.59 | v3.59 |
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
+| GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. Other auditors unchanged; see v3.62 | v3.62 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1879,3 +1880,11 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `needs_answers`, or `failed`/`dead`), its finding no longer counts as held: POST /admin/findings and a new fix for it
   are accepted again.
 - **Client.** `FixRequest` gains `approval?: "owner"`.
+
+## Contract v3.62: hub-improver
+
+- **New auditor.** Migration 0041 seeds `hub-improver` in `improvement_agents`: disabled, monthly. GET /admin/auditors
+  lists it (ordered by key, after `hub-audit`). When due, the minute loop opens one audit job with `jobs.auditor` =
+  `agent` = `hub-improver` on `milosanokklis-debug/ops-controller` with `milosanokklis-debug/ops-hub` related, and POST
+  /admin/auditors/:key/test accepts it. `agent-improver` is unchanged.
+- **Client.** `AuditorKey` gains `"hub-improver"`.
