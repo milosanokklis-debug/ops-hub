@@ -168,7 +168,7 @@ export function deviceClient(o: DeviceClientOptions) {
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
     claim: (q?: { stage: ClaimStage; exclude_projects?: boolean }) => send<Job | null>("POST", "/queue/claim", q),
-    /** v3.62: the hub-improver audit job this device runs proposes its one hub project (key `hub-improver:<job id>`). */
+    /** v3.64: the hub-improver audit job this device runs proposes its one hub project (key `hub-improver:<job id>`). */
     proposeProject: (id: string, p: ProposeProjectInput) => send<Project>("POST", `/queue/${seg(id)}/project`, p),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
     /** v3.5: audience owner or steven (default: owner for v1 and qualifying jobs, steven while building). */

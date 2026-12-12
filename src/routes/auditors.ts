@@ -186,7 +186,7 @@ async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
   if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
 }
 
-/** v3.62: the owner, or the hub-lane console in a live owner turn (acting as console:hub); 403 otherwise. */
+/** v3.64: the owner, or the hub-lane console in a live owner turn (acting as console:hub); 403 otherwise. */
 async function ownerOrHubConsole(c: Ctx): Promise<Ctx> {
   if (c.caller.kind === "device" && c.caller.turnToken !== undefined && c.caller.lane === "hub") {
     const cc = await asConsole(c);
@@ -196,7 +196,7 @@ async function ownerOrHubConsole(c: Ctx): Promise<Ctx> {
   return c;
 }
 
-/** v3.62: exactly one of `target`, `targets` (1-30) or `all: true` -> [jobs.test_target, its title text]. */
+/** v3.64: exactly one of `target`, `targets` (1-30) or `all: true` -> [jobs.test_target, its title text]. */
 function testTargets(b: Record<string, unknown>): [string, string] {
   if (["target", "targets", "all"].filter((k) => b[k] !== undefined).length > 1)
     throw new HttpError(400, "bad_request", "send exactly one of target, targets or all");
@@ -214,7 +214,7 @@ function testTargets(b: Record<string, unknown>): [string, string] {
   return [target, target];
 }
 
-/** v3.49: a one-shot audit job on its target(s) (v3.62: a list or all); the auditor's schedule is not touched. */
+/** v3.49: a one-shot audit job on its target(s) (v3.64: a list or all); the auditor's schedule is not touched. */
 async function postTest(c: Ctx): Promise<Response> {
   c = await ownerOrHubConsole(c);
   const [key] = c.params;

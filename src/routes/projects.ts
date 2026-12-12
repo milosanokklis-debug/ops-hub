@@ -78,7 +78,7 @@ export async function createProject(c: Ctx): Promise<Response> {
   return insertProject(c, oneOf(b.lane, "lane", LANES), b, key);
 }
 
-/** v3.62: the device holding a running hub-improver audit job proposes its one hub project (key `hub-improver:<job id>`). */
+/** v3.64: the device holding a running hub-improver audit job proposes its one hub project (key `hub-improver:<job id>`). */
 async function proposeProject(c: Ctx): Promise<Response> {
   const [id] = c.params;
   const k = c.caller;

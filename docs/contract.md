@@ -61,8 +61,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/auditors; POST /admin/findings, /admin/target-notes; minute loop `auditors` | New auditor `agent-improver` (disabled, weekly, audit jobs on ops-controller); findings may use kind `enhance`. Migration 0040. Other auditors unchanged; see v3.60 | v3.60 |
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
 | GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
-| GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0041. The test run also takes `targets` (1-30) or `all: true`, and a hub-lane console owner turn may start it. A `{target}` body from the owner and other auditors unchanged; see v3.62 | v3.62 |
-| POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.62 | v3.62 |
+| GET /admin/auditors; POST /admin/auditors/:key/test; minute loop `auditors` | New auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0043. The test run also takes `targets` (1-30) or `all: true`, and a hub-lane console owner turn may start it. A `{target}` body from the owner and other auditors unchanged; see v3.64 | v3.64 |
+| POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.64 | v3.64 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1894,9 +1894,9 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `updated_at`, for jobs with a non-empty handoff.
 - **Client 0.23.0.** `Job` gains `handoff_at?: string | null`.
 
-## Contract v3.62: hub-improver
+## Contract v3.64: hub-improver
 
-- **New auditor.** Migration 0041 seeds `hub-improver` in `improvement_agents`: disabled, monthly. GET /admin/auditors
+- **New auditor.** Migration 0043 seeds `hub-improver` in `improvement_agents`: disabled, monthly. GET /admin/auditors
   lists it (ordered by key, after `hub-audit`). When due, the minute loop opens one audit job with `jobs.auditor` =
   `agent` = `hub-improver` on `milosanokklis-debug/ops-controller` with `milosanokklis-debug/ops-hub` related, and POST
   /admin/auditors/:key/test accepts it. `agent-improver` is unchanged.
@@ -1914,5 +1914,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   hub_repos: 403 `not_hub_repo`. It creates the project as POST /projects does with lane `hub`: PLAN drive, state
   `planning`, its planning job qualifying, nothing started; 201 the first time, 200 with the same project after.
   POST /projects (and /console/projects) refuse an `idempotency_key` starting `hub-improver:` with 422.
-- **Client 0.22.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
+  D1 reads per day: at most 1 call per hub-improver audit job (about 1 a month): 1 primary-key row for the job check plus
+  the project insert batch (as POST /projects). No new loop; the `auditors` loop reads one more auditor row per run.
+- **Client 0.24.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
   `ProposeProjectInput`.
