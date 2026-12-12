@@ -28,19 +28,39 @@ export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejec
   return `${verb} by ${c.caller.actor} (setting ${perm.key})${note ? `: ${note}` : ""}`;
 }
 
+const APPROVE_STATES = ["qualifying", "needs_answers", "awaiting_approval"];
+const APPROVED_ANSWER = "(closed: the owner approved the handoff)";
+
 export async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
   const audit = await selfDecision(c, c.params[0], "approved", null);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
-  const row = await c.env.DB.prepare(`SELECT state, drive, repo, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`).bind(c.params[0]).first<{ state: string; drive: string; repo: string; ok: number | null }>();
+  const id = c.params[0];
+  const db = c.env.DB;
+  const row = await db.prepare(`SELECT state, drive, repo, handoff IS NOT NULL AS stored, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`).bind(id)
+    .first<{ state: string; drive: string; repo: string; stored: number; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
-  if (row?.state === "awaiting_approval" && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
-  if (row?.state === "awaiting_approval" && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
-  // v3.4: approval starts a new stage, so the attempts count starts again.
-  return transition(c, c.params[0], "awaiting_approval", "state = 'approved', attempts = 0, decision_note = ?", [note], "job.approved", audit);
+  // v3.62: a person approves the latest stored handoff any time after the first qualify; devices and the console
+  // keep awaiting_approval only, so they never approve a handoff the owner sent back.
+  const from = !c.caller.deviceId && !c.caller.console && row?.stored ? APPROVE_STATES : ["awaiting_approval"];
+  const open = row && from.includes(row.state);
+  if (open && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
+  if (open && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
+  // v3.4: approval starts a new stage, so the attempts count starts again. v3.62: it ends a running Qualifier (its
+  // lease goes, so its next renew is lease_lost) and closes the job's open owner questions.
+  const m = meta(c, "question.closed");
+  return transition(c, id, from, "state = 'approved', attempts = 0, decision_note = ?, claimed_by = NULL, lease_expires_at = NULL", [note], "job.approved", audit, (token) => {
+    const qtoken = newToken();
+    return [
+      db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE job_id = ? AND answer IS NULL AND audience = 'owner' AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")
+        .bind(APPROVED_ANSWER, m.at, m.actor, qtoken, id, token, id),
+      eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
+    ];
+  });
 }
+
 
 export async function reject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
