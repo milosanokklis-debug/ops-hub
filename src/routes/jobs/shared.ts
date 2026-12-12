@@ -244,23 +244,28 @@ export async function jobHead(c: Ctx, id: string): Promise<Head> {
   return cur;
 }
 /**
- * The statements of one guarded state change on v3 job `id`: `set` applies only while the job is in `from` and
- * `guard` (SQL starting with " AND ", binds `gb`) holds; the update returns the id, and an event of `m` follows it.
+ * The statements of one guarded state change on v3 job `id`: `set` applies only while the job is in `from` (one
+ * state or a list) and `guard` (SQL starting with " AND ", binds `gb`) holds; the update returns the id, and an
+ * event of `m` follows it.
  */
-export function moveJob(db: D1Database, id: string, from: string, set: string, binds: unknown[], m: EventMeta, token: string, activityAt: string | null, guard = "", gb: unknown[] = []): D1PreparedStatement[] {
+export function moveJob(db: D1Database, id: string, from: string | string[], set: string, binds: unknown[], m: EventMeta, token: string, activityAt: string | null, guard = "", gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
       `UPDATE jobs SET ${set}, updated_at = ?, wtoken = ?, last_activity_at = COALESCE(?, last_activity_at)
-       WHERE id = ? AND flow = 'v3' AND state = ?${guard} RETURNING id`,
-    ).bind(...binds, m.at, token, activityAt, id, from, ...gb),
+       WHERE id = ? AND flow = 'v3' AND state IN (SELECT value FROM json_each(?))${guard} RETURNING id`,
+    ).bind(...binds, m.at, token, activityAt, id, JSON.stringify([from].flat()), ...gb),
     eventFor(db, "jobs", token, m, JOB_DATA),
   ];
 }
 
-/** Runs one guarded state change on job `id`: `set` applies only while the job is in `from`; 409 bad_state otherwise. */
-export async function transition(c: Ctx, id: string, from: string, set: string, binds: unknown[], type: string, audit?: string): Promise<Response> {
+/**
+ * Runs one guarded state change on job `id`: `set` applies only while the job is in `from` (one state or a list);
+ * 409 bad_state otherwise. `extra` statements run in the same batch and act only when the job row carries the token.
+ */
+export async function transition(c: Ctx, id: string, from: string | string[], set: string, binds: unknown[], type: string, audit?: string, extra?: (token: string) => D1PreparedStatement[]): Promise<Response> {
   const cur = await jobHead(c, id);
-  if (cur.flow !== "v3" || cur.state !== from) throw badState(`the job is ${cur.state}, not ${from}`);
+  const froms = [from].flat();
+  if (cur.flow !== "v3" || !froms.includes(cur.state)) throw badState(`the job is ${cur.state}, not ${froms.join(" or ")}`);
   const db = c.env.DB;
   const token = newToken();
   // An audited (device self-approval) change also needs the job to still be the caller's own job of its lane.
@@ -268,8 +273,9 @@ export async function transition(c: Ctx, id: string, from: string, set: string, 
   const [upd] = await db.batch([
     ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), own, own ? [c.caller.lane, c.caller.actor] : []),
     ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
+    ...(extra?.(token) ?? []),
   ]);
-  if (upd.results.length === 0) throw badState(`the job is no longer ${from}`);
+  if (upd.results.length === 0) throw badState(`the job is no longer ${froms.join(" or ")}`);
   return json(await oneJob(db, id));
 }
 
