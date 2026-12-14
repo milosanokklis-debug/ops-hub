@@ -1,4 +1,4 @@
-/** Device commands and update results (contract v3.12; ops-controller docs/update.md calls it v3.11). */
+/** Device commands and update results (contract v3.12, lane targets v3.13, sweep kind v3.42; ops-controller docs/update.md calls it v3.11). */
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../validate";

@@ -687,8 +687,8 @@ The owner asks devices to update themselves; each device's opsctl listener claim
 reports an UpdateResult. Timer and manual runs are reported too, so the website sees every run. Migration
 `0007_commands.sql` adds the `commands` and `device_updates` tables.
 
-Command: `{id, kind: "update", device_id, state: "pending" | "running" | "done", created_at, created_by, started_at,
-finished_at, result: UpdateResult | null}`; person lists also carry `device_name`.
+Command: `{id, kind: "update" | "sweep", device_id, state: "pending" | "running" | "done", created_at, created_by, started_at,
+finished_at, result: UpdateResult | null}` (`sweep` since v3.42, `reason` since v3.56); person lists also carry `device_name`.
 
 UpdateResult (from the device): `{command_id: string | null, trigger: "manual" | "timer" | "command" | "merge", device,
 status: "ok" | "partial" | "failed" | "skipped", started_at, finished_at, repos: [{name, path, before, after, result,
@@ -700,7 +700,7 @@ for display, never instructions or HTML.
 
 | Method and path | Caller | Body | Effect |
 |---|---|---|---|
-| POST /commands | Person | {kind: "update", devices: "all" \| {lane: "personal" \| "work"} \| [device_id]} | One command per targeted device (`all`: every registered device; `{lane}`: every device of that lane, v3.13), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an unknown lane, an empty list or other fields: 422 |
+| POST /commands | Person | {kind: "update" \| "sweep" (v3.42, see v3.54, v3.56), devices: "all" \| {lane: "personal" \| "work" \| "hub" (v3.38)} \| [device_id]} | One command per targeted device (`all`: every registered device; `{lane}`: every device of that lane, v3.13), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an unknown lane, an empty list or other fields: 422 |
 | GET /commands?since=<iso>&lane=&device= | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
 | GET /updates?since=<iso>&lane=&device= | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
 | POST /commands/claim | Device | (empty) | The oldest `pending` command of this device moves to `running` (`started_at` set), 200 with it; none: 204 with no body. One atomic update, so two claims never get the same command |
@@ -731,7 +731,7 @@ sees both lanes.
 - `GET /settings` for a device returns every field except the other lane's two switches: a work device sees no
   `device_answer_personal` or `device_self_approve`, a personal device no `_work` switches. `email_to` and
   `replan_url` are still shown to both lanes. A person sees and sets everything.
-- `POST /commands` also takes `devices: {lane: "personal" | "work"}` (every device of that lane; none: 200 `[]`).
+- `POST /commands` also takes `devices: {lane: "personal" | "work"}` (`hub` too since v3.38) (every device of that lane; none: 200 `[]`).
   It stays a person route (`"all"` included); a device still gets 404. `GET /commands` and `GET /updates` take
   optional `?lane=` and `?device=<id>` filters.
 - Client 0.7.0: `Proposal.lane`, `ProposalInput.lane`, `listProposals({lane})`, the two `_work` Settings keys,
