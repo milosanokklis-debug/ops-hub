@@ -63,6 +63,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve | A person also approves a job in `qualifying` or `needs_answers` that has a stored handoff: it approves the latest one, clears the lease and closes the open owner questions. Devices and the console: `awaiting_approval` only, unchanged; see v3.62 | v3.62 |
 | GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
 | POST /commands/:id/result | A running `sweep` command is 409 `bad_state` (finish it with POST /admin/sweeps), not done with a null result. A fix to v3.42 behaviour; update commands unchanged | v3.42 |
+| POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0043. Bodies without the new field unchanged; see v3.64 | v3.64 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1040,6 +1041,7 @@ Drive and merge permission:
 | POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
 | POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
+| POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.64); in an `event` turn 403 `forbidden` |
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
@@ -1906,3 +1908,35 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **Migration 0042** adds `jobs.handoff_at` and backfills it from the job's latest `job.qualified` event, else
   `updated_at`, for jobs with a non-empty handoff.
 - **Client 0.23.0.** `Job` gains `handoff_at?: string | null`.
+
+## Contract v3.64: work-lane infra estimate, review and cost approval
+
+- ops-controller calls this the hub v3.60 infra gate (CHANGELOG 'Work-lane infra gate (hub v3.60)').
+- **Numbers.** `cost_usd_month` (dollars a month), `grafana_queries_day`, `grafana_active_series`,
+  `grafana_logs_gb_month`, `grafana_traces_gb_month`, `storage_mb_month`, `latency_ms_p95`: each a number from 0 to
+  1e9 ("none expected" is 0 with a reason). `basis` is `{cost, grafana, storage, latency}`, each one line of 1 to 300
+  characters. Anything else is 422 `bad_body`.
+- **Estimate.** POST /queue/:id/qualify takes an optional `infra_estimate`: the numbers, `basis`, `caps`
+  (`{cost_usd_month, grafana_free, grafana_baseline}`, the last two `{active_series, logs_gb_month, traces_gb_month}`)
+  and an optional `grafana_others` (the other work-lane jobs' total when it was made). The hub adds `approval: null`;
+  sending `approval` is 422. A re-qualify keeps an owner approval only when the new `cost_usd_month` is not higher.
+- **Review.** PUT /jobs/:id/infra-review (a device of the job's lane, not the console) on a work-lane v3 job in
+  `building` or `review`: `{reviewer, sha, pr, final, basis, agree, verdict, grafana_others?, approval?}`; `sha` is a
+  full commit sha, `pr` a GitHub PR url, `verdict` `PASS` or `FAIL`. `approval` may only be `{source: "task", quote}`:
+  the quote (at least 10 characters) must appear verbatim in the job's prompt or handoff, else 422. Without one, an
+  existing review approval is kept when no `final` number is higher than the old review's. Another state is 409
+  `bad_state`. The hub sets `approval.by` and `approval.at`.
+- **Owner approval.** POST /jobs/:id/infra-approve `{note?}` (a person; the console only in an owner turn, else 403;
+  any other device 403 `forbidden`) on a job with an `infra_estimate`, from `qualifying` until done: it sets
+  `infra_estimate.approval` before a review exists, else `infra_review.approval`, to `{by, source: "owner", at}`, with
+  a `job.infra_approved` event and an audit row. Otherwise 409 `bad_state`. It approves cost and other overruns,
+  never Grafana: opsctl holds a job over the Grafana free plan whatever is approved.
+- **Grafana usage.** GET /infra/grafana-usage?exclude=<job id> (any device or person) returns `{active_series,
+  logs_gb_month, traces_gb_month, jobs}`: the sums over work-lane jobs with an `infra_estimate` that are not
+  cancelled, using `infra_review.final` when present, else the estimate. One row read per such job.
+- **Reads.** v3 job reads (not `fields=summary`) carry `infra_estimate` and `infra_review`, objects or null.
+- **Storage.** Migration 0043 adds `jobs.infra_estimate` and `jobs.infra_review` (JSON text, null) and the partial
+  index `jobs_infra`. A hub before v3.64 answers 422 `bad_body` (unknown field) to `infra_estimate` and 404 to the new
+  routes.
+- **Client 0.24.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
+  calls `grafanaUsage`, `putInfraReview`, `approveInfra` and `console.approveInfra`.
