@@ -6,7 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { int, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
 import {
-  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, loadConsole, loadConsoleWithSeq, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
+  ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, consoleRow, consoleStmt, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -129,8 +129,8 @@ async function append(c: Ctx): Promise<Response> {
        ON CONFLICT (turn_id, client_id) WHERE client_id IS NOT NULL DO NOTHING`,
     ).bind(t.lane, t.terminal, role, kind, body, at, t.turn_id, id, t.lane, t.turn_id);
   });
-  await db.batch(stmts);
-  const r = await loadConsoleWithSeq(db, t.lane, t.terminal);
+  const res = await db.batch([...stmts, consoleStmt(db, t.lane, t.terminal, true)]);
+  const r = consoleRow((res[stmts.length] as D1Result<ConsoleRow & { last_seq: number }>).results, t.terminal);
   return json({ last_seq: r.last_seq, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
@@ -147,9 +147,12 @@ async function setState(c: Ctx): Promise<Response> {
   const sess = sessionSet(b);
   const status = str(b.status, "status", { optional: true, nullable: true, max: 200 });
   const db = c.env.DB;
-  await db.prepare(`UPDATE consoles SET ${sess.set}, status = CASE WHEN ? THEN ? ELSE status END, updated_at = ? WHERE lane = ? AND turn_id = ?`)
-    .bind(...sess.binds, status !== undefined ? 1 : 0, status ?? null, iso(c.now), t.lane, t.turn_id).run();
-  const r = await loadConsole(db, t.lane, t.terminal);
+  const res = await db.batch([
+    db.prepare(`UPDATE consoles SET ${sess.set}, status = CASE WHEN ? THEN ? ELSE status END, updated_at = ? WHERE lane = ? AND turn_id = ?`)
+      .bind(...sess.binds, status !== undefined ? 1 : 0, status ?? null, iso(c.now), t.lane, t.turn_id),
+    consoleStmt(db, t.lane, t.terminal),
+  ]);
+  const r = consoleRow((res[1] as D1Result<ConsoleRow>).results, t.terminal);
   return json({ state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
@@ -180,8 +183,11 @@ async function renew(c: Ctx): Promise<Response> {
   onlyKeys(jsonBody(c), []);
   const expires = iso(Math.min(c.now + TURN_MS, Date.parse(t.turn_claimed_at!) + TURN_MAX_MS));
   const db = c.env.DB;
-  await db.prepare("UPDATE consoles SET turn_expires_at = ?, updated_at = ? WHERE lane = ? AND turn_id = ?").bind(expires, iso(c.now), t.lane, t.turn_id).run();
-  const r = await loadConsole(db, t.lane, t.terminal);
+  const res = await db.batch([
+    db.prepare("UPDATE consoles SET turn_expires_at = ?, updated_at = ? WHERE lane = ? AND turn_id = ?").bind(expires, iso(c.now), t.lane, t.turn_id),
+    consoleStmt(db, t.lane, t.terminal),
+  ]);
+  const r = consoleRow((res[1] as D1Result<ConsoleRow>).results, t.terminal);
   return json({ expires_at: r.turn_expires_at, state: stateOf(r, c.now), stop: stopOf(r, c.now) });
 }
 
