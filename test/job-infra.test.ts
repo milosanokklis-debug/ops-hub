@@ -16,7 +16,7 @@ const SHA = "a".repeat(40);
 const REVIEW = { reviewer: "qa-kevin", sha: SHA, pr: "https://github.com/owner/infra/pull/1", final: { ...NUMBERS, cost_usd_month: 33 }, basis: BASIS, agree: false, verdict: "FAIL" };
 
 interface Approval { by: string; source: string; at: string; quote?: string }
-interface Job { id: string; infra_estimate: (typeof ESTIMATE & { approval: Approval | null }) | null; infra_review: (typeof REVIEW & { approval: Approval | null }) | null }
+interface Job { id: string; handoff_at: string | null; infra_estimate: (typeof ESTIMATE & { approval: Approval | null }) | null; infra_review: (typeof REVIEW & { approval: Approval | null }) | null }
 
 let seq = 0;
 let d: TestDevice;
@@ -53,6 +53,15 @@ describe("job infra estimate and review (v3.64)", () => {
     const j = await read(id);
     expect(j.infra_estimate).toEqual({ ...ESTIMATE, approval: null });
     expect(j.infra_review).toBeNull();
+    expect(j.handoff_at).toMatch(/^\d{4}-/);
+  });
+
+  it("AC-3 infra-review outside building or review is 409 bad_state", async () => {
+    const id = await held();
+    expect((await qualify(id, ESTIMATE)).status).toBe(200);
+    const r = await deviceCall(d, "PUT", `/jobs/${id}/infra-review`, REVIEW);
+    expect(r.status).toBe(409);
+    expect(await errorOf(r)).toBe("bad_state");
   });
 
   it("AC-1 a qualify without infra_estimate stores null", async () => {
@@ -104,7 +113,7 @@ describe("job infra estimate and review (v3.64)", () => {
     expect(((await ok.json()) as Job).infra_estimate!.approval!.by).toBe("console:work");
   });
 
-  it("AC-1 infra-approve on a job without an estimate, a draft or a done job is 409", async () => {
+  it("AC-1 infra-approve on a job without an estimate or a done job is 409", async () => {
     const id = await held();
     expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, QUALIFY)).status).toBe(200);
     expect((await personCall("POST", `/jobs/${id}/infra-approve`, {})).status).toBe(409);
