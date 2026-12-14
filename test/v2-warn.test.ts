@@ -82,6 +82,18 @@ describe("missed-deadline warning", () => {
     expect(w[0].data.body).not.toContain("left");
   });
 
+  it("overdue tasks are warned only as before: no estimate and in progress is skipped; no estimate and open without progress is warned", async () => {
+    const token = await phone();
+    const fcm = fakeFcm();
+    const now = mark();
+    await upsert({ title: "Busy one", status: "in_progress", due_at: iso(now - 2 * M) });
+    await upsert({ title: "Idle one", due_at: iso(now - 2 * M) });
+    await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount() });
+    const w = warnings(fcm, token);
+    expect(w.map((m) => m.data.title)).toEqual(["Deadline at risk: Idle one"]);
+    expect(w[0].data.body).toContain("deadline has passed");
+  });
+
   it("AC-9.3 a warning is sent once per task and deadline", async () => {
     const token = await phone();
     const fcm = fakeFcm();
