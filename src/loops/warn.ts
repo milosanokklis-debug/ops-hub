@@ -54,7 +54,9 @@ export async function deadlineWarnings(env: Env, nowMs: number): Promise<void> {
   for (const t of results) {
     const left = Date.parse(t.due_at) - nowMs;
     let reason: string | null = null;
-    if (t.estimate_min !== null && left < t.estimate_min * M) {
+    if (left <= 0) {
+      reason = "The deadline has passed.";
+    } else if (t.estimate_min !== null && left < t.estimate_min * M) {
       const l = hours(left);
       reason = `${l[0].toUpperCase()}${l.slice(1)} left and ${hours(t.estimate_min * M)} of work.`;
     } else if (left < s.warn_due_within_hours * H && t.status === "open" && !t.has_progress) {
