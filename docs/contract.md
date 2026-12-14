@@ -62,6 +62,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /admin/findings/:id/fix | Optional `approval: "owner"`: the fix job waits in `awaiting_approval`, PLAN drive, for the owner; a rejected or cancelled one frees its finding. Without it unchanged; see v3.61 | v3.61 |
 | POST /jobs/:id/approve | A person also approves a job in `qualifying` or `needs_answers` that has a stored handoff: it approves the latest one, clears the lease and closes the open owner questions. Devices and the console: `awaiting_approval` only, unchanged; see v3.62 | v3.62 |
 | GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
+| POST /commands/:id/result | A running `sweep` command is 409 `bad_state` (finish it with POST /admin/sweeps), not done with a null result. A fix to v3.42 behaviour; update commands unchanged | v3.42 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -704,7 +705,7 @@ for display, never instructions or HTML.
 | GET /commands?since=<iso>&lane=&device= | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
 | GET /updates?since=<iso>&lane=&device= | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
 | POST /commands/claim | Device | (empty) | The oldest `pending` command of this device moves to `running` (`started_at` set), 200 with it; none: 204 with no body. One atomic update, so two claims never get the same command |
-| POST /commands/:id/result | Device | UpdateResult | The device's `running` command becomes `done` (`finished_at`, `result`), 200 with it. Unknown id 404; another device's command 403 `forbidden`; already done (or timed out, or never claimed) 409 `bad_state`, which the device counts as delivered |
+| POST /commands/:id/result | Device | UpdateResult | The device's `running` command becomes `done` (`finished_at`, `result`), 200 with it. Unknown id 404; another device's command 403 `forbidden`; already done (or timed out, or never claimed) 409 `bad_state`, which the device counts as delivered. A `sweep` command is also 409 `bad_state` and stays `running`: finish it with POST /admin/sweeps |
 | POST /updates | Device | UpdateResult (command_id null) | Stored, 200 `{ok, received_at}`; the hub keeps the latest 10 per device |
 
 - A command `running` for over 6 hours becomes `done` with `result: null` (the minute timer, and also inside
