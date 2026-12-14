@@ -61,6 +61,7 @@ export async function deadlineWarnings(env: Env, nowMs: number): Promise<void> {
       reason = `Due within ${s.warn_due_within_hours} hours with no progress.`;
     }
     if (!reason) continue;
+    if (left <= 0) reason = "The deadline has passed.";
     if (slot === undefined) slot = await nextFreeSlot(db, s, nowMs);
     const slotText = slot === null ? "No free slot found in the next 7 days." : `Next free slot: ${when(slot, s.timezone)}.`;
     await db.batch(
