@@ -16,6 +16,7 @@ export async function progressCheck(env: Env, nowMs: number): Promise<void> {
   ).bind(now, iso(nowMs - LOOKBACK_MS)).all<BlockRow>();
   if (blocks.length === 0) return;
   const settings = await loadSettings(db);
+  let hold: Promise<string | null> | undefined;
   for (const b of blocks) {
     const ids = JSON.parse(b.task_ids) as string[];
     // Tasks a feed already marked done (or dropped) are the evidence: they are closed and not asked about.
@@ -37,7 +38,7 @@ export async function progressCheck(env: Env, nowMs: number): Promise<void> {
           title: `How did ${b.title} go?`,
           body: open.map((t) => `- ${t.title}`).join("\n"),
           items: open.map((t) => ({ task_id: t.id, title: t.title })),
-          hold_until: await holdUntil(db, settings, nowMs),
+          hold_until: await (hold ??= holdUntil(db, settings, nowMs)),
         }, nowMs),
       );
     }
