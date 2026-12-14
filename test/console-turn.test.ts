@@ -275,4 +275,44 @@ describe("console terminals on the device routes (v3.59)", () => {
     expect((await dcall(w, "POST", "/console/claim", { terminal: "2" })).status).toBe(422);
     expect((await dcall(w, "POST", "/console/claim", { terminal: 0 })).status).toBe(422);
   });
+
+  it("append, state and renew make two D1 calls: the turn check and one batch", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    let calls = 0;
+    const realPrepare = env.DB.prepare.bind(env.DB);
+    const realBatch = env.DB.batch.bind(env.DB);
+    vi.spyOn(env.DB, "prepare").mockImplementation((q: string) => {
+      const st = realPrepare(q);
+      const bind = st.bind.bind(st);
+      st.bind = (...v: unknown[]) => {
+        const bound = bind(...v);
+        for (const m of ["first", "all", "run"] as const) {
+          const f = bound[m].bind(bound);
+          (bound as unknown as Record<string, unknown>)[m] = (...x: unknown[]) => (/change_seq|FROM devices/.test(q) || calls++, (f as (...y: unknown[]) => unknown)(...x));
+        }
+        return bound;
+      };
+      return st;
+    });
+    vi.spyOn(env.DB, "batch").mockImplementation((...a: Parameters<D1Database["batch"]>) => (calls++, realBatch(...a)));
+    const run = async (path: string, body: unknown) => {
+      calls = 0;
+      const r = await dcall(w, "POST", path, body, c.token);
+      expect(r.status).toBe(200);
+      return { body: (await r.json()) as Record<string, unknown>, calls };
+    };
+    const a = await run("/console/messages", { messages: [{ kind: "text", body: { text: "hi" } }] });
+    expect(a.calls).toBe(2);
+    const top = await env.DB.prepare("SELECT MAX(seq) AS m FROM console_messages WHERE lane = 'work' AND terminal = 1").first<{ m: number }>();
+    expect(a.body).toMatchObject({ last_seq: top!.m, state: "running", stop: false });
+    const st = await run("/console/state", { status: "busy" });
+    expect(st.calls).toBe(2);
+    expect(st.body).toMatchObject({ state: "running", stop: false });
+    const rn = await run("/console/renew", {});
+    expect(rn.calls).toBe(2);
+    expect(rn.body).toMatchObject({ state: "running", stop: false });
+    expect(typeof rn.body.expires_at).toBe("string");
+    vi.restoreAllMocks();
+  });
 });

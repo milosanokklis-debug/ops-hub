@@ -25,19 +25,24 @@ export interface ConsoleRow {
 /** SQL: the highest message seq of a consoles row's terminal. */
 export const LAST_SEQ = "(SELECT COALESCE(MAX(seq), 0) FROM console_messages WHERE lane = consoles.lane AND terminal = consoles.terminal)";
 
+/** The read of a lane terminal's open console row, to run alone or as the last statement of a write batch. */
+export const consoleStmt = (db: D1Database, lane: string, terminal: number, withSeq = false) =>
+  db.prepare(`SELECT *${withSeq ? `, ${LAST_SEQ} AS last_seq` : ""} FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL`).bind(lane, terminal);
+
+/** The row of a consoleStmt result; 404 when there is none. */
+export function consoleRow<T>(rows: T[], terminal: number): T {
+  if (!rows[0]) throw notFound(`no open terminal ${terminal}`);
+  return rows[0];
+}
+
 /** The open console row of a lane's terminal; 404 when there is none. */
 export async function loadConsole(db: D1Database, lane: string, terminal: number): Promise<ConsoleRow> {
-  const r = await db.prepare("SELECT * FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(lane, terminal).first<ConsoleRow>();
-  if (!r) throw notFound(`no open terminal ${terminal}`);
-  return r;
+  return consoleRow((await consoleStmt(db, lane, terminal).all<ConsoleRow>()).results, terminal);
 }
 
 /** The open console row with its terminal's highest message seq, in one read; 404 when there is none. */
 export async function loadConsoleWithSeq(db: D1Database, lane: string, terminal: number): Promise<ConsoleRow & { last_seq: number }> {
-  const r = await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL`)
-    .bind(lane, terminal).first<ConsoleRow & { last_seq: number }>();
-  if (!r) throw notFound(`no open terminal ${terminal}`);
-  return r;
+  return consoleRow((await consoleStmt(db, lane, terminal, true).all<ConsoleRow & { last_seq: number }>()).results, terminal);
 }
 
 /** Every open terminal of the lane with its last seq, terminal 1 first. */
