@@ -165,6 +165,17 @@ describe("device commands (v3.12)", () => {
     expect((await deviceCall(d, "POST", `/commands/${old.id}/result`, result({ command_id: old.id }))).status).toBe(409);
   });
 
+  it("a running sweep command is not finished by an UpdateResult: 409 bad_state, still running", async () => {
+    const d = await makeDevice("work");
+    await env.DB.prepare("INSERT INTO commands (id, kind, device_id, state, created_at, created_by, started_at) VALUES ('sw-1', 'sweep', ?, 'running', ?, 'service:hub', ?)")
+      .bind(d.id, new Date().toISOString(), new Date().toISOString()).run();
+    const res = await deviceCall(d, "POST", "/commands/sw-1/result", result({ command_id: "sw-1" }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "bad_state" });
+    const row = await env.DB.prepare("SELECT state, result FROM commands WHERE id = 'sw-1'").first();
+    expect(row).toMatchObject({ state: "running", result: null });
+  });
+
   it("the minute tick times out a command running over 6 h", async () => {
     const d = await makeDevice("work");
     const [cmd] = await create([d.id]);

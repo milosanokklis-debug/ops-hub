@@ -150,12 +150,13 @@ export const commandRoutes: Route[] = [
       const [id] = c.params;
       const db = c.env.DB;
       const row = await db.prepare(
-        "UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND state = 'running' RETURNING *",
+        "UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND state = 'running' AND kind = 'update' RETURNING *",
       ).bind(new Date(c.now).toISOString(), JSON.stringify(r), id, c.caller.deviceId).first<CommandRow>();
       if (row) return json(toCommand(row));
-      const cur = await db.prepare("SELECT device_id, state FROM commands WHERE id = ?").bind(id).first<{ device_id: string; state: string }>();
+      const cur = await db.prepare("SELECT device_id, state, kind FROM commands WHERE id = ?").bind(id).first<{ device_id: string; state: string; kind: string }>();
       if (!cur) throw notFound("no such command");
       if (cur.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's command");
+      if (cur.state === "running" && cur.kind !== "update") throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to /admin/sweeps`);
       throw new HttpError(409, "bad_state", `command is ${cur.state}`);
     },
   },
