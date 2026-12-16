@@ -114,7 +114,7 @@ describe("auditor test run from a lane console owner turn (v3.65)", () => {
     ]);
   });
 
-  for (const lane of ["work", "personal", "hub"]) {
+  for (const lane of ["work", "personal", "hub"] as const) {
     it(`lets the ${lane} console's owner turn start a hub-lane test job as console:${lane}`, async () => {
       const d = await makeDevice(lane);
       const r = await consoleCall(d, "POST", path, { target: "agents/qualifier.md" }, await consoleTurn(d));
