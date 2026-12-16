@@ -147,3 +147,43 @@ describe("auditor test run from a lane console owner turn (v3.65)", () => {
     expect((await consoleCall(hub, "POST", "/admin/auditors/agent-improver/selftest", { passed: true }, turn)).status).toBe(403);
   });
 });
+
+describe("auditor test run on a target list or all targets (v3.65)", () => {
+  const path = "/admin/auditors/agent-improver/test";
+  const stored = async (r: Response) => {
+    expect(r.status).toBe(201);
+    const job = (await r.json()) as { id: string; title: string };
+    const row = await db.prepare("SELECT test_target FROM jobs WHERE id = ?").bind(job.id).first<{ test_target: string }>();
+    await db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(job.id).run();
+    return { test_target: row!.test_target, title: job.title };
+  };
+  beforeEach(async () => {
+    await db.batch([
+      db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
+      db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+      db.prepare("UPDATE improvement_agents SET selftest_state = NULL"),
+    ]);
+  });
+
+  it("test_046b069c_targets_list: opens one job with the targets joined by newlines", async () => {
+    expect(await stored(await personCall("POST", path, { targets: ["a", "b"] })))
+      .toEqual({ test_target: "a\nb", title: "Audit test: agent-improver on 2 targets" });
+    expect(await stored(await personCall("POST", path, { targets: ["agents/x.md"] })))
+      .toEqual({ test_target: "agents/x.md", title: "Audit test: agent-improver on agents/x.md" });
+  });
+
+  it("test_046b069c_all: opens one job with test_target *", async () => {
+    expect(await stored(await personCall("POST", path, { all: true })))
+      .toEqual({ test_target: "*", title: "Audit test: agent-improver on all targets" });
+  });
+
+  it("test_046b069c_bad_body: two keys is 400, a bad value 422, and nothing opens", async () => {
+    expect((await personCall("POST", path, { target: "a", all: true })).status).toBe(400);
+    expect((await personCall("POST", path, { target: "a", targets: ["a"] })).status).toBe(400);
+    expect((await personCall("POST", path, { targets: ["a"], all: true })).status).toBe(400);
+    for (const body of [{ all: false }, { targets: [] }, { targets: ["a\nb"] }, { targets: "a" }, { targets: [1] }, { targets: ["x".repeat(301)] },
+      { targets: Array.from({ length: 31 }, (_, i) => `t${i}`) }])
+      expect((await personCall("POST", path, body)).status, JSON.stringify(body)).toBe(422);
+    expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
+  });
+});
