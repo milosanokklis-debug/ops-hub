@@ -187,3 +187,27 @@ describe("auditor test run on a target list or all targets (v3.65)", () => {
     expect(await db.prepare("SELECT count(*) AS n FROM jobs WHERE auditor IS NOT NULL").first()).toEqual({ n: 0 });
   });
 });
+
+describe("hub-improver test run (v3.65)", () => {
+  beforeEach(async () => {
+    await resetConsoles();
+    await db.batch([
+      db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"),
+      db.prepare("DELETE FROM kv WHERE key = 'auditors_kill_switch'"),
+      db.prepare("UPDATE improvement_agents SET selftest_state = NULL"),
+    ]);
+  });
+
+  it("test_71c23f27_hub_improver_seeded: listed disabled, and a console owner turn starts it on all targets", async () => {
+    const list = (await (await personCall("GET", "/admin/auditors")).json()) as { auditors: { key: string; enabled: boolean }[] };
+    expect(list.auditors.find((a) => a.key === "hub-improver")).toMatchObject({ enabled: false });
+    const work = await makeDevice("work");
+    const r = await consoleCall(work, "POST", "/admin/auditors/hub-improver/test", { all: true }, await consoleTurn(work));
+    expect(r.status).toBe(201);
+    const job = (await r.json()) as { id: string };
+    expect(await db.prepare("SELECT lane, repo, related_repos, agent, auditor, test_target, created_by FROM jobs WHERE id = ?").bind(job.id).first()).toEqual({
+      lane: "hub", repo: "milosanokklis-debug/ops-controller", related_repos: JSON.stringify(["milosanokklis-debug/ops-hub"]),
+      agent: "hub-improver", auditor: "hub-improver", test_target: "*", created_by: "console:work",
+    });
+  });
+});
