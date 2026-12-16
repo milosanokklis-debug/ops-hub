@@ -5,8 +5,9 @@ import { assertHubRepos } from "../hub-repos";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
-import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, READ_STATE } from "./jobs/shared";
+import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, ownerTurnOnly, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
+import { asConsole } from "./console-jobs";
 
 const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
@@ -184,9 +185,20 @@ async function assertTestMayRun(db: D1Database, key: string): Promise<void> {
   if (open) throw conflict(`audit job ${open.id} is still running: one audit job at a time`);
 }
 
+/** v3.65: the owner, or any lane's console in a live owner turn (acting as console:<lane>); 403 otherwise. */
+async function ownerOrConsoleOwnerTurn(c: Ctx): Promise<Ctx> {
+  if (c.caller.kind !== "device" || c.caller.turnToken === undefined) {
+    assertOwner(c);
+    return c;
+  }
+  const cc = await asConsole(c);
+  ownerTurnOnly(cc, "starts an audit test run");
+  return cc;
+}
+
 /** v3.49: a one-shot audit job on one target; the auditor's schedule is not touched. */
 async function postTest(c: Ctx): Promise<Response> {
-  assertOwner(c);
+  c = await ownerOrConsoleOwnerTurn(c);
   const [key] = c.params;
   const repos = Object.hasOwn(AUDIT_REPOS, key) ? AUDIT_REPOS[key] : undefined;
   if (!repos) throw new HttpError(400, "bad_request", `only ${Object.keys(AUDIT_REPOS).join(", ")} have a test run`);
