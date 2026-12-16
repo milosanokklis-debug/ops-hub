@@ -126,13 +126,13 @@ describe("auditor test run from a lane console owner turn (v3.65)", () => {
     });
   }
 
-  it("refuses an event turn, a token without a live turn and a stopping turn, and opens nothing", async () => {
+  it("refuses an event turn (403), a token without a live turn (401) and a stopping turn (409), and opens nothing", async () => {
     const work = await makeDevice("work");
     const ev = await consoleCall(work, "POST", path, { target: "a" }, await consoleTurn(work, "event"));
     expect(ev.status).toBe(403);
     expect(await ev.json()).toMatchObject({ error: "forbidden" });
     await resetConsoles();
-    expect((await consoleCall(work, "POST", path, { target: "a" }, "not-a-turn")).status).toBe(403);
+    expect((await consoleCall(work, "POST", path, { target: "a" }, "not-a-turn")).status).toBe(401);
     const turn = await consoleTurn(work);
     await db.prepare("UPDATE consoles SET state = 'stopping' WHERE lane = 'work'").run();
     expect((await consoleCall(work, "POST", path, { target: "a" }, turn)).status).toBe(409);
