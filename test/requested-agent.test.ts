@@ -4,6 +4,7 @@ import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
+const KEYS_BEFORE = ["agent", "attempts", "auditor", "branch", "brief", "chat", "created_by", "decision_note", "drive", "estimate", "flags", "flow", "handoff", "handoff_at", "id", "idempotency_key", "infra_estimate", "infra_review", "lane", "last_activity_at", "lease_expires_at", "merge_allowed_at", "merge_allowed_by", "mode", "note", "path", "pr_url", "pr_urls", "progress", "project_id", "project_role", "prompt", "questions", "reasoning", "related_repos", "repo", "repos", "scheduled", "section_key", "session_ref", "state", "test_target", "tier", "title"];
 let seq = 0;
 const input = (extra: object = {}) => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
@@ -73,6 +74,10 @@ describe("requested_agent", () => {
     const ja = await json(a);
     const jb = await json(b);
     expect([ja.requested_agent, jb.requested_agent]).toEqual([null, null]);
-    expect((await deviceCall(d, "POST", `/queue/${await qualifying(d)}/qualify`, QUALIFY)).status).toBe(200);
+    const read = await json(await personCall("GET", `/jobs/${ja.id}`));
+    for (const j of [ja, jb, read]) expect(Object.keys(j).sort()).toEqual([...KEYS_BEFORE, "requested_agent"].sort());
+    const q = await deviceCall(d, "POST", `/queue/${await qualifying(d)}/qualify`, QUALIFY);
+    expect(q.status).toBe(200);
+    expect(Object.keys(await json(q)).sort()).toEqual([...KEYS_BEFORE, "requested_agent"].sort());
   });
 });

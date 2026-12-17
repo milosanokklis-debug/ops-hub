@@ -4,9 +4,9 @@ import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
-import { AGENTS, DEPRECATED_AGENTS } from "./jobs/shared";
 import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
 import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
+import { AGENTS, DEPRECATED_AGENTS } from "./jobs/shared";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
