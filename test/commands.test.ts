@@ -270,6 +270,22 @@ describe("update results v3.69 (c1fe0551)", () => {
     expect(kept.versions).toBeUndefined();
   });
 
+  it("GET /updates?latest=1 over two devices: converged false while their shas differ, true once they match", async () => {
+    const from = new Date(Date.now() - 1).toISOString();
+    const [a, b] = [await makeDevice("hub"), await makeDevice("hub")];
+    const post = (d: typeof a, sha: string) => deviceCall(d, "POST", "/updates", result({ versions: { default: { "ops-controller": sha } } }));
+    expect((await post(a, "new")).status).toBe(200);
+    expect((await post(b, "old")).status).toBe(200);
+    const q = `&lane=hub&since=${encodeURIComponent(from)}`;
+    let got = await latest(q);
+    expect(got.updates.map((u) => u.device_id).sort()).toEqual([a.id, b.id].sort());
+    expect(got.converged).toBe(false);
+    expect((await post(b, "new")).status).toBe(200);
+    got = await latest(q);
+    expect(got.updates).toHaveLength(2);
+    expect(got.converged).toBe(true);
+  });
+
   it("GET /updates?latest=1 lists the latest result per device and instance, and whether they converged", async () => {
     const a = await makeDevice("hub");
     const b = await makeDevice("hub");
