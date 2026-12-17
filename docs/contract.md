@@ -64,6 +64,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
 | POST /commands/:id/result | A running `sweep` command is 409 `bad_state` (finish it with POST /admin/sweeps), not done with a null result. A fix to v3.42 behaviour; update commands unchanged | v3.42 |
 | POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0043. Bodies without the new field unchanged; see v3.64 | v3.64 |
+| POST /admin/auditors/:key/test; GET /admin/auditors; minute loop `auditors` | A lane console owner turn (any lane) may start a test run (job `created_by` `console:<lane>`); the body also takes `targets` (1-30) or `all: true`; new auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0044. A person's `{target}` body and other auditor routes unchanged; see v3.65 | v3.65 |
+| POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.65 | v3.65 |
 | New POST /d/v1/connections, GET /connections, POST /connections/test, POST /connections/:device/:name/helpmee, GET /console/connections, POST /console/connections/test, POST /console/connections/:device/:name/helpmee; command kind `connections` | Per-device login and OAuth connection status with an owner fix step; never a token. Migration 0045. Older devices and planners unchanged; see v3.66 | v3.66 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -1043,6 +1045,7 @@ Drive and merge permission:
 | POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/infra-approve | console, owner turn | As POST /jobs/:id/infra-approve (v3.64); in an `event` turn 403 `forbidden` |
+| POST /admin/auditors/:key/test | console, owner turn | Any lane's console starts an auditor test run (v3.65); in an `event` turn 403 `forbidden` |
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
@@ -1641,7 +1644,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 ## Contract v3.49: auditor test run
 
 - **POST /admin/auditors/:key/test** `{target: string}` (non-empty, at most 300 characters, no other key), a person
-  only (403 `forbidden` for a device or a console turn). It opens one audit job for `agent-audit` or `hub-audit` even
+  only (403 `forbidden` for a device or a console turn; v3.65 also lets a console owner turn of any lane start it). It opens one audit job for `agent-audit` or `hub-audit` even
   when that auditor is disabled, and returns the job with 201. Another key (`lane-sweep` included) is 400
   `bad_request`; a bad body is 422 `bad_body`. Refusals are 409 `bad_state` with the reason in `detail`: the kill switch
   is on; the auditor's self-test failed ("self-test is failing: rerun the self-test (opsctl audit selftest) first"); or
@@ -1941,6 +1944,40 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   routes.
 - **Client 0.24.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
   calls `grafanaUsage`, `putInfraReview`, `approveInfra` and `console.approveInfra`.
+
+## Contract v3.65: lane consoles start auditor test runs; hub-improver
+
+This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbers moved on).
+
+- **Who starts a test run.** POST /admin/auditors/:key/test: the owner (a person), or a console owner turn, any lane
+  (personal, work or hub): a signed device call with `X-Console-Token` whose live turn has `turn_kind` `owner`. The
+  job stays a hub-lane audit job; its `created_by` is `console:<lane>` of that turn (the owner's own call stays the
+  person actor). A console `event` turn is 403 `forbidden`; a device without a console token stays 403 `forbidden`; a
+  token without a live turn is 401 `bad_turn_token` and a stopping turn 409 `bad_state`, as on every console route.
+  Every other auditor route (PATCH /admin/auditors, PATCH /admin/auditors/:key, the self-test, sweeps, findings,
+  target notes) keeps its v3.42 check: a console turn is 403. The kill-switch, failing self-test and
+  one-audit-job-at-a-time refusals and the insert-time guard are unchanged.
+- **Body.** Exactly one of `target` (string, up to 300 characters, as in v3.49), `targets` (an array of 1-30 strings,
+  each up to 300 characters, no newline) or `all: true`. Two of them: 400 `bad_request`; a bad value (`all: false`,
+  an empty or 31-long list): 422 `bad_body`. `jobs.test_target` stores the target, the list joined with newlines, or
+  `*` (every target); the title reads `on <target>`, `on <n> targets` or `on all targets`. A `{target}` body is
+  unchanged.
+- **New auditor.** Migration 0044 seeds `hub-improver` in `improvement_agents`: disabled, monthly. GET /admin/auditors
+  lists it (ordered by key, after `hub-audit`). When due, the minute loop opens one audit job with `jobs.auditor` =
+  `agent` = `hub-improver` on `milosanokklis-debug/ops-controller` with `milosanokklis-debug/ops-hub` related, and the
+  test run accepts it. `agent-improver` is unchanged.
+- **POST /queue/:id/project** (new). Body `title`, `proposal`, optional `repos` and `idempotency_key`, which must be
+  `hub-improver:<job id>` (else 422 `bad_body`; `lane` and other keys too). Only a device holding job `:id` while it
+  is a hub-lane `hub-improver` audit job in `building` under a live lease may call it; every other caller (a person, a
+  console turn, another device, another auditor's or a builder's job, a finished job) gets 403 `forbidden`. Repos
+  outside hub_repos: 403 `not_hub_repo`. It creates the project as POST /projects does with lane `hub`: PLAN drive,
+  state `planning`, its planning job qualifying; 201 the first time, 200 with the same project after. POST /projects
+  (and /console/projects) refuse an `idempotency_key` starting `hub-improver:` with 422. A hub before v3.65 answers 404.
+- **D1 reads per day.** A console test run adds one console turn lookup (owner-initiated, a few a day). The project
+  route: at most 1 call per hub-improver audit job (about 1 a month), 1 primary-key row plus the POST /projects insert
+  batch. No new loop; the `auditors` loop reads one more auditor row per run.
+- **Client 0.25.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
+  `ProposeProjectInput`.
 
 ## Contract v3.66: connections
 
