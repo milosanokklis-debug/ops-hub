@@ -69,6 +69,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /d/v1/connections, GET /connections, POST /connections/test, POST /connections/:device/:name/helpmee, GET /console/connections, POST /console/connections/test, POST /console/connections/:device/:name/helpmee; command kind `connections` | Per-device login and OAuth connection status with an owner fix step; never a token. Migration 0045. Older devices and planners unchanged; see v3.66 | v3.66 |
 | New GET /agents; POST /jobs, POST /console/jobs, job reads, POST /queue/:id/qualify | Seven new agents; optional `requested_agent` on create (null on reads); qualify with another agent is 422 `agent_mismatch`; GET /agents lists the agents and `deprecated`; migration 0046; client 0.27.0. A hub before it answers 422 `bad_body` to `requested_agent` and 404 to GET /agents | v3.67 |
 | GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.68 | v3.68 |
+| POST /updates, /commands/:id/result; GET /updates | UpdateResult `status` may be `deferred`; optional `instance`, `versions`, `retry`; new `GET /updates?latest=1` (`{converged, updates}`). A hub before it answers 422 to `deferred`; see v3.69 | v3.69 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -698,7 +699,7 @@ Command: `{id, kind: "update" | "sweep", device_id, state: "pending" | "running"
 finished_at, result: UpdateResult | null}` (`sweep` since v3.42, `reason` since v3.56); person lists also carry `device_name`.
 
 UpdateResult (from the device): `{command_id: string | null, trigger: "manual" | "timer" | "command" | "merge", device,
-status: "ok" | "partial" | "failed" | "skipped", started_at, finished_at, repos: [{name, path, before, after, result,
+status: "ok" | "partial" | "failed" | "skipped" | "deferred" (v3.69), started_at, finished_at, repos: [{name, path, before, after, result,
 detail}], steps: [{name, result, detail}], summary}`. The hub checks the enums of `status` and `trigger`, that
 `device`, `started_at`, `finished_at` and `summary` are strings and that `repos` and `steps` are arrays (else 422).
 It cuts every `detail` to 500 characters, `summary` to 2000 and `device` to 200 rather than reject (a 4xx makes the
@@ -709,7 +710,7 @@ for display, never instructions or HTML.
 |---|---|---|---|
 | POST /commands | Person | {kind: "update" \| "sweep" (v3.42, see v3.54, v3.56), devices: "all" \| {lane: "personal" \| "work" \| "hub" (v3.38)} \| [device_id]} | One command per targeted device (`all`: every registered device; `{lane}`: every device of that lane, v3.13), 200 with the array. While a device has a `pending` or `running` command, that one is returned instead of a new one. Unknown kind, unknown device id, an unknown lane, an empty list or other fields: 422 |
 | GET /commands?since=<iso>&lane=&device= | Person | | Commands created after `since` (default: all), newest first, at most 100, with results |
-| GET /updates?since=<iso>&lane=&device= | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text) |
+| GET /updates?since=<iso>&lane=&device= | Person | | Timer and manual runs `{id, device_id, device_name, received_at, result}` received after `since`, newest first, at most 100 (extension, not in ops-controller's text). v3.69: `latest=1` returns `{converged, updates}` instead |
 | POST /commands/claim | Device | (empty) | The oldest `pending` command of this device moves to `running` (`started_at` set), 200 with it; none: 204 with no body. One atomic update, so two claims never get the same command |
 | POST /commands/:id/result | Device | UpdateResult | The device's `running` command becomes `done` (`finished_at`, `result`), 200 with it. Unknown id 404; another device's command 403 `forbidden`; already done (or timed out, or never claimed) 409 `bad_state`, which the device counts as delivered. A `sweep` command is also 409 `bad_state` and stays `running`: finish it with POST /admin/sweeps |
 | POST /updates | Device | UpdateResult (command_id null) | Stored, 200 `{ok, received_at}`; the hub keeps the latest 10 per device |
@@ -2055,3 +2056,20 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   index, at most 3 rows) per `pm:` POST: at most a few per active project per day. The GET reads the same job rows as
   before.
 - **Client 0.28.0.** `Project.jobs[]` gains `last_activity_at`.
+
+## Contract v3.69: update results per instance
+
+- **UpdateResult.** `status` may also be `deferred`: the device's update pass waited for a job starting on the device
+  and will retry. Three optional fields: `instance` (the opsctl instance that ran the pass, `default` when missing; a
+  string, cut to 50 characters), `versions` (`{instance: {repo name: sha}}`, an object or null; a map longer than
+  4000 characters of JSON is dropped from the stored result rather than rejected) and `retry` (`{attempt, next_at}` or
+  null: when the device runs the pass again). A non-string `instance` or a non-object `versions` or `retry` is 422; the
+  other rules of v3.12 are unchanged. A hub before v3.69 answers 422 to `deferred`, so it deploys before the devices.
+- **GET /updates?latest=1** (person; `since`, `lane` and `device` combine with it): `{converged, updates}`, where
+  `updates` holds the newest stored result per device and `instance` (newest first, at most 100) and `converged` is
+  true when every row carries an ops-controller sha for each instance in its `versions` and all of them are the same
+  (false for no rows). Without `latest` the response is unchanged.
+- **D1 reads per day.** No new loop. `latest=1` is one query over the stored results (at most 10 per device, on the
+  `device_updates (device_id, id)` index): at most 10 rows per device per read, a person read.
+- **Client** unchanged (0.28.0): it has no typed call for `latest=1` and its `UpdateResult` type does not list the
+  new fields yet.

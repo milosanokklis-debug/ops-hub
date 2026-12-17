@@ -9,6 +9,8 @@ export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
 /** v3.66: a connections re-test reports within minutes; past this it is done, so it never blocks an update for long. */
 export const CONNECTIONS_TIMEOUT_MS = 15 * 60_000;
 const KEEP_UPDATES = 10;
+/** v3.69: a larger `versions` map is dropped from the result rather than rejected. */
+const VERSIONS_MAX = 4000;
 const LIST_CAP = 100;
 
 interface CommandRow { id: string; kind: string; device_id: string; device_name?: string; state: string; created_at: string; created_by: string; started_at: string | null; finished_at: string | null; result: string | null; reason: string | null }
@@ -37,10 +39,29 @@ function withDetails(v: unknown, name: string): unknown[] {
  */
 function updateResult(b: Record<string, unknown>): Record<string, unknown> {
   oneOf(b.trigger, "trigger", ["manual", "timer", "command", "merge"]);
-  oneOf(b.status, "status", ["ok", "partial", "failed", "skipped"]);
+  oneOf(b.status, "status", ["ok", "partial", "failed", "skipped", "deferred"]);
   if (b.command_id !== null && b.command_id !== undefined && typeof b.command_id !== "string") throw badBody("command_id must be a string or null");
   for (const k of ["device", "started_at", "finished_at", "summary"]) if (typeof b[k] !== "string") throw badBody(`${k} must be a string`);
-  return { ...b, device: cut(b.device, 200), summary: cut(b.summary, 2000), repos: withDetails(b.repos, "repos"), steps: withDetails(b.steps, "steps") };
+  if (b.instance !== undefined && typeof b.instance !== "string") throw badBody("instance must be a string");
+  for (const k of ["versions", "retry"])
+    if (b[k] !== undefined && b[k] !== null && (typeof b[k] !== "object" || Array.isArray(b[k]))) throw badBody(`${k} must be an object or null`);
+  const r: Record<string, unknown> = { ...b, device: cut(b.device, 200), summary: cut(b.summary, 2000), repos: withDetails(b.repos, "repos"), steps: withDetails(b.steps, "steps") };
+  if (b.instance !== undefined) r.instance = cut(b.instance, 50);
+  if (JSON.stringify(b.versions ?? null).length > VERSIONS_MAX) delete r.versions;
+  return r;
+}
+
+type UpdateRow = { id: number; device_id: string; device_name: string; received_at: string; result: string };
+
+/** v3.69: true when every row names exactly the same ops-controller sha for each of its instances in `versions`. */
+function converged(rows: Record<string, unknown>[]): boolean {
+  const shas = new Set<unknown>();
+  for (const r of rows) {
+    const v = Object.values((r.versions as Record<string, Record<string, unknown>> | null) ?? {}).map((x) => x?.["ops-controller"]);
+    if (!v.length || v.some((s) => typeof s !== "string")) return false;
+    v.forEach((s) => shas.add(s));
+  }
+  return shas.size === 1;
 }
 
 function since(url: URL): string {
@@ -123,11 +144,19 @@ export const commandRoutes: Route[] = [
     bases: ["person"],
     handler: async (c) => {
       const f = deviceFilter(c);
-      const { results } = await c.env.DB.prepare(
-        `SELECT u.id, u.device_id, d.name AS device_name, u.received_at, u.result FROM device_updates u JOIN devices d ON d.id = u.device_id
+      const latest = c.url.searchParams.get("latest") === "1";
+      // v3.69 latest=1: the newest row per (device, instance); the hub keeps 10 per device, so this reads at most that.
+      const { results } = await c.env.DB.prepare(latest
+        ? `SELECT id, device_id, device_name, received_at, result FROM (
+             SELECT u.id, u.device_id, d.name AS device_name, u.received_at, u.result, ROW_NUMBER() OVER (
+               PARTITION BY u.device_id, COALESCE(json_extract(u.result, '$.instance'), 'default') ORDER BY u.id DESC) AS n
+             FROM device_updates u JOIN devices d ON d.id = u.device_id WHERE u.received_at > ?3 ${f.sql})
+           WHERE n = 1 ORDER BY id DESC LIMIT ${LIST_CAP}`
+        : `SELECT u.id, u.device_id, d.name AS device_name, u.received_at, u.result FROM device_updates u JOIN devices d ON d.id = u.device_id
          WHERE u.received_at > ?3 ${f.sql} ORDER BY u.id DESC LIMIT ${LIST_CAP}`,
-      ).bind(...f.binds, since(c.url)).all<{ result: string }>();
-      return json(results.map((r) => ({ ...r, result: JSON.parse(r.result) })));
+      ).bind(...f.binds, since(c.url)).all<UpdateRow>();
+      const updates = results.map((r) => ({ ...r, result: JSON.parse(r.result) as Record<string, unknown> }));
+      return json(latest ? { converged: converged(updates.map((u) => u.result)), updates } : updates);
     },
   },
   {
