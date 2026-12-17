@@ -2074,6 +2074,9 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   leftover-notice sweep `GET /d/v1/jobs?state=draft` at most once a day per instance (about 6 a day, 5100 rows
   each), about 32k rows a day; `budget/d1-budget.json` lists both, `ci_headroom` 0.62 -> 0.63 (projection about
   3.13M of the 5M limit). `latest=1` is one query over the stored results (at most 10 per device, on the
-  `device_updates (device_id, id)` index): at most 10 rows per device per read, a person read.
+  `device_updates (device_id, id)` index): at most 10 rows per device per read, a person read on page load only
+  (about 20 a day, bound 40 rows: about 800 rows a day; budget entry `GET /v1/updates?latest=1&lane=work`). The 10
+  kept results per device are shared by its instances: an instance that posts far more often can push another's newest
+  row out of `latest=1` (one pass per OS user covers all its instances, so they post together).
 - **Client** unchanged (0.28.0): it has no typed call for `latest=1` and its `UpdateResult` type does not list the
   new fields yet.

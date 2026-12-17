@@ -352,6 +352,12 @@
       "max_rows_read": 5100,
       "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. allow_scan: the draft list reads every job (measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
       "allow_scan": ["correlated:jobs", "scan:jobs"]
+    },
+    {
+      "name": "GET /v1/updates?latest=1&lane=work",
+      "runs_per_day": 20,
+      "max_rows_read": 40,
+      "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows; measured 4), about 800 rows a day."
     }
   ]
 }
