@@ -76,4 +76,11 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     expect(r.last_error).not.toContain("zz9");
     expect((await deviceCall(d, "POST", "/connections", { connections: [item({ name: "github:ghp_abc123" })] })).status).toBe(422);
   });
+  it("redacts cookies, Authorization headers and URLs with credentials", async () => {
+    const d = await makeDevice("work");
+    const err = "Cookie: sess=abc9; Authorization: Basic dXNlcjpw at https://user:pw7@host.example/x";
+    expect((await deviceCall(d, "POST", "/connections", { connections: [item({ last_error: err })] })).status).toBe(200);
+    const [r] = await rows(d.id);
+    for (const bad of ["abc9", "dXNlcjpw", "pw7"]) expect(r.last_error).not.toContain(bad);
+  });
 });

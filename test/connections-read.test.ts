@@ -132,4 +132,19 @@ describe("connections read, re-test and HELPMEE (v3.66)", () => {
     expect((await personCall("POST", `/connections/${b.id}/claude-login/helpmee`, {})).status).toBe(200);
     expect(await env.DB.prepare("SELECT count(*) AS n FROM notifications WHERE dedupe_key LIKE ?").bind(`connection:${b.id}:claude-login:%`).first("n")).toBe(1);
   });
+  it("a device cannot read the person list: GET /d/v1/connections is refused", async () => {
+    const r = await deviceCall(work, "GET", "/connections");
+    expect(r.status).toBe(404);
+  });
+
+  it("a pending connections command older than 15 minutes expires, so it never blocks an update", async () => {
+    const d = await makeDevice("work");
+    expect((await report(d, [{ name: "claude-login", kind: "claude_login", state: "connected" }])).status).toBe(200);
+    await personCall("POST", "/connections/test", { lane: "work", device: d.id });
+    expect(await active(d)).toMatchObject({ kind: "connections", state: "pending" });
+    await env.DB.prepare("UPDATE commands SET created_at = ? WHERE device_id = ?").bind(new Date(Date.now() - 16 * 60_000).toISOString(), d.id).run();
+    const r = await personCall("POST", "/commands", { kind: "update", devices: [d.id] });
+    expect(r.status).toBe(200);
+    expect(await active(d)).toMatchObject({ kind: "update", state: "pending" });
+  });
 });
