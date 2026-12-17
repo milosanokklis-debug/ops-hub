@@ -2069,7 +2069,11 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   `updates` holds the newest stored result per device and `instance` (newest first, at most 100) and `converged` is
   true when every row carries an ops-controller sha for each instance in its `versions` and all of them are the same
   (false for no rows). Without `latest` the response is unchanged.
-- **D1 reads per day.** No new loop. `latest=1` is one query over the stored results (at most 10 per device, on the
+- **D1 reads per day.** The devices' update pass runs hourly now (was weekly), per opsctl instance, plus backoff
+  retries: `POST /d/v1/updates` about 180 a day at most 10 rows each (one insert and the keep-10 prune), and its
+  leftover-notice sweep `GET /d/v1/jobs?state=draft` at most once a day per instance (about 6 a day, 5100 rows
+  each), about 32k rows a day; `budget/d1-budget.json` lists both, `ci_headroom` 0.62 -> 0.63 (projection about
+  3.13M of the 5M limit). `latest=1` is one query over the stored results (at most 10 per device, on the
   `device_updates (device_id, id)` index): at most 10 rows per device per read, a person read.
 - **Client** unchanged (0.28.0): it has no typed call for `latest=1` and its `UpdateResult` type does not list the
   new fields yet.
