@@ -1157,7 +1157,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
 | POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
-| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit (v3.66: `pm:` keys at most 3 per project in 24 h, else 429 `manager_limit`); never counts as an active section |
+| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit (v3.68: `pm:` keys at most 3 per project in 24 h, else 429 `manager_limit`); never counts as an active section |
 | POST /projects/:id/changes | `{kind: note\|scope\|job, text, job_id?, section_key?}`: appends a change (the agents log Builder changes with it). 201 with the project; event `project.change` |
 
 Ordering loop (the hub timer, every minute, before notification delivery). For each `active` project:
@@ -2040,6 +2040,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
 - A hub before v3.67 answers 422 `bad_body` to `requested_agent` and 404 to GET /agents. Old bodies work unchanged.
 - **D1 reads per day.** No new loop. Qualify reads `requested_agent` in the existing job-head select (no extra read).
 - **Client 0.27.0.** Types `Agent`, `AgentsInfo`; `Job.requested_agent`, `JobInput.requested_agent`; `agents()`.
+
 ## Contract v3.68: project manager jobs
 
 - **GET /projects/:id.** Each `jobs[]` row also carries `last_activity_at` (the v3.7 job field: the last device write
