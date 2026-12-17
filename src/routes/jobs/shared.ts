@@ -343,7 +343,7 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
-/** v3.66: still valid agents; the planner badges them. */
+/** v3.67: still valid agents; the planner badges them. */
 export const DEPRECATED_AGENTS = ["ui-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
 /** SQL on `jobs`: a valid agent, tier and mode, as approval needs. */

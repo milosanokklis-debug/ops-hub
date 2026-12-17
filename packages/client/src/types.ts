@@ -68,7 +68,7 @@ export interface Job {
   handoff?: string | null;
   /** v3.63: when the handoff was last stored (qualify or fix-job create); null without a handoff. */
   handoff_at?: string | null;
-  /** v3.66: the agent the owner picked at create; null when not picked. Absent from an older hub. */
+  /** v3.67: the agent the owner picked at create; null when not picked. Absent from an older hub. */
   requested_agent?: Agent | null;
   brief?: string | null;
   agent?: string | null;
@@ -147,14 +147,14 @@ export interface JobChatMessage { seq: number; job_id: string; role: "owner" | "
 /** A Qualifier device's chat message; `id` makes a retried batch safe. */
 export interface JobChatInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; id?: string }
 export interface JobChatSummary { last_seq: number; unread_owner: number; read_seq: number }
-/** v3.66: the Builder definitions a job may name. */
+/** v3.67: the Builder definitions a job may name. */
 export type Agent = "ops-builder" | "ui-builder" | "local-builder" | "ui-forge" | "agent-researcher" | "agent-maker" | "ui-tokens" | "ui-components" | "ui-layout" | "ui-state" | "ui-qa";
-/** v3.66: GET /agents; `deprecated` agents stay valid. */
+/** v3.67: GET /agents; `deprecated` agents stay valid. */
 export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.66): the agent the Qualifier must pick */ requested_agent?: Agent }
+export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }
 export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
@@ -195,8 +195,8 @@ export interface UpdateResult {
   command_id: string | null; trigger: "manual" | "timer" | "command" | "merge"; /** v3.14: the merged job (trigger merge) */ job_id?: string; device: string; status: "ok" | "partial" | "failed" | "skipped";
   started_at: string; finished_at: string; repos: UpdateRepo[]; steps: UpdateStep[]; summary: string;
 }
-/** v3.42: `sweep` asks the device to run its lane sweep and report it with POST /admin/sweeps. */
-export type CommandKind = "update" | "sweep";
+/** v3.42: `sweep` asks the device to run its lane sweep and report it with POST /admin/sweeps. v3.67: `connections` asks it to re-test its connections and report them with POST /connections. */
+export type CommandKind = "update" | "sweep" | "connections";
 export interface Command {
   id: string; kind: CommandKind; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
   created_at: string; created_by: string; started_at: string | null; finished_at: string | null; /** null until done, and when timed out after 6 h; v3.42: a sweep's report */ result: UpdateResult | SweepReport | null;
@@ -547,3 +547,17 @@ export interface SweepReportInput {
   command_id?: string | null; dry_run: boolean; freed_count?: number; freed_mb?: number; mem_before?: number; mem_after?: number; swap_before?: number; swap_after?: number;
   details?: Record<string, unknown>; /** a person only: the device swept */ device_id?: string;
 }
+
+/** v3.67: one login or OAuth connection of a device, as the device reports it. Never a token. */
+export type ConnectionKind = "claude_login" | "claude_ai_connector" | "mcp_server" | "github";
+export type ConnectionState = "connected" | "expiring" | "expired" | "failing" | "unknown";
+/** last_error is scrubbed of token-like text and cut to 300 characters by the device and again by the hub. */
+export interface ConnectionInput { name: string; kind: ConnectionKind; state: ConnectionState; detail?: string | null; last_error?: string | null; checked_at: string }
+/** The owner's fix step; the hub and opsctl never run a login. */
+export interface ConnectionFix { text: string; owner_only: true; url?: string }
+export interface Connection {
+  device_id: string; device_name: string; lane: Lane; name: string; kind: ConnectionKind; state: ConnectionState; detail: string | null;
+  last_error: string | null; checked_at: string; /** when the state last changed */ changed_at: string; fix: ConnectionFix;
+}
+/** v3.67: devices that got a re-test command, and those skipped (busy: another command is active; never reported: an opsctl without connections). */
+export interface ConnectionTestResult { queued: string[]; skipped: { device: string; reason: "busy" | "never reported" }[] }

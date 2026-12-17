@@ -17,6 +17,9 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
   const at = new Date(nowMs).toISOString();
   await db.batch([
     ...DEVICES.map((id, k) => db.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES (?, ?, ?, 'x', ?)").bind(id, id, LANES[k], at)),
+    // 15 connections per device (the report's usual size).
+    db.prepare(`${series(15 * DEVICES.length)} INSERT INTO connections (device_id, name, kind, state, checked_at, changed_at)
+      SELECT ${device}, 'conn-' || i, 'mcp_server', 'connected', ?2, ?2 FROM s`).bind(nowMs, at),
     db.prepare(`${series(n.heartbeats)} INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, load1)
       SELECT ${device}, ${ago(7 * DAY, n.heartbeats)}, '[]', 100, 10, 50, 0.5 FROM s`).bind(nowMs),
     // About 1% of jobs open, the rest done.
