@@ -1,0 +1,68 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { deviceCall, makeDevice, personCall } from "./helpers";
+
+const at = "2026-12-16T10:00:00Z";
+const item = (o: Record<string, unknown> = {}) => ({ name: "claude.ai Figma", kind: "claude_ai_connector", state: "connected", checked_at: at, ...o });
+const rows = (device: string) =>
+  env.DB.prepare("SELECT name, kind, state, detail, last_error, checked_at, changed_at FROM connections WHERE device_id = ? ORDER BY name").bind(device).all().then((r) => r.results);
+
+describe("POST /d/v1/connections (v3.66 device report)", () => {
+  it("stores the caller device's set with last_error scrubbed, and leaves other devices alone", async () => {
+    const a = await makeDevice("work");
+    const b = await makeDevice("work");
+    expect((await deviceCall(b, "POST", "/connections", { connections: [item()] })).status).toBe(200);
+    const before = await rows(b.id);
+
+    const err = "gh auth: ghp_abc123DEF456ghi789 rejected; header Bearer xyz.abc; token=s3cr3t sk-ant-api03-zzz and " + "a1".repeat(20);
+    const res = await deviceCall(a, "POST", "/connections", {
+      connections: [item({ name: "github:me", kind: "github", state: "failing", detail: "me", last_error: err }), item({ state: "expired", last_error: "x".repeat(1000) })],
+    });
+    expect(res.status).toBe(200);
+    const got = await rows(a.id);
+    expect(got).toHaveLength(2);
+    const gh = got.find((r) => r.name === "github:me")!;
+    expect(gh).toMatchObject({ kind: "github", state: "failing", detail: "me", checked_at: "2026-12-16T10:00:00.000Z" });
+    expect(gh.last_error).toContain("[redacted]");
+    for (const s of ["ghp_", "xyz", "s3cr3t", "sk-ant", "a1a1a1"]) expect(gh.last_error).not.toContain(s);
+    expect(String(got.find((r) => r.name === "claude.ai Figma")!.last_error).length).toBeLessThanOrEqual(300);
+    expect(await rows(b.id)).toEqual(before);
+  });
+
+  it("replaces the set: an unsent row is deleted, changed_at moves only when the state changes", async () => {
+    const d = await makeDevice("hub");
+    await deviceCall(d, "POST", "/connections", { connections: [item(), item({ name: "claude-login", kind: "claude_login" })] });
+    const first = (await rows(d.id)).find((r) => r.name === "claude.ai Figma")!;
+    await deviceCall(d, "POST", "/connections", { connections: [item({ checked_at: "2026-12-16T11:00:00Z" })] });
+    let got = await rows(d.id);
+    expect(got.map((r) => r.name)).toEqual(["claude.ai Figma"]);
+    expect(got[0]).toMatchObject({ checked_at: "2026-12-16T11:00:00.000Z", changed_at: first.changed_at });
+    await new Promise((r) => setTimeout(r, 5));
+    await deviceCall(d, "POST", "/connections", { connections: [item({ state: "expired", checked_at: "2026-12-16T12:00:00Z" })] });
+    got = await rows(d.id);
+    expect(got[0].state).toBe("expired");
+    expect(got[0].changed_at).not.toBe(first.changed_at);
+  });
+
+  it("closes this device's connections command; another device's command stays", async () => {
+    const d = await makeDevice("personal");
+    const o = await makeDevice("personal");
+    await env.DB.prepare("INSERT INTO commands (id, kind, device_id, state, created_at, created_by, started_at) VALUES ('cc-1', 'connections', ?, 'running', ?, 'person:o', ?), ('cc-2', 'connections', ?, 'running', ?, 'person:o', ?)")
+      .bind(d.id, at, at, o.id, at, at).run();
+    expect((await deviceCall(d, "POST", "/connections", { connections: [], command_id: "cc-2" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/connections", { connections: [], command_id: "cc-1" })).status).toBe(200);
+    const st = await env.DB.prepare("SELECT id, state FROM commands WHERE id IN ('cc-1', 'cc-2') ORDER BY id").all();
+    expect(st.results).toEqual([{ id: "cc-1", state: "done" }, { id: "cc-2", state: "running" }]);
+  });
+
+  it("refuses bad bodies: an unknown state, too many items, a duplicate name, an extra key; persons cannot post", async () => {
+    const d = await makeDevice("work");
+    const post = (body: unknown) => deviceCall(d, "POST", "/connections", body).then((r) => r.status);
+    expect(await post({ connections: [item({ state: "ok" })] })).toBe(422);
+    expect(await post({ connections: Array.from({ length: 51 }, (_, i) => item({ name: `n${i}` })) })).toBe(422);
+    expect(await post({ connections: [item(), item()] })).toBe(422);
+    expect(await post({ connections: [item({ token: "x" })] })).toBe(422);
+    expect(await post({ connections: [], extra: 1 })).toBe(422);
+    expect((await personCall("POST", "/connections", { connections: [] })).status).toBe(404);
+  });
+});
