@@ -158,7 +158,8 @@ export const commandRoutes: Route[] = [
       const cur = await db.prepare("SELECT device_id, state, kind FROM commands WHERE id = ?").bind(id).first<{ device_id: string; state: string; kind: string }>();
       if (!cur) throw notFound("no such command");
       if (cur.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's command");
-      if (cur.state === "running" && cur.kind !== "update") throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to /admin/sweeps`);
+      if (cur.state === "running" && cur.kind !== "update")
+        throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to ${cur.kind === "connections" ? "POST /connections" : "/admin/sweeps"}`);
       throw new HttpError(409, "bad_state", `command is ${cur.state}`);
     },
   },

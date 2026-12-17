@@ -1,6 +1,6 @@
 /** Contract v3.66: device connection status. A device reports its own set; no token is ever stored. */
 import { connectionItems, fixFor } from "../connections";
-import { json, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
 import { enqueue } from "../notify";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, LANES, oneOf, onlyKeys, str } from "../validate";
@@ -69,7 +69,9 @@ async function helpmee(c: Ctx, lane: string | null) {
   let rows = (await db.prepare(`SELECT ${COLS} FROM connections c JOIN devices d ON d.id = c.device_id WHERE (d.id = ?1 OR d.name = ?1) AND c.name = ?2`)
     .bind(ref, name).all<Row>()).results;
   if (lane) rows = inLane(rows, lane, "connection");
-  const r = rows[0];
+  const byId = rows.filter((x) => x.device_id === ref);
+  if (!byId.length && rows.length > 1) throw new HttpError(409, "ambiguous", `more than one device is named ${ref}; use its id`);
+  const r = byId[0] ?? rows[0];
   if (!r) throw notFound("no such connection");
   const fix = fixFor(r.kind, r.name, r.detail, r.device_name);
   const [ins] = await db.batch(enqueue(db, {

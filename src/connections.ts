@@ -12,7 +12,7 @@ const SECRETS = [
   /github_pat_\w+/g,
   /sk-ant-\S+/g,
   /Bearer\s+\S+/gi,
-  /token[=:]\S+/gi,
+  /token["']?\s*[=:]\s*["']?[^\s"',}]+/gi,
   /[A-Za-z0-9+/=_-]{32,}/g,
 ];
 
@@ -32,10 +32,11 @@ export function connectionItems(v: unknown): ConnectionItem[] {
     const o = x as Record<string, unknown>;
     onlyKeys(o, ["name", "kind", "state", "detail", "last_error", "checked_at"]);
     const name = reqStr(o.name, `connections[${i}].name`, 200);
+    if (scrub(name) !== name) throw badBody(`connections[${i}].name looks like it holds a secret`);
     if (seen.has(name)) throw badBody(`connections[${i}].name "${name}" is listed twice`);
     seen.add(name);
     const detail = str(o.detail, `connections[${i}].detail`, { optional: true, nullable: true, max: 200 });
-    const err = str(o.last_error, `connections[${i}].last_error`, { optional: true, nullable: true, max: 10_000 });
+    const err = o.last_error === undefined || o.last_error === null ? null : reqStr(o.last_error, `connections[${i}].last_error`, Infinity).slice(0, 4000);
     return {
       name,
       kind: oneOf(o.kind, `connections[${i}].kind`, CONNECTION_KINDS),
