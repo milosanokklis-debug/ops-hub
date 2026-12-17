@@ -202,7 +202,7 @@ export function deviceClient(o: DeviceClientOptions) {
     commandResult: (id: string, r: UpdateResult) => send<Command>("POST", `/commands/${seg(id)}/result`, r),
     /** v3.12: the result of a timer or manual run (command_id null). */
     postUpdate: (r: UpdateResult) => send<{ ok: true; received_at: string }>("POST", "/updates", r),
-    /** v3.67: replaces this device's connection set; with commandId it also closes that connections command. */
+    /** v3.66: replaces this device's connection set; with commandId it also closes that connections command. */
     reportConnections: (connections: ConnectionInput[], commandId?: string) =>
       send<{ ok: true; received_at: string; command_done: boolean }>("POST", "/connections", commandId ? { connections, command_id: commandId } : { connections }),
     // v3.16 lane console (the device's own lane)
@@ -281,11 +281,11 @@ export function personClient(o: PersonClientOptions) {
     listCommands: (q?: { since?: string; lane?: Lane; device?: string }) => send<Command[]>("GET", withQuery("/commands", q)),
     /** v3.12: timer and manual update runs, newest first (at most 100). */
     listUpdates: (q?: { since?: string; lane?: Lane; device?: string }) => send<DeviceUpdate[]>("GET", withQuery("/updates", q)),
-    /** v3.67: every device's connections (or one lane's), each with its owner fix step. */
+    /** v3.66: every device's connections (or one lane's), each with its owner fix step. */
     connections: (q?: { lane?: Lane }) => send<Connection[]>("GET", withQuery("/connections", q)),
-    /** v3.67: queues a re-test on the lane's devices (or one device, by id or name). */
+    /** v3.66: queues a re-test on the lane's devices (or one device, by id or name). */
     testConnections: (t: { lane: Lane; device?: string }) => send<ConnectionTestResult>("POST", "/connections/test", t),
-    /** v3.67: one "Ask me" warning notification with the fix step, once per connection state. */
+    /** v3.66: one "Ask me" warning notification with the fix step, once per connection state. */
     connectionHelpmee: (device: string, name: string) => send<{ ok: true; queued: boolean }>("POST", `/connections/${seg(device)}/${seg(name)}/helpmee`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */

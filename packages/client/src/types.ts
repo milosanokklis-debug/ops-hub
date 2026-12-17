@@ -195,7 +195,7 @@ export interface UpdateResult {
   command_id: string | null; trigger: "manual" | "timer" | "command" | "merge"; /** v3.14: the merged job (trigger merge) */ job_id?: string; device: string; status: "ok" | "partial" | "failed" | "skipped";
   started_at: string; finished_at: string; repos: UpdateRepo[]; steps: UpdateStep[]; summary: string;
 }
-/** v3.42: `sweep` asks the device to run its lane sweep and report it with POST /admin/sweeps. v3.67: `connections` asks it to re-test its connections and report them with POST /connections. */
+/** v3.42: `sweep` asks the device to run its lane sweep and report it with POST /admin/sweeps. v3.66: `connections` asks it to re-test its connections and report them with POST /connections. */
 export type CommandKind = "update" | "sweep" | "connections";
 export interface Command {
   id: string; kind: CommandKind; device_id: string; /** in person lists */ device_name?: string; state: "pending" | "running" | "done";
@@ -548,7 +548,7 @@ export interface SweepReportInput {
   details?: Record<string, unknown>; /** a person only: the device swept */ device_id?: string;
 }
 
-/** v3.67: one login or OAuth connection of a device, as the device reports it. Never a token. */
+/** v3.66: one login or OAuth connection of a device, as the device reports it. Never a token. */
 export type ConnectionKind = "claude_login" | "claude_ai_connector" | "mcp_server" | "github";
 export type ConnectionState = "connected" | "expiring" | "expired" | "failing" | "unknown";
 /** last_error is scrubbed of token-like text and cut to 300 characters by the device and again by the hub. */
@@ -559,5 +559,5 @@ export interface Connection {
   device_id: string; device_name: string; lane: Lane; name: string; kind: ConnectionKind; state: ConnectionState; detail: string | null;
   last_error: string | null; checked_at: string; /** when the state last changed */ changed_at: string; fix: ConnectionFix;
 }
-/** v3.67: devices that got a re-test command, and those skipped (busy: another command is active; never reported: an opsctl without connections). */
+/** v3.66: devices that got a re-test command, and those skipped (busy: another command is active; never reported: an opsctl without connections). */
 export interface ConnectionTestResult { queued: string[]; skipped: { device: string; reason: "busy" | "never reported" }[] }
