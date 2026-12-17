@@ -327,6 +327,18 @@
       "runs_per_day": 3300,
       "max_rows_read": 2,
       "note": "v3.59: the same console pane poll, paired with the messages read: the terminal's console row (measured 1)."
+    },
+    {
+      "name": "GET /v1/connections",
+      "runs_per_day": 60,
+      "max_rows_read": 55,
+      "note": "v3.66 route:connections: the planner Connections pane, only while it is the open view in a visible tab, at most every 60 s (about an hour a day). One query: each device once, then its connections by primary key (about 15 per device; 45 seeded over 3 devices plus the test devices, measured 52). The device report POST /d/v1/connections (about 24 a day per device plus re-tests) reads only the reporting device's rows."
+    },
+    {
+      "name": "GET /d/v1/console/connections",
+      "runs_per_day": 10,
+      "max_rows_read": 25,
+      "note": "v3.66 route:console-connections: on demand from the lane console (opsctl console connections), a few a day: the live-turn check plus the lane's devices and connections (measured 22)."
     }
   ]
 }

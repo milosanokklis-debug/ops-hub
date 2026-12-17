@@ -16,9 +16,13 @@ const withFix = (r: Row) => ({ ...r, fix: fixFor(r.kind, r.name, r.detail, r.dev
 /** Every connection of `lane` (null: all lanes), ordered by lane, device and name, each with its owner fix. */
 async function list(db: D1Database, lane: string | null) {
   const { results } = await db.prepare(
-    `SELECT ${COLS} FROM connections c JOIN devices d ON d.id = c.device_id WHERE ?1 IS NULL OR d.lane = ?1 ORDER BY d.lane, d.name, c.name`,
+    `SELECT ${COLS} FROM devices d CROSS JOIN connections c ON c.device_id = d.id WHERE ?1 IS NULL OR d.lane = ?1`,
   ).bind(lane).all<Row>();
-  return results.map(withFix);
+  const key = (r: Row) => [r.lane, r.device_name, r.name];
+  return results.sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    return x[0].localeCompare(y[0]) || x[1].localeCompare(y[1]) || x[2].localeCompare(y[2]);
+  }).map(withFix);
 }
 
 /** Rows of `ref` (a device id or name) in `lane`: 404 when no device matches, 403 when they are all in another lane. */

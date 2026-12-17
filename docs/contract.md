@@ -64,6 +64,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs, GET /jobs/:id, POST /queue/:id/qualify, POST /admin/findings/:id/fix | Full job reads carry `handoff_at`: when the handoff was last stored (qualify, fix-job create), null without one. Migration 0042. Bodies unchanged; see v3.63 | v3.63 |
 | POST /commands/:id/result | A running `sweep` command is 409 `bad_state` (finish it with POST /admin/sweeps), not done with a null result. A fix to v3.42 behaviour; update commands unchanged | v3.42 |
 | POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0043. Bodies without the new field unchanged; see v3.64 | v3.64 |
+| New POST /d/v1/connections, GET /connections, POST /connections/test, POST /connections/:device/:name/helpmee, GET /console/connections, POST /console/connections/test, POST /console/connections/:device/:name/helpmee; command kind `connections` | Per-device login and OAuth connection status with an owner fix step; never a token. Migration 0045. Older devices and planners unchanged; see v3.66 | v3.66 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1940,3 +1941,46 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   routes.
 - **Client 0.24.0.** `Job.infra_estimate`, `Job.infra_review`, `QualifyInput.infra_estimate`, the infra types and the
   calls `grafanaUsage`, `putInfraReview`, `approveInfra` and `console.approveInfra`.
+
+## Contract v3.66: connections
+
+- **Decision.** The setup depends on four kinds of connection: (a) `claude_login`, the Claude Code login of each
+  device and OS user, read with `claude auth status --json` (`loggedIn`, `loginExpiresAt`; no token) and renewed with
+  `claude auth login` (browser); (b) `claude_ai_connector`, the claude.ai MCP connectors (Figma, Google Drive, Docs,
+  Slides, Claude Docs), whose tokens Anthropic holds, read from the `claude.ai <Name>` lines of `claude mcp list` and
+  renewed at claude.ai > Settings > Connectors; (c) `mcp_server`, the remote (HTTP) plugin MCP servers that use OAuth,
+  read from the same `claude mcp list` and renewed in a `claude` session with `/mcp` > Authenticate; (d) `github`, the
+  logins of the settings `github` map, checked as `opsctl/accounts.py` does and renewed with `gh auth login -h
+  github.com`. The local stdio `mcp-gate.sh` servers are not OAuth and are not reported. A central token store was
+  refused: it puts secrets in the hub, and the claude.ai and Claude Code tokens cannot be exported. Hub-made re-auth
+  links alone cannot see state. Picked: per-device status reporting plus hub-made fix steps. Each device probes
+  locally and posts only name, kind, state, a scrubbed short error and the check time; the hub stores that and
+  attaches the fix step of the kind. Every re-auth is a step the owner does; the hub and opsctl never run a login.
+- **Report.** POST /d/v1/connections (a device) `{connections: [{name, kind, state, detail?, last_error?,
+  checked_at}], command_id?}`: at most 50 items with unique names; `kind` one of `claude_login`,
+  `claude_ai_connector`, `mcp_server`, `github`; `state` one of `connected`, `expiring`, `expired`, `failing`,
+  `unknown`; `detail` (the account or login, at most 200 characters). It replaces the device's set (rows it did not
+  send are deleted) and sets `changed_at` only when a state changes. `last_error` and `detail` are scrubbed (`gh[opsu]_…`,
+  `github_pat_…`, `sk-ant-…`, `Bearer …`, `token=`/`token:` values, any run of 32+ base64 or hex characters become
+  `[redacted]`) and cut to 300 characters; a name that holds such text is 422. With `command_id`, this device's
+  `connections` command is done. Answers `{ok, received_at, command_done}`.
+- **Read.** GET /connections?lane= (a person; no lane = all lanes) and GET /d/v1/console/connections (the lane
+  console in a live turn; its own lane only) return `[{device_id, device_name, lane, name, kind, state, detail,
+  last_error, checked_at, changed_at, fix: {text, owner_only: true, url?}}]` ordered by lane, device, name. The
+  claude.ai fix links `https://claude.ai/settings/connectors`.
+- **Re-test.** POST /connections/test `{lane, device?}` (a person) and POST /d/v1/console/connections/test `{device?}`
+  (the console) queue a `connections` command on the lane's devices, or on one device by id or name. A device that
+  never reported (an older opsctl would ignore the kind) or already has an active command is skipped. Answers
+  `{queued: [device names], skipped: [{device, reason: "busy" | "never reported"}]}`. The device claims it on the
+  usual POST /commands/claim and closes it with POST /connections; POST /commands/:id/result is 409 for it, and a
+  running `connections` command is done with result null after 15 minutes.
+- **Ask me.** POST /connections/:device/:name/helpmee (a person) and POST
+  /d/v1/console/connections/:device/:name/helpmee (the console): `device` is an id or name (a name two devices share
+  is 409 `ambiguous`). Queues one `warning` notification with the state, error and fix step, dedupe key
+  `connection:<device id>:<name>:<changed_at>` (once per state). Answers `{ok, queued}`.
+- **Lanes.** A device posts only its own rows. A console naming a device or connection of another lane gets 403
+  `wrong_lane` (a person naming a device outside the body's `lane` too); an unknown one is 404.
+- **Storage.** Migration 0045 adds `connections` (primary key `device_id, name`) and rebuilds `commands` so `kind`
+  allows `connections`, keeping every row, rowid and index. A hub before v3.66 answers 404 to the new routes.
+- **Client 0.26.0.** The connection types and the calls `connections`, `testConnections`, `connectionHelpmee` and
+  the device call `reportConnections`.
