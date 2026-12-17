@@ -47,15 +47,13 @@ async function retest(c: Ctx, lane: string, ref: string | undefined) {
     : inLane((await db.prepare(`${q} d.id = ?1 OR d.name = ?1 ORDER BY d.created_at, d.id`).bind(ref).all<Target>()).results, lane, "device");
   await sweepCommands(db, c.now);
   const at = new Date(c.now).toISOString();
-  const tries = found.filter((d) => d.reported).map((d) => ({ d, id: crypto.randomUUID() }));
-  if (tries.length)
-    await db.batch(tries.map((t) =>
+  const tries = found.filter((d) => d.reported);
+  const res = tries.length
+    ? await db.batch(tries.map((d) =>
       db.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, reason) VALUES (?, 'connections', ?, 'pending', ?, ?, 'manual')")
-        .bind(t.id, t.d.id, at, c.caller.actor)));
-  const made = new Set(tries.length
-    ? (await db.prepare("SELECT id FROM commands WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(tries.map((t) => t.id))).all<{ id: string }>()).results.map((r) => r.id)
-    : []);
-  const queued = new Set(tries.filter((t) => made.has(t.id)).map((t) => t.d.id));
+        .bind(crypto.randomUUID(), d.id, at, c.caller.actor)))
+    : [];
+  const queued = new Set(tries.filter((_, i) => res[i].meta.changes > 0).map((d) => d.id));
   return json({
     queued: found.filter((d) => queued.has(d.id)).map((d) => d.name),
     skipped: found.filter((d) => !queued.has(d.id)).map((d) => ({ device: d.name, reason: d.reported ? "busy" : "never reported" })),

@@ -1997,8 +1997,8 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   checked_at}], command_id?}`: at most 50 items with unique names; `kind` one of `claude_login`,
   `claude_ai_connector`, `mcp_server`, `github`; `state` one of `connected`, `expiring`, `expired`, `failing`,
   `unknown`; `detail` (the account or login, at most 200 characters). It replaces the device's set (rows it did not
-  send are deleted) and sets `changed_at` only when a state changes. `last_error` and `detail` are scrubbed (`gh[opsu]_…`,
-  `github_pat_…`, `sk-ant-…`, `Bearer …`, `token=`/`token:` values, any run of 32+ base64 or hex characters become
+  send are deleted) and sets `changed_at` only when a state changes. `last_error` and `detail` are scrubbed (`Cookie:` lines,
+  `Authorization:` values, URLs with credentials, `gh[opsu]_…`, `github_pat_…`, `sk-ant-…`, `Bearer …`, `token=`/`token:` values, any run of 32+ base64 or hex characters become
   `[redacted]`) and cut to 300 characters; a name that holds such text is 422. With `command_id`, this device's
   `connections` command is done. Answers `{ok, received_at, command_done}`.
 - **Read.** GET /connections?lane= (a person; no lane = all lanes) and GET /d/v1/console/connections (the lane
@@ -2010,7 +2010,8 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   never reported (an older opsctl would ignore the kind) or already has an active command is skipped. Answers
   `{queued: [device names], skipped: [{device, reason: "busy" | "never reported"}]}`. The device claims it on the
   usual POST /commands/claim and closes it with POST /connections; POST /commands/:id/result is 409 for it, and a
-  running `connections` command is done with result null after 15 minutes.
+  `connections` command still running, or still pending (an offline device), after 15 minutes is done with result
+  null.
 - **Ask me.** POST /connections/:device/:name/helpmee (a person) and POST
   /d/v1/console/connections/:device/:name/helpmee (the console): `device` is an id or name (a name two devices share
   is 409 `ambiguous`). Queues one `warning` notification with the state, error and fix step, dedupe key

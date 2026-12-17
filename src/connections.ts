@@ -8,6 +8,9 @@ export const MAX_CONNECTIONS = 50;
 const ERROR_MAX = 300;
 
 const SECRETS = [
+  /(?:Set-)?Cookie:[^\n]*/gi,
+  /Authorization:\s*\S+(?:\s+\S+)?/gi,
+  /\b[a-z][\w+.-]*:\/\/[^\s/@]*@\S*/gi,
   /gh[opsu]_\w+/g,
   /github_pat_\w+/g,
   /sk-ant-\S+/g,
