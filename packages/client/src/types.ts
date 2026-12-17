@@ -68,6 +68,8 @@ export interface Job {
   handoff?: string | null;
   /** v3.63: when the handoff was last stored (qualify or fix-job create); null without a handoff. */
   handoff_at?: string | null;
+  /** v3.67: the agent the owner picked at create; null when not picked. Absent from an older hub. */
+  requested_agent?: Agent | null;
   brief?: string | null;
   agent?: string | null;
   tier?: Tier | null;
@@ -145,10 +147,14 @@ export interface JobChatMessage { seq: number; job_id: string; role: "owner" | "
 /** A Qualifier device's chat message; `id` makes a retried batch safe. */
 export interface JobChatInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; id?: string }
 export interface JobChatSummary { last_seq: number; unread_owner: number; read_seq: number }
+/** v3.67: the Builder definitions a job may name. */
+export type Agent = "ops-builder" | "ui-builder" | "local-builder" | "ui-forge" | "agent-researcher" | "agent-maker" | "ui-tokens" | "ui-components" | "ui-layout" | "ui-state" | "ui-qa";
+/** v3.67: GET /agents; `deprecated` agents stay valid. */
+export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive }
+export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }
 export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
@@ -528,7 +534,7 @@ export interface FindingsResponse {
 /** v3.42: POST /admin/findings/:id/fix. */
 export interface FixRequest {
   repo: string; related_repos?: string[]; title: string; prompt: string; handoff: string; brief?: string;
-  agent: "ops-builder" | "ui-builder" | "local-builder" | "ui-forge"; tier: "opus" | "sonnet"; mode?: "light" | "critical"; dry_run?: boolean;
+  agent: Agent; tier: "opus" | "sonnet"; mode?: "light" | "critical"; dry_run?: boolean;
   /** v3.61: "owner": the job waits in awaiting_approval, PLAN drive, for the owner */ approval?: "owner";
 }
 /** v3.42: a sweep report (POST /admin/sweeps returns it, GET /admin/sweeps lists them). */

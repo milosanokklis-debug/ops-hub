@@ -67,6 +67,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /admin/auditors/:key/test; GET /admin/auditors; minute loop `auditors` | A lane console owner turn (any lane) may start a test run (job `created_by` `console:<lane>`); the body also takes `targets` (1-30) or `all: true`; new auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0044. A person's `{target}` body and other auditor routes unchanged; see v3.65 | v3.65 |
 | POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.65 | v3.65 |
 | New POST /d/v1/connections, GET /connections, POST /connections/test, POST /connections/:device/:name/helpmee, GET /console/connections, POST /console/connections/test, POST /console/connections/:device/:name/helpmee; command kind `connections` | Per-device login and OAuth connection status with an owner fix step; never a token. Migration 0045. Older devices and planners unchanged; see v3.66 | v3.66 |
+| New GET /agents; POST /jobs, POST /console/jobs, job reads, POST /queue/:id/qualify | Seven new agents; optional `requested_agent` on create (null on reads); qualify with another agent is 422 `agent_mismatch`; GET /agents lists the agents and `deprecated`; migration 0046; client 0.27.0. A hub before it answers 422 `bad_body` to `requested_agent` and 404 to GET /agents | v3.67 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -483,7 +484,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | flow | string | v1 or v3 |
 | handoff | string or null | The Qualifier's refined handoff document (markdown) |
 | brief | string or null | A short brief the website reads aloud for approval |
-| agent | string or null | The Builder definition the Qualifier picked: `ops-builder`, `ui-builder`, `local-builder` or `ui-forge`. The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
+| agent | string or null | The Builder definition the Qualifier picked: one of the eleven agents of v3.67 (`ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, `agent-researcher`, `agent-maker`, `ui-tokens`, `ui-components`, `ui-layout`, `ui-state`, `ui-qa`). The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
 | tier | string or null | `opus` or `sonnet`. Null only before qualification; from awaiting_approval on it is always set (migration 0012 defaulted old jobs to sonnet) |
 | mode | string or null | `light` or `critical`: how the job is built. Qualify sets it: a missing mode is stored as `light`, an unknown one is refused; from awaiting_approval on it is always set (migration 0013 gave old jobs `light`; null only before qualification). The holder may raise it with `POST /queue/:id/mode`; it is never lowered |
 | reasoning | string or null | One line on why that agent and tier |
@@ -547,7 +548,7 @@ Question (v3 fields):
 | POST /jobs/:id/approve | Person (device: v3.11) | {note?} | awaiting_approval → approved, attempts reset to 0. v3.62: a person also from qualifying or needs_answers when a handoff is stored |
 | POST /jobs/:id/reject | Person (device: v3.11) | {note} | awaiting_approval → qualifying (no holder), decision_note = note |
 
-handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of `ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, tier one
+handoff is 1 to 100,000 characters, brief 1 to 2,000, agent one of the eleven agents of v3.67, tier one
 of `opus`, `sonnet`, mode one of `light`, `critical` (a missing or unknown agent or tier, or an unknown mode, is 422 bad_body, the hub's bad-body status, and the job stays
 qualifying), reasoning 1 to 500 on one line, note 1 to
 10,000. Approve of an awaiting_approval job that has no valid agent, tier and mode is 409 bad_state, and a claim with
@@ -1519,7 +1520,7 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
   `auditor`). This is the auditor's memory. **POST /admin/findings/:id/notes** `{text}` → 201 (404 unknown finding).
   **POST /admin/target-notes** `{auditor, target, text}` → 201, for a target with no finding.
 - **POST /admin/findings/:id/fix** `{repo, related_repos?, title, prompt, handoff, brief? (default the title), agent
-  (a Builder: ops-builder, ui-builder, local-builder, ui-forge), tier (opus|sonnet), mode? (default light), approval? (v3.61), dry_run?}`.
+  (a Builder: any of the eleven agents of v3.67), tier (opus|sonnet), mode? (default light), approval? (v3.61), dry_run?}`.
   Order: 422 bad body, 404 unknown finding, 403 `not_hub_repo` (repos checked against hub_repos), 409 `duplicate` when
   the finding has an open or merged fix. With `dry_run: true`: 200 `{dry_run: true, job: <the row it would create>}`,
   nothing written; an unknown finding id is not 404 there (v3.52). Without `dry_run` it inserts a hub-lane v3 job, `drive` `auto`, `state` `approved` (no qualifying, not a project
@@ -2022,3 +2023,19 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   allows `connections`, keeping every row, rowid and index. A hub before v3.66 answers 404 to the new routes.
 - **Client 0.26.0.** The connection types and the calls `connections`, `testConnections`, `connectionHelpmee` and
   the device call `reportConnections`.
+
+## Contract v3.67: agent catalog and requested_agent
+- **Agents.** The Builder agents are `ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, then new `agent-researcher`,
+  `agent-maker`, `ui-tokens`, `ui-components`, `ui-layout`, `ui-state`, `ui-qa`. Qualify (and fix jobs) accept all eleven;
+  any other value stays 422 `bad_body` naming them.
+- **requested_agent.** POST /jobs and POST /console/jobs take an optional `requested_agent` (one of the eleven; a
+  deprecated one is accepted; flow v3 only, else 422 `bad_body`). Job reads (GET /jobs, /jobs/:id, /console/jobs) gain
+  `requested_agent`, null when not given. Migration 0046 adds `jobs.requested_agent`.
+- **agent_mismatch.** POST /queue/:id/qualify on a job with a `requested_agent` and a different `agent` is 422
+  `agent_mismatch` (detail names the requested agent) and stores nothing. It is checked after the body, before the
+  open-question and chat checks. A job without `requested_agent` qualifies with any agent as before.
+- **GET /agents** (device or person; constants, no table read): `{ agents: [the eleven, in order], deprecated:
+  ["ui-builder", "ui-forge"] }`. Deprecated agents stay valid; the planner badges them.
+- A hub before v3.67 answers 422 `bad_body` to `requested_agent` and 404 to GET /agents. Old bodies work unchanged.
+- **D1 reads per day.** No new loop. Qualify reads `requested_agent` in the existing job-head select (no extra read).
+- **Client 0.27.0.** Types `Agent`, `AgentsInfo`; `Job.requested_agent`, `JobInput.requested_agent`; `agents()`.

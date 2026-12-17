@@ -6,12 +6,13 @@ import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../va
 import { assertHubRepos } from "../../hub-repos";
 import { wrongLane } from "../tasks";
 import { scheduleBody } from "./schedule";
-import { activity, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
+import { activity, AGENTS, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "start_at", "after", "repeat"]);
+  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "requested_agent", "start_at", "after", "repeat"]);
   const drive = b.drive === undefined ? "auto" : oneOf(b.drive, "drive", DRIVES);
+  const requested = b.requested_agent === undefined ? null : oneOf(b.requested_agent, "requested_agent", AGENTS);
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
@@ -23,6 +24,7 @@ export async function create(c: Ctx): Promise<Response> {
     idempotency_key: reqStr(b.idempotency_key, "idempotency_key", 500),
   };
   if (b.drive !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "drive is for v3 jobs");
+  if (requested && flow !== "v3") throw new HttpError(422, "bad_body", "requested_agent is for v3 jobs");
   if (b.related_repos !== undefined && flow !== "v3") throw new HttpError(422, "bad_body", "related_repos is for v3 jobs");
   if (b.related_repos !== undefined && !j.repo) throw new HttpError(422, "bad_body", "related_repos needs a repo");
   const relatedList = b.related_repos === undefined ? null : relatedRepos(b.related_repos, j.repo);
@@ -40,9 +42,9 @@ export async function create(c: Ctx): Promise<Response> {
   const token = newToken();
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null, requested),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
   ]);

@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  ClaimStage,
+  AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
@@ -98,6 +98,8 @@ function taskCalls(send: Send) {
     getSettings: () => send<Settings>("GET", "/settings"),
     /** A device sets its own lane; a person gives lane. */
     setUsage: (u: UsageInput) => send<UsageState>("PUT", "/usage", u),
+    /** v3.67 */
+    agents: () => send<AgentsInfo>("GET", "/agents"),
     getUsage: () => send<UsageState[]>("GET", "/usage"),
     getSchedule: (q: { from: string; to: string }) => send<Schedule>("GET", withQuery("/schedule", q)),
     createProposal: (p: ProposalInput) => send<Proposal>("POST", "/proposals", p),
