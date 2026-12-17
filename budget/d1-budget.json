@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.62,
+  "ci_headroom": 0.63,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -339,6 +339,25 @@
       "runs_per_day": 10,
       "max_rows_read": 25,
       "note": "v3.66 route:console-connections: on demand from the lane console (opsctl console connections), a few a day: the live-turn check plus the lane's devices and connections (measured 22)."
+    },
+    {
+      "name": "POST /d/v1/updates",
+      "runs_per_day": 180,
+      "max_rows_read": 10,
+      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. Each device's kit update pass per opsctl instance: the hourly timer plus backoff retries of a failed, partial or deferred pass (about 3 devices x 2 instances x 30 a day). One insert and the keep-10 prune of that device's results (measured 8)."
+    },
+    {
+      "name": "GET /d/v1/jobs?state=draft",
+      "runs_per_day": 6,
+      "max_rows_read": 5100,
+      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. allow_scan: the draft list reads every job (measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
+      "allow_scan": ["correlated:jobs", "scan:jobs"]
+    },
+    {
+      "name": "GET /v1/updates?latest=1&lane=work",
+      "runs_per_day": 20,
+      "max_rows_read": 40,
+      "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows of its own; measured 8 in the full budget run, after the POST /d/v1/updates entry stored one), about 800 rows a day."
     }
   ]
 }

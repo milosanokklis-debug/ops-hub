@@ -11,6 +11,12 @@ import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
 interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
 
+const UPDATE_RESULT = {
+  command_id: null, trigger: "timer", device: "agent@pc", status: "ok", started_at: "2026-11-28T10:00:00Z",
+  finished_at: "2026-11-28T10:01:00Z", repos: [], steps: [], summary: "no-op", instance: "default",
+  versions: { default: { "ops-controller": "b" } },
+};
+
 // Minute 0 of the current UTC day: every gated loop (5-minute, 15-minute, hourly) runs, and the seeded rows do not
 // shift with the hour of the day (the rollup reads from yesterday 00:00 UTC, so an hour-relative seed grew after ~22:00).
 const NOW = Math.floor(Date.now() / 86_400_000) * 86_400_000;
@@ -98,6 +104,7 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
   return personReq(method, path.slice(3).replace("{since}", at(7 * 86_400_000)).replace("{recent}", at(600_000)));
