@@ -469,7 +469,7 @@ export interface Project {
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
-  jobs: (JobSummary & { project_role: ProjectRole })[];
+  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */

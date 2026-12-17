@@ -445,3 +445,41 @@ describe("v3.58 a project without a repo: the Qualifier picks it", () => {
     expect(await errorOf(c)).toBe("not_hub_repo");
   });
 });
+
+describe("v3.68 project manager: job activity and the pm: job cap", () => {
+  it("GET /projects/:id jobs carry last_activity_at", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const jid = await startSection(p.id, "a", "building");
+    await env.DB.prepare("UPDATE jobs SET last_activity_at = '2026-12-01T05:00:00.000Z' WHERE id = ?").bind(jid).run();
+    const got = (await getProject(p.id)) as Project & { jobs: { id: string; last_activity_at: string | null }[] };
+    expect(got.jobs.find((j) => j.id === jid)).toMatchObject({ last_activity_at: "2026-12-01T05:00:00.000Z" });
+    expect(got.jobs.every((j) => "last_activity_at" in j)).toBe(true);
+  });
+
+  it("a 4th pm: job in 24 h is 429 manager_limit; a replay is 200; a non-pm key is 201", async () => {
+    const p = await newProject();
+    const ids: string[] = [];
+    for (const n of [1, 2, 3]) {
+      const r = await post(p.id, "/jobs", { title: `PM ${n}`, prompt: "fix", idempotency_key: `pm:failed:${n}` });
+      expect(r.status).toBe(201);
+      ids.push(((await r.json()) as Job).id);
+    }
+    const fourth = await post(p.id, "/jobs", { title: "PM 4", prompt: "fix", idempotency_key: "pm:failed:4" });
+    expect(fourth.status).toBe(429);
+    expect(await errorOf(fourth)).toBe("manager_limit");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE project_id = ? AND title = 'PM 4'").bind(p.id).first<{ n: number }>();
+    expect(n!.n).toBe(0);
+    const replay = await post(p.id, "/jobs", { title: "PM 2", prompt: "fix", idempotency_key: "pm:failed:2" });
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as Job).id).toBe(ids[1]);
+    expect((await post(p.id, "/jobs", { title: "Owner", prompt: "fix", idempotency_key: `own-${p.id}` })).status).toBe(201);
+  });
+
+  it("pm: jobs older than 24 h do not count", async () => {
+    const p = await newProject();
+    for (const n of [1, 2, 3]) await post(p.id, "/jobs", { title: `PM ${n}`, prompt: "fix", idempotency_key: `pm:old:${n}` });
+    await env.DB.prepare("UPDATE jobs SET created_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ? AND project_role = 'change'").bind(p.id).run();
+    expect((await post(p.id, "/jobs", { title: "PM new", prompt: "fix", idempotency_key: "pm:new:1" })).status).toBe(201);
+  });
+});
