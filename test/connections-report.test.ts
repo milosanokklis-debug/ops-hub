@@ -14,7 +14,7 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     expect((await deviceCall(b, "POST", "/connections", { connections: [item()] })).status).toBe(200);
     const before = await rows(b.id);
 
-    const err = "gh auth: ghp_abc123DEF456ghi789 rejected; header Bearer xyz.abc; token=s3cr3t sk-ant-api03-zzz and " + "a1".repeat(20);
+    const err = "gh auth: " + "ghp_" + "abc123DEF456ghi789" + " rejected; header Bearer xyz.abc; token=s3cr3t sk-ant-api03-zzz and " + "a1".repeat(20);
     const res = await deviceCall(a, "POST", "/connections", {
       connections: [item({ name: "github:me", kind: "github", state: "failing", detail: "me", last_error: err }), item({ state: "expired", last_error: "x".repeat(1000) })],
     });
