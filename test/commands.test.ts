@@ -247,3 +247,46 @@ describe("command targets (v3.13)", () => {
     }
   });
 });
+
+describe("update results v3.69 (c1fe0551)", () => {
+  type Latest = { converged: boolean; updates: { device_id: string; result: { instance?: string; summary: string } }[] };
+  const latest = async (q = "") => (await (await personCall("GET", `/updates?latest=1${q}`)).json()) as Latest;
+  const v = (sha: string) => ({ default: { "ops-controller": sha }, hub: { "ops-controller": sha } });
+
+  it("takes status deferred and the optional instance, versions and retry fields", async () => {
+    const d = await makeDevice("personal");
+    const retry = { attempt: 1, next_at: "2026-11-28T10:16:00Z" };
+    const res = await deviceCall(d, "POST", "/updates", result({ status: "deferred", instance: "hub", versions: v("abc"), retry }));
+    expect(res.status).toBe(200);
+    const row = await env.DB.prepare("SELECT result FROM device_updates WHERE device_id = ?").bind(d.id).first<{ result: string }>();
+    expect(JSON.parse(row!.result)).toMatchObject({ status: "deferred", instance: "hub", versions: v("abc"), retry });
+    expect((await deviceCall(d, "POST", "/updates", result({ instance: 7 }))).status).toBe(422);
+    expect((await deviceCall(d, "POST", "/updates", result({ versions: "x" }))).status).toBe(422);
+    expect((await deviceCall(d, "POST", "/updates", result({ retry: "soon" }))).status).toBe(422);
+    const long = await deviceCall(d, "POST", "/updates", result({ instance: "x".repeat(80), versions: { big: "y".repeat(9000) } }));
+    expect(long.status).toBe(200);
+    const kept = JSON.parse((await env.DB.prepare("SELECT result FROM device_updates WHERE device_id = ? ORDER BY id DESC").bind(d.id).first<{ result: string }>())!.result);
+    expect(kept.instance).toHaveLength(50);
+    expect(kept.versions).toBeUndefined();
+  });
+
+  it("GET /updates?latest=1 lists the latest result per device and instance, and whether they converged", async () => {
+    const a = await makeDevice("hub");
+    const b = await makeDevice("hub");
+    for (const [d, sum, inst, sha] of [[a, "a1", undefined, "old"], [a, "a2", undefined, "new"], [a, "a-hub", "hub", "new"], [b, "b1", undefined, "new"]] as const)
+      expect((await deviceCall(d, "POST", "/updates", result({ summary: sum, versions: { default: { "ops-controller": sha } }, ...(inst ? { instance: inst } : {}) }))).status).toBe(200);
+    let got = await latest("&lane=hub");
+    expect(Array.isArray(got.updates)).toBe(true);
+    const mine = got.updates.filter((u) => [a.id, b.id].includes(u.device_id)).map((u) => u.result.summary).sort();
+    expect(mine).toEqual(["a-hub", "a2", "b1"]);
+    got = await latest(`&device=${a.id}`);
+    expect(got.updates.map((u) => u.result.summary).sort()).toEqual(["a-hub", "a2"]);
+    expect(got.converged).toBe(true);
+    expect((await deviceCall(b, "POST", "/updates", result({ summary: "b2", versions: { default: { "ops-controller": "other" } } }))).status).toBe(200);
+    const both = await Promise.all([a, b].map((d) => latest(`&device=${d.id}`)));
+    expect(both.map((x) => x.converged)).toEqual([true, true]);
+    const lane = await latest("&lane=hub");
+    expect(lane.converged).toBe(false);
+    expect(Array.isArray(await (await personCall("GET", "/updates")).json())).toBe(true);
+  });
+});
