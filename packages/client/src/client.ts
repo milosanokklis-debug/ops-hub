@@ -135,7 +135,7 @@ function taskCalls(send: Send) {
     skipSection: (id: string, key: string) => send<Project>("POST", `/projects/${seg(id)}/sections/${seg(key)}/skip`, {}),
     /** v3.39: marks ready sections to start together; on an active project they start at once (build limits queue them). */
     startSections: (id: string, keys: string[]) => send<Project>("POST", `/projects/${seg(id)}/sections/start`, { keys }),
-    /** A job started by hand in the project (project_role change): not limited, not counted toward the usage cap. */
+    /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.66: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
   };

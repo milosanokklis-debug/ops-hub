@@ -19,6 +19,8 @@ const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as c
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
+/** v3.66: the project manager's jobs (idempotency key `pm:...`) per project in 24 h. */
+const MANAGER_JOBS_PER_DAY = 3;
 /** A section with a job, now or before, is locked: only its title and summary may change. */
 const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries > 0)";
 /** The state changes a device may make (a person may make any). */
@@ -45,7 +47,7 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 async function full(db: D1Database, p: ProjectRow) {
   const sections = await loadSections(db, [p.id]);
   const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
+  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
   const { results: changes } = await db.prepare(
     "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
   ).bind(p.id).all();
@@ -365,7 +367,7 @@ async function startSections(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
-/** POST /projects/:id/jobs: a job the owner starts by hand (project_role change), not limited and not counted. */
+/** POST /projects/:id/jobs: a job started by hand (project_role change); v3.66: pm: keys (the project manager) are capped per 24 h. */
 async function createJob(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key"]);
@@ -384,14 +386,20 @@ async function createJob(c: Ctx): Promise<Response> {
   const token = newToken();
   const m = meta(c, "job.created");
   const jobKey = `project:${p.id}:job:${key}`;
+  const manager = key.startsWith("pm:");
+  // The range on the unique idempotency_key index reads only this project's pm: jobs.
+  const pmPrefix = `project:${p.id}:job:pm:`;
+  const cap = manager ? " AND (SELECT COUNT(*) FROM jobs WHERE idempotency_key >= ? AND idempotency_key < ? AND created_at > ?) < ?" : "";
+  const capBinds = manager ? [pmPrefix, `project:${p.id}:job:pm;`, iso(c.now - 86_400_000), MANAGER_JOBS_PER_DAY] : [];
   const res = await db.batch([
     ...jobInsert(db, { id, lane: p.lane, repo, related, title, prompt, key: jobKey, drive, projectId: p.id, role: "change", sectionKey: null, actor: m.actor, at: m.at, token },
-      "EXISTS (SELECT 1 FROM projects WHERE id = ? AND state != 'archived')", [p.id]),
+      `EXISTS (SELECT 1 FROM projects WHERE id = ? AND state != 'archived')${cap}`, [p.id, ...capBinds]),
     logChange(db, "jobs", token, { kind: "job", text: `job ${id} started: ${title}`, jobId: id }, m.actor, m.at),
     db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(m.at, p.id, token),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(jobKey),
   ]);
   const rows = res.at(-1)!.results as (JobRow & { wtoken: string })[];
+  if (rows.length === 0 && manager) throw new HttpError(429, "manager_limit", `at most ${MANAGER_JOBS_PER_DAY} project manager (pm:) jobs per project in 24 hours`);
   if (rows.length === 0) throw badState("an archived project takes no new jobs");
   const { wtoken, ...row } = rows[0];
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);

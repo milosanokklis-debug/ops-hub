@@ -66,6 +66,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/qualify; job reads; new PUT /jobs/:id/infra-review, POST /jobs/:id/infra-approve, /console/jobs/:id/infra-approve, GET /infra/grafana-usage | Optional `infra_estimate` on qualify; v3 job reads carry `infra_estimate` and `infra_review`; QA Kevin's review, the owner's cost approval and the work lane's combined Grafana usage. Migration 0043. Bodies without the new field unchanged; see v3.64 | v3.64 |
 | POST /admin/auditors/:key/test; GET /admin/auditors; minute loop `auditors` | A lane console owner turn (any lane) may start a test run (job `created_by` `console:<lane>`); the body also takes `targets` (1-30) or `all: true`; new auditor `hub-improver` (disabled, monthly, audit jobs on ops-controller with ops-hub related). Migration 0044. A person's `{target}` body and other auditor routes unchanged; see v3.65 | v3.65 |
 | POST /queue/:id/project | New: the device running a hub-improver audit job proposes its one hub project (PLAN drive, planning job), idempotent on `hub-improver:<job id>`; see v3.65 | v3.65 |
+| GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.66 | v3.66 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1154,7 +1155,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
 | POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
-| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit; never counts as an active section |
+| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit (v3.66: `pm:` keys at most 3 per project in 24 h, else 429 `manager_limit`); never counts as an active section |
 | POST /projects/:id/changes | `{kind: note\|scope\|job, text, job_id?, section_key?}`: appends a change (the agents log Builder changes with it). 201 with the project; event `project.change` |
 
 Ordering loop (the hub timer, every minute, before notification delivery). For each `active` project:
@@ -1977,3 +1978,18 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   batch. No new loop; the `auditors` loop reads one more auditor row per run.
 - **Client 0.25.0.** `AuditorKey` gains `"hub-improver"`; `proposeProject` (id, input) on the device client, type
   `ProposeProjectInput`.
+
+## Contract v3.66: project manager jobs
+
+- **GET /projects/:id.** Each `jobs[]` row also carries `last_activity_at` (the v3.7 job field: the last device write
+  on the job, null before any). A caller that ignores it sees no change.
+- **POST /projects/:id/jobs.** An `idempotency_key` that starts `pm:` marks a job the controller's project manager
+  starts. At most 3 such jobs per project are created in any 24 hours (by `created_at`); a 4th new key is 429
+  `manager_limit` and creates no job, no change and no event. A replay of an existing `pm:` key still returns that job
+  with 200, even over the cap, so one fault never makes two jobs. The check runs inside the insert, so two calls at once
+  cannot pass it both. Keys that do not start `pm:` (owner, console, schedules) are unchanged. A hub before v3.66
+  never answers 429 here and leaves `last_activity_at` out.
+- **D1 reads per day.** One indexed count over the project's `pm:` keys (a range on the unique `idempotency_key`
+  index, at most 3 rows) per `pm:` POST: at most a few per active project per day. The GET reads the same job rows as
+  before.
+- **Client 0.26.0.** `Project.jobs[]` gains `last_activity_at`.
