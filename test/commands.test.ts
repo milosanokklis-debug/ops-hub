@@ -285,8 +285,8 @@ describe("update results v3.69 (c1fe0551)", () => {
     expect((await deviceCall(b, "POST", "/updates", result({ summary: "b2", versions: { default: { "ops-controller": "other" } } }))).status).toBe(200);
     const both = await Promise.all([a, b].map((d) => latest(`&device=${d.id}`)));
     expect(both.map((x) => x.converged)).toEqual([true, true]);
-    const lane = await latest("&lane=hub");
-    expect(lane.converged).toBe(false);
+    expect((await deviceCall(a, "POST", "/updates", result({ summary: "a-hub2", instance: "hub", versions: { hub: { "ops-controller": "other" } } }))).status).toBe(200);
+    expect((await latest(`&device=${a.id}`)).converged).toBe(false);
     expect(Array.isArray(await (await personCall("GET", "/updates")).json())).toBe(true);
   });
 });
