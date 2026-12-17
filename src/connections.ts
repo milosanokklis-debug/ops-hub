@@ -1,0 +1,74 @@
+/** Contract v3.66: device connection status (never a token), its scrub and the owner fix step of each kind. */
+import { badBody, isoTime, oneOf, onlyKeys, reqStr, str } from "./validate";
+
+export const CONNECTION_KINDS = ["claude_login", "claude_ai_connector", "mcp_server", "github"] as const;
+export const CONNECTION_STATES = ["connected", "expiring", "expired", "failing", "unknown"] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+export const MAX_CONNECTIONS = 50;
+const ERROR_MAX = 300;
+
+const SECRETS = [
+  /(?:Set-)?Cookie:[^\n]*/gi,
+  /Authorization:\s*\S+(?:\s+\S+)?/gi,
+  /\b[a-z][\w+.-]*:\/\/[^\s/@]*@\S*/gi,
+  /gh[opsu]_\w+/g,
+  /github_pat_\w+/g,
+  /sk-ant-\S+/g,
+  /Bearer\s+\S+/gi,
+  /token["']?\s*[=:]\s*["']?[^\s"',}]+/gi,
+  /[A-Za-z0-9+/=_-]{32,}/g,
+];
+
+/** Text with every token-like run replaced by [redacted], cut to 300 characters. */
+export function scrub(s: string): string {
+  return SECRETS.reduce((t, re) => t.replace(re, "[redacted]"), s).slice(0, ERROR_MAX);
+}
+
+export interface ConnectionItem { name: string; kind: ConnectionKind; state: string; detail: string | null; last_error: string | null; checked_at: string }
+
+/** The `connections` list of a device report: at most 50 items, unique names, text scrubbed. */
+export function connectionItems(v: unknown): ConnectionItem[] {
+  if (!Array.isArray(v) || v.length > MAX_CONNECTIONS) throw badBody(`connections must be an array of at most ${MAX_CONNECTIONS} items`);
+  const seen = new Set<string>();
+  return v.map((x, i) => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) throw badBody(`connections[${i}] must be an object`);
+    const o = x as Record<string, unknown>;
+    onlyKeys(o, ["name", "kind", "state", "detail", "last_error", "checked_at"]);
+    const name = reqStr(o.name, `connections[${i}].name`, 200);
+    if (scrub(name) !== name) throw badBody(`connections[${i}].name looks like it holds a secret`);
+    if (seen.has(name)) throw badBody(`connections[${i}].name "${name}" is listed twice`);
+    seen.add(name);
+    const detail = str(o.detail, `connections[${i}].detail`, { optional: true, nullable: true, max: 200 });
+    const err = o.last_error === undefined || o.last_error === null ? null : reqStr(o.last_error, `connections[${i}].last_error`, Infinity).slice(0, 4000);
+    return {
+      name,
+      kind: oneOf(o.kind, `connections[${i}].kind`, CONNECTION_KINDS),
+      state: oneOf(o.state, `connections[${i}].state`, CONNECTION_STATES),
+      detail: detail ? scrub(detail) : null,
+      last_error: err ? scrub(err) : null,
+      checked_at: isoTime(o.checked_at, `connections[${i}].checked_at`),
+    };
+  });
+}
+
+export interface Fix { text: string; owner_only: true; url?: string }
+
+const CONNECTORS_URL = "https://claude.ai/settings/connectors";
+
+/** The owner's fix step for one connection; the hub and opsctl never run a login themselves. */
+export function fixFor(kind: string, name: string, detail: string | null, device: string): Fix {
+  switch (kind) {
+    case "claude_login":
+      return { owner_only: true, text: `On ${device}, run \`claude auth login\` as the agent user and finish the browser login.` };
+    case "claude_ai_connector":
+      return {
+        owner_only: true,
+        url: CONNECTORS_URL,
+        text: `Reconnect ${name.replace(/^claude\.ai /, "")} at claude.ai > Settings > Connectors. It is fixed once for every device on that Claude account.`,
+      };
+    case "mcp_server":
+      return { owner_only: true, text: `On ${device}, start \`claude\`, run /mcp, pick ${name} and choose Authenticate.` };
+    default:
+      return { owner_only: true, text: `On ${device}, run \`gh auth login -h github.com\` and sign in as ${detail ?? name}.` };
+  }
+}

@@ -5,6 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
+import { consoleTurn } from "./console-helpers";
 import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
 
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
@@ -84,10 +85,19 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
-/** "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /v1/<path>" a person (the planner). */
+/**
+ * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
+ * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
+ */
 async function requestFor(name: string): Promise<Request> {
   const [method, path] = name.split(" ");
   if (path.startsWith("/d/v1/admin/")) return deviceReq(hub, method, path.slice(5));
+  if (path === "/d/v1/console/connections") {
+    const token = await consoleTurn(work);
+    const req = await deviceReq(work, method, path.slice(5));
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
   return personReq(method, path.slice(3).replace("{since}", at(7 * 86_400_000)).replace("{recent}", at(600_000)));

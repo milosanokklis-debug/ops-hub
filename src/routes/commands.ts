@@ -6,6 +6,8 @@ import { assertAuditorMayRun } from "./auditors";
 
 /** A command running longer than this is done with result null, so a dead device never blocks a new update. */
 export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
+/** v3.66: a connections re-test reports within minutes; past this it is done, so it never blocks an update for long. */
+export const CONNECTIONS_TIMEOUT_MS = 15 * 60_000;
 const KEEP_UPDATES = 10;
 const LIST_CAP = 100;
 
@@ -13,10 +15,11 @@ interface CommandRow { id: string; kind: string; device_id: string; device_name?
 
 const toCommand = (r: CommandRow) => ({ ...r, result: r.result === null ? null : JSON.parse(r.result) });
 
-/** Times out running commands (minute tick and POST /v1/commands). True when one timed out. */
+/** Times out running commands and pending connections re-tests (minute tick and POST /v1/commands). True when one timed out. */
 export async function sweepCommands(db: D1Database, nowMs: number): Promise<boolean> {
-  const r = await db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = NULL WHERE state = 'running' AND started_at < ?")
-    .bind(new Date(nowMs).toISOString(), new Date(nowMs - COMMAND_TIMEOUT_MS).toISOString())
+  const r = await db.prepare(`UPDATE commands SET state = 'done', finished_at = ?1, result = NULL
+    WHERE (state = 'running' AND started_at < CASE kind WHEN 'connections' THEN ?3 ELSE ?2 END) OR (state = 'pending' AND kind = 'connections' AND created_at < ?3)`)
+    .bind(new Date(nowMs).toISOString(), new Date(nowMs - COMMAND_TIMEOUT_MS).toISOString(), new Date(nowMs - CONNECTIONS_TIMEOUT_MS).toISOString())
     .run();
   return r.meta.changes > 0;
 }
@@ -156,7 +159,8 @@ export const commandRoutes: Route[] = [
       const cur = await db.prepare("SELECT device_id, state, kind FROM commands WHERE id = ?").bind(id).first<{ device_id: string; state: string; kind: string }>();
       if (!cur) throw notFound("no such command");
       if (cur.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's command");
-      if (cur.state === "running" && cur.kind !== "update") throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to /admin/sweeps`);
+      if (cur.state === "running" && cur.kind !== "update")
+        throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to ${cur.kind === "connections" ? "POST /connections" : "/admin/sweeps"}`);
       throw new HttpError(409, "bad_state", `command is ${cur.state}`);
     },
   },
