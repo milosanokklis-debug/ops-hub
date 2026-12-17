@@ -87,3 +87,20 @@ describe("contract v3.61 (fix jobs that wait for the owner)", () => {
     expect(f.approval).toBe("owner");
   });
 });
+
+describe("contract v3.65 (console test runs, hub-improver)", () => {
+  it("documents console owner turns of any lane, targets/all, hub-improver and POST /queue/:id/project", () => {
+    const at = contract.indexOf("## Contract v3.65: lane consoles start auditor test runs; hub-improver");
+    expect(at).toBeGreaterThan(contract.indexOf("## Contract v3.64"));
+    const v365 = contract.slice(at);
+    for (const s of ["console owner turn, any lane", "`console:<lane>`", "`targets`", "`all: true`", "`*`", "test_target", "403 `forbidden`",
+      "`hub-improver`", "monthly", "milosanokklis-debug/ops-controller", "milosanokklis-debug/ops-hub", "0044", "GET /admin/auditors",
+      "POST /queue/:id/project", "`hub-improver:<job id>`", "not_hub_repo", "`proposeProject`", "0.25.0", "reads per day", "PATCH /admin/auditors"])
+      expect(v365, s).toContain(s);
+    expect(contract).toMatch(/\| .*\/admin\/auditors\/:key\/test.* \| v3\.65 \|/);
+    expect(contract).toMatch(/\| POST \/queue\/:id\/project \| .* \| v3\.65 \|/);
+    expect(contract).toMatch(/\| POST \/admin\/auditors\/:key\/test \| console, owner turn \|/);
+    const k: AuditorKey = "hub-improver";
+    expect(k).toBe("hub-improver");
+  });
+});

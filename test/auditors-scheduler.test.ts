@@ -74,6 +74,17 @@ describe("auditor scheduler (v3.42)", () => {
     expect(await r.json()).toMatchObject({ auditor: "agent-improver", kind: "enhance" });
   });
 
+  it("gives hub-improver one audit job on ops-controller with ops-hub related, and leaves agent-improver on ops-controller only", async () => {
+    await setAuditor("agent-audit", "enabled = 0");
+    await setAuditor("hub-improver", `enabled = 1, next_run_at = '${new Date(T).toISOString()}'`);
+    await auditorsLoop(db, T);
+    await auditorsLoop(db, T + 60_000);
+    expect(await auditJobs("hub-improver")).toBe(1);
+    expect(await db.prepare("SELECT lane, repo, related_repos, agent FROM jobs WHERE auditor = 'hub-improver'").first())
+      .toEqual({ lane: "hub", repo: "milosanokklis-debug/ops-controller", related_repos: JSON.stringify(["milosanokklis-debug/ops-hub"]), agent: "hub-improver" });
+    expect(AUDIT_REPOS["agent-improver"]).toEqual(["milosanokklis-debug/ops-controller"]);
+  });
+
   it("creates none when disabled, kill switch on, self-test failed, not yet due, or a job is still running", async () => {
     const cases: [string, () => Promise<unknown>][] = [
       ["disabled", () => setAuditor("agent-audit", "enabled = 0")],
