@@ -131,7 +131,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   // v3.64: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
   const infra = keepApproval(b.infra_estimate === undefined ? null : JSON.stringify(infraEstimateBody(b.infra_estimate)));
   // v3.4: never while an owner question is open (lane and existence are checked first).
-  await jobHead(c, c.params[0]);
+  const head = await jobHead(c, c.params[0]);
+  if (head.requested_agent && head.requested_agent !== agent) throw new HttpError(422, "agent_mismatch", `the owner requested agent ${head.requested_agent}; qualify with it`);
   // The qualifier may name the other repos the job touches; they cannot include the job's own repo.
   // v3.51: it sets the main repo of a job created without one ("" stored); a repo once set never changes.
   const given = b.repo === undefined ? null : repoName(b.repo, "repo");
