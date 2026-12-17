@@ -65,4 +65,15 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     expect(await post({ connections: [], extra: 1 })).toBe(422);
     expect((await personCall("POST", "/connections", { connections: [] })).status).toBe(404);
   });
+
+  it("caps a very long last_error instead of refusing it, redacts token: and JSON token forms, and refuses a secret-looking name", async () => {
+    const d = await makeDevice("work");
+    const err = 'token: abc12 and {"access_token":"zz9"} ' + "e".repeat(20_000);
+    expect((await deviceCall(d, "POST", "/connections", { connections: [item({ last_error: err })] })).status).toBe(200);
+    const [r] = await rows(d.id);
+    expect(String(r.last_error).length).toBeLessThanOrEqual(300);
+    expect(r.last_error).not.toContain("abc12");
+    expect(r.last_error).not.toContain("zz9");
+    expect((await deviceCall(d, "POST", "/connections", { connections: [item({ name: "github:ghp_abc123" })] })).status).toBe(422);
+  });
 });

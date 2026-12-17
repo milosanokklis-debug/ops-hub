@@ -102,6 +102,7 @@ describe("connections read, re-test and HELPMEE (v3.66)", () => {
       command_id: cmd.id, trigger: "command", device: "x", status: "ok", started_at: at, finished_at: at, repos: [], steps: [], summary: "x",
     });
     expect(r.status).toBe(409);
+    expect(((await r.json()) as { detail: string }).detail).toContain("POST /connections");
     await env.DB.prepare("UPDATE commands SET started_at = ? WHERE id = ?").bind(new Date(Date.now() - 16 * 60_000).toISOString(), cmd.id).run();
     await personCall("POST", "/connections/test", { lane: "work", device: work.id });
     expect(await env.DB.prepare("SELECT state FROM commands WHERE id = ?").bind(cmd.id).first("state")).toBe("done");
@@ -120,5 +121,15 @@ describe("connections read, re-test and HELPMEE (v3.66)", () => {
 
     const token = await consoleTurn(hub);
     expect((await consoleCall(hub, "POST", "/console/connections/zeepo/claude-login/helpmee", {}, token)).status).toBe(200);
+  });
+
+  it("HELPMEE on a device name two devices share is 409; their ids still work", async () => {
+    const a = await makeDevice("personal");
+    const b = await makeDevice("personal");
+    await env.DB.prepare("UPDATE devices SET name = 'twin' WHERE id IN (?, ?)").bind(a.id, b.id).run();
+    for (const d of [a, b]) await report(d, [{ name: "claude-login", kind: "claude_login", state: "expired" }]);
+    expect((await personCall("POST", "/connections/twin/claude-login/helpmee", {})).status).toBe(409);
+    expect((await personCall("POST", `/connections/${b.id}/claude-login/helpmee`, {})).status).toBe(200);
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM notifications WHERE dedupe_key LIKE ?").bind(`connection:${b.id}:claude-login:%`).first("n")).toBe(1);
   });
 });
