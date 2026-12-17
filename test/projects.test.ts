@@ -446,7 +446,7 @@ describe("v3.58 a project without a repo: the Qualifier picks it", () => {
   });
 });
 
-describe("v3.66 project manager: job activity and the pm: job cap", () => {
+describe("v3.68 project manager: job activity and the pm: job cap", () => {
   it("GET /projects/:id jobs carry last_activity_at", async () => {
     const p = await newProject();
     await putSections(p.id, [sec("a")]);
