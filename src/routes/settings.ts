@@ -6,6 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { laneView, loadSettings, parseSettingsPatch } from "../settings";
 import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
 import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
+import { AGENTS, DEPRECATED_AGENTS } from "./jobs/shared";
 
 const DEFAULT_USAGE_TTL_MIN = 300;
 
@@ -132,6 +133,7 @@ export const settingsRoutes: Route[] = [
     const s = await loadSettings(c.env.DB);
     return json(c.caller.lane ? laneView(s, c.caller.lane) : s);
   } },
+  { method: "GET", pattern: /^\/agents$/, bases: ["device", "person"], handler: async () => json({ agents: AGENTS, deprecated: DEPRECATED_AGENTS }) },
   { method: "PUT", pattern: /^\/settings$/, bases: ["person"], handler: putSettings },
   { method: "GET", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: async (c) => json({ repos: await loadHubRepos(c.env.DB) }) },
   { method: "PATCH", pattern: /^\/settings\/hub-repos$/, bases: ["person"], handler: patchHubRepos },

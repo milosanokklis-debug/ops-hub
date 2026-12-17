@@ -12,7 +12,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target", "handoff_at"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target", "handoff_at", "requested_agent"] as const;
 /** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
 export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
@@ -240,7 +240,7 @@ export function resetJob(db: D1Database, id: string, token: string, m: EventMeta
 
 /** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
 export async function jobHead(c: Ctx, id: string): Promise<Head> {
-  const cur = await c.env.DB.prepare("SELECT lane, flow, state FROM jobs WHERE id = ?").bind(id).first<Head>();
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent FROM jobs WHERE id = ?").bind(id).first<Head>();
   if (!cur) throw notFound("no such job");
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
@@ -296,7 +296,7 @@ export function deviceId(caller: Caller): string {
   return caller.deviceId;
 }
 
-export interface Head { lane: string; flow: string; state: string }
+export interface Head { lane: string; flow: string; state: string; requested_agent: string | null }
 export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
@@ -342,7 +342,9 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
 }
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
-export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge"] as const;
+export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
+/** v3.67: still valid agents; the planner badges them. */
+export const DEPRECATED_AGENTS = ["ui-builder", "ui-forge"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
 /** SQL on `jobs`: a valid agent, tier and mode, as approval needs. */
 export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')`;

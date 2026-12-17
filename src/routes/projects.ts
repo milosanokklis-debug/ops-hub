@@ -19,7 +19,7 @@ const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as c
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
-/** v3.66: the project manager's jobs (idempotency key `pm:...`) per project in 24 h. */
+/** v3.68: the project manager's jobs (idempotency key `pm:...`) per project in 24 h. */
 const MANAGER_JOBS_PER_DAY = 3;
 /** A section with a job, now or before, is locked: only its title and summary may change. */
 const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries > 0)";
@@ -367,7 +367,7 @@ async function startSections(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
-/** POST /projects/:id/jobs: a job started by hand (project_role change); v3.66: pm: keys (the project manager) are capped per 24 h. */
+/** POST /projects/:id/jobs: a job started by hand (project_role change); v3.68: pm: keys (the project manager) are capped per 24 h. */
 async function createJob(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key"]);

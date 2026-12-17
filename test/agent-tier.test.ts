@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { AGENTS } from "../src/routes/jobs/shared";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
@@ -29,10 +30,10 @@ describe("job agent and tier", () => {
       const r = await post(d, id, "qualify", b);
       expect(r.status).toBe(422);
       const msg = JSON.stringify(await r.json());
-      expect(msg).toContain("ops-builder, ui-builder, local-builder, ui-forge");
+      expect(msg).toContain("ops-builder, ui-builder, local-builder, ui-forge, agent-researcher, agent-maker, ui-tokens, ui-components, ui-layout, ui-state, ui-qa");
     }
     expect(await stateOf(id)).toBe("qualifying");
-    for (const agent of ["ops-builder", "ui-builder", "local-builder", "ui-forge"]) {
+    for (const agent of AGENTS) {
       const id2 = await held(d);
       expect((await post(d, id2, "qualify", { ...QUALIFY, agent })).status).toBe(200);
     }
