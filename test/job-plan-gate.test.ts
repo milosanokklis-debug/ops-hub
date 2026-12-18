@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { accessToken, call, deviceCall, makeDevice, personCall, personReq, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
 // v3.25: on a PLAN job only the owner (a person, or the console in an owner turn) answers, approves or allows a merge.
@@ -89,6 +89,65 @@ describe("v3.25 PLAN gates", () => {
     expect(await stateOf(p)).toBe("needs_answers");
     const own = await consoleTurn(w, "owner");
     expect((await consoleCall(w, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, own)).status).toBe(200);
+  });
+});
+
+describe("answer sources on a PLAN job's owner question", () => {
+  // vitest.config.ts: OWNER_FORWARD_CLIENT_IDS planner.access, OWNER_FORWARD_AUD planner-aud, OWNER_EMAILS owner@example.edu.
+  const SERVICE = { sub: "", common_name: "planner.access" };
+  const answeredBy = async (qid: string) =>
+    (await env.DB.prepare("SELECT answered_by, answer FROM questions WHERE id = ?").bind(qid).first<{ answered_by: string | null; answer: string | null }>())!;
+  async function chat(id: string, text: string, forwarded?: string): Promise<Response> {
+    const req = await personReq("POST", `/jobs/${id}/chat`, { text }, await accessToken(SERVICE));
+    if (forwarded) req.headers.set("X-Owner-Access-Jwt", forwarded);
+    return call(req);
+  }
+
+  it("a chat message from a service token without a forwarded JWT answers as service:<client>", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    expect((await chat(p, "use D1")).status).toBe(201);
+    expect(await answeredBy(q)).toEqual({ answered_by: "service:planner.access", answer: "use D1" });
+    expect(await stateOf(p)).toBe("qualifying");
+  });
+
+  it("a chat message with a valid forwarded owner JWT answers as person:<email>", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    const fw = await accessToken({ email: "owner@example.edu" }, { aud: "planner-aud" });
+    expect((await chat(p, "use D1", fw)).status).toBe(201);
+    expect((await answeredBy(q)).answered_by).toBe("person:owner@example.edu");
+  });
+
+  it("the answer route from a person is 200", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    expect((await personCall("POST", `/questions/${q}/answer`, { answer: "D1" })).status).toBe(200);
+    expect((await answeredBy(q)).answered_by).toBe("person:owner@example.edu");
+  });
+
+  it("the console in an owner turn answers as console:<lane>", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    const own = await consoleTurn(w, "owner");
+    expect((await consoleCall(w, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "D1" }, own)).status).toBe(200);
+    expect((await answeredBy(q)).answered_by).toBe("console:work");
+  });
+
+  it("an event-turn console, another lane's console and a lane device (answer_owner on) are 403 and the question stays open", async () => {
+    expect((await settings({ device_answer_work: true })).status).toBe(200);
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    const ev = await consoleTurn(w, "event");
+    expect((await consoleCall(w, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, ev)).status).toBe(403);
+    const other = await makeDevice("personal");
+    const otherOwn = await consoleTurn(other, "owner");
+    const wrong = await consoleCall(other, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, otherOwn);
+    expect(wrong.status).toBe(403);
+    expect(await errorOf(wrong)).toBe("wrong_lane");
+    expect((await deviceCall(w, "POST", `/questions/${q}/answer`, { answer: "x" })).status).toBe(403);
+    expect((await answeredBy(q)).answer).toBeNull();
+    expect(await stateOf(p)).toBe("needs_answers");
   });
 });
 
