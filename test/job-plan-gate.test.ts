@@ -142,7 +142,9 @@ describe("answer sources on a PLAN job's owner question", () => {
     expect((await consoleCall(w, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, ev)).status).toBe(403);
     const other = await makeDevice("personal");
     const otherOwn = await consoleTurn(other, "owner");
-    expect((await consoleCall(other, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, otherOwn)).status).toBeGreaterThanOrEqual(403);
+    const wrong = await consoleCall(other, "POST", `/console/jobs/${p}/questions/${q}/answer`, { answer: "x" }, otherOwn);
+    expect(wrong.status).toBe(403);
+    expect(await errorOf(wrong)).toBe("wrong_lane");
     expect((await deviceCall(w, "POST", `/questions/${q}/answer`, { answer: "x" })).status).toBe(403);
     expect((await answeredBy(q)).answer).toBeNull();
     expect(await stateOf(p)).toBe("needs_answers");
