@@ -70,6 +70,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /agents; POST /jobs, POST /console/jobs, job reads, POST /queue/:id/qualify | Seven new agents; optional `requested_agent` on create (null on reads); qualify with another agent is 422 `agent_mismatch`; GET /agents lists the agents and `deprecated`; migration 0046; client 0.27.0. A hub before it answers 422 `bad_body` to `requested_agent` and 404 to GET /agents | v3.67 |
 | GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.68 | v3.68 |
 | POST /updates, /commands/:id/result; GET /updates | UpdateResult `status` may be `deferred`; optional `instance`, `versions`, `retry`; new `GET /updates?latest=1` (`{converged, updates}`). A hub before it answers 422 to `deferred`; see v3.69 | v3.69 |
+| Every /v1 route (actor only) | A service token listed in the var `OWNER_SITE_CLIENT_IDS` that sends `X-Owner-Access-Jwt` records the owner (`person:<email>`, else `person:<first OWNER_EMAILS>` or `person:owner`) when the JWT does not verify. What a caller may do is unchanged; other service tokens unchanged; see v3.70 | v3.70 |
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.71 | v3.71 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -1227,6 +1228,16 @@ Otherwise the actor stays `service:<common_name>` and the request is served as b
 header); the hub logs one warning naming the reason, never the token. The header is ignored on a user token. With
 any of the three secrets unset the feature is off. The header changes only the actor, never what the caller may do.
 
+### v3.70 The owner's own site records the owner
+
+The Worker var `OWNER_SITE_CLIENT_IDS` (comma-separated Access client ids, not secrets) lists the owner's own site.
+A /v1 request whose service token `common_name` is listed and that carries `X-Owner-Access-Jwt` (the site sends it only
+on owner actions) is recorded as the owner: `person:<email>` when the v3.29 checks pass, otherwise
+`person:<first OWNER_EMAILS entry, lowercased>`, or `person:owner` while `OWNER_EMAILS` is unset, with one warning in
+the Worker log naming the client id and the reason (never the token). The same call without the header, and any
+unlisted service token with or without it, stay `service:<common_name>` as before. User tokens and device auth are
+unchanged; the actor never changes what the caller may do. Rows stored before v3.70 keep their actor.
+
 ### v3.30 Starting a project closes its plan job
 
 `POST /projects/:id/state {state: "active"}` on a `planning` project (by a person, or a device) also moves the
@@ -2089,7 +2100,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   (`lane`, `since`, `running`, `limit`) unchanged; a device still reads only its own lane. The name follows the rule
   of a run's `agent` (a-z, 0-9 and `. _ : -`, starting with a letter or digit, at most 64 characters), else 422
   `bad_body`. Without `agent` the response is unchanged. A hub before v3.71 ignores the query (all agents come back),
-  so it deploys before the planner's agent page. (v3.70 is taken by two open changes, so this is v3.71.)
+  so it deploys before the planner's agent page. (v3.70 is taken: the owner answers change and the open connections change both use it.)
 - **D1 reads per day.** The planner's agent page reads `GET /runs?lane=<lane>&agent=<id>&limit=10` once per view
   (about 50 a day) on the `agent_runs_agent (agent, started_at)` index: at most about 60 rows per read with the
   seeded sizes, about 3k rows a day (budget entry `GET /v1/runs?lane=hub&agent=ops-builder&limit=10`).

@@ -94,13 +94,18 @@ const csv = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim())
 async function forwardedOwner(request: Request, env: Env, team: string, clientId: string): Promise<string | null> {
   const token = request.headers.get("X-Owner-Access-Jwt");
   if (token === null) return null;
+  const emails = csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
+  const site = csv(env.OWNER_SITE_CLIENT_IDS).includes(clientId);
   const skip = (why: string) => {
-    console.warn(`X-Owner-Access-Jwt ignored for service:${clientId}: ${why}`);
-    return null;
+    if (!site) {
+      console.warn(`X-Owner-Access-Jwt ignored for service:${clientId}: ${why}`);
+      return null;
+    }
+    console.warn(`X-Owner-Access-Jwt not verified for owner site service:${clientId}: ${why}; recorded as the owner`);
+    return emails[0] ?? "owner";
   };
   const aud = env.OWNER_FORWARD_AUD;
   const ids = csv(env.OWNER_FORWARD_CLIENT_IDS);
-  const emails = csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
   if (!aud || !ids.length || !emails.length) return skip("owner forwarding is not configured");
   if (!ids.includes(clientId)) return skip("client id not in OWNER_FORWARD_CLIENT_IDS");
   let payload: Record<string, unknown>;
