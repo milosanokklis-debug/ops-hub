@@ -67,6 +67,16 @@ describe("conversations", () => {
     expect(await countRows("events", "type = 'conversation.message' AND data LIKE ?", `%${c}%`)).toBe(1);
   });
 
+  it("AC-1.7 a post with data equals the row a GET returns, with one event", async () => {
+    const d = await makeDevice("personal");
+    const c = cid();
+    const m = (await (await deviceCall(d, "POST", `/conversations/${c}/messages`, { role: "user", text: "x", data: { k: 1 } })).json()) as Msg;
+    const got = (await (await personCall("GET", `/conversations/${c}`)).json()) as Msg[];
+    expect(got).toEqual([m]);
+    expect(m.data).toEqual({ k: 1 });
+    expect(await countRows("events", "type = 'conversation.message' AND subject_id = ?", m.id)).toBe(1);
+  });
+
   it("AC-1.6 conversations are separate, and a person post is readable by a device", async () => {
     const d = await makeDevice("personal");
     const a = cid();
