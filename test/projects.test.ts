@@ -521,6 +521,7 @@ describe("v3.75 POST /projects/:id/finish", () => {
     expect(got.verified_at).not.toBeNull();
     expect(got).toHaveProperty("verify_requested_at");
     expect(got.changes.filter((c) => c.kind === "scope" && c.text === "manager: verified: all green: PR merged, CI success")).toHaveLength(1);
+    expect((got.jobs as { project_role: string; auto_retries?: number }[]).find((j) => j.project_role === "section")!.auto_retries).toBe(0);
     const listed = ((await (await personCall("GET", "/projects")).json()) as { id: string; verified_at: string | null }[]).find((x) => x.id === p.id)!;
     expect(listed.verified_at).toBe(got.verified_at);
     expect((await finish(d, p.id, "again")).status).toBe(409);
