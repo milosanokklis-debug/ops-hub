@@ -2208,7 +2208,7 @@ the PC saves the session as before.
 - **Requests.** `pc_agent_run_requests` gains `action` (`run` default, or `login`) and `label` (null for a run). Every
   read of a request returns both. A login uses agent `canvas`, so it shares the one active (pending or claimed)
   request per (device, canvas) with run now.
-- **Owner (person; a device gets 403).** `POST /pc-agents/:device/canvas/login` `{label}` (`^[A-Za-z0-9_-]{1,32}$`,
+- **Owner (person; a device gets 403).** `POST /pc-agents/:device/canvas/login` `{label}` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`, the ops-pc `validLabel`;
   else 422 with `field: "label"`) makes a pending login request and answers it. A second press while a login for the
   same label is active answers that request. An active run, or a login for another label, is 409 `{error: "busy",
   detail, id, action, label}` naming the active request. 404 when canvas is not seeded on the device. `GET

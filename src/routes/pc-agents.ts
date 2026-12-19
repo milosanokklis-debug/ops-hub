@@ -90,7 +90,7 @@ async function runNow(c: Ctx): Promise<Response> {
 }
 
 /** The ops-qol-agents Canvas account label rule (`validLabel`). */
-const CANVAS_LABEL = /^[A-Za-z0-9_-]{1,32}$/;
+const CANVAS_LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 
 interface RequestRow { id: string; action: string; label: string | null; state: string; result: string | null }
 
@@ -100,7 +100,7 @@ async function canvasLogin(c: Ctx): Promise<Response> {
   const [device] = c.params;
   const b = jsonBody(c);
   onlyKeys(b, ["label"]);
-  if (typeof b.label !== "string" || !CANVAS_LABEL.test(b.label)) throw new HttpError(422, "bad_body", "label must be 1 to 32 of A-Z, a-z, 0-9, _ and -", "label");
+  if (typeof b.label !== "string" || !CANVAS_LABEL.test(b.label)) throw new HttpError(422, "bad_body", "label must be 1 to 32 of A-Z, a-z, 0-9, _ and -, starting with a letter or digit", "label");
   const db = c.env.DB;
   const seededRow = await db.prepare("SELECT 1 FROM pc_agent_settings WHERE device_id = ? AND agent = 'canvas' LIMIT 1").bind(device).first();
   if (!seededRow) throw notFound("canvas is not set up on this device");
