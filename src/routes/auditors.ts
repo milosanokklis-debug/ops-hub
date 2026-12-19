@@ -7,7 +7,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, ownerTurnOnly, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
-import { asConsole } from "./console-jobs";
+import { asConsole, inProject } from "./console-jobs";
 
 const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improver", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
@@ -194,6 +194,7 @@ async function ownerOrConsoleOwnerTurn(c: Ctx): Promise<Ctx> {
   }
   const cc = await asConsole(c);
   ownerTurnOnly(cc, "starts an audit test run");
+  inProject(cc, null);
   return cc;
 }
 
