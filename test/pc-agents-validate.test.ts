@@ -58,12 +58,21 @@ describe("pc agent settings validation (step 1)", () => {
     expect(e.detail).not.toContain(v);
   });
 
-  it("links and plain notes with mixed-case paths, ids and dates pass", () => {
+  it("refuses a link or a noted link carrying a credential run", () => {
+    const sch = { criteria: "x", keywords: [], sites_include: [], sites_exclude: [], min_award_usd: 0, context_notes: "", context_links: [] as string[] };
+    const link = "https://school.instructure.com/feeds/calendars/user_Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3.ics";
+    expect(refused("scholarships", { ...sch, context_links: [link] }).field).toBe("settings.context_links[0]");
+    const e = refused("scholarships", { ...sch, context_notes: `feed ${link}` });
+    expect(e.field).toBe("settings.context_notes");
+    expect(e.detail).not.toContain(link);
+  });
+
+  it("links and plain notes with dated paths pass", () => {
     const sch = {
-      criteria: "Junior, CS major; see https://example.org/Scholarships/2026-Undergrad-Awards-List and apply by 2027-03-01",
+      criteria: "Junior, CS major; see https://example.org/scholarships/2026-undergrad-awards-list and apply by 2027-03-01",
       keywords: ["computer science"], sites_include: ["scholarships-2026-vermont-state-colleges.org"], sites_exclude: [], min_award_usd: 500,
-      context_notes: "Profile: https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit",
-      context_links: ["https://example.org/Scholarships/2026-Undergrad-Awards-List", "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit"],
+      context_notes: "Profile: https://www.vsac.org/scholarships",
+      context_links: ["https://example.org/scholarships/2026-undergrad-awards-list", "https://www.vsac.org/scholarships/apply?year=2026"],
     };
     expect(validateAgentBody("scholarships", sch, { days: ["mon"], times: ["07:00"] }, false).settings).toEqual(sch);
   });
