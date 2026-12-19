@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accessToken, BASE, call, deviceCall, deviceReq, makeDevice, nowSec, personCall, personReq } from "./helpers";
 import { generateDeviceKeys, importPrivateKey } from "../packages/client/src/sign";
 
@@ -180,5 +180,58 @@ describe("forwarded owner Access JWT (X-Owner-Access-Jwt)", () => {
 
   it("AC-1.iv a user token ignores the header and stays its own email", async () => {
     expect(await createdBy(await accessToken({ email: "other@example.edu", sub: "u2" }), await ownerJwt())).toBe("person:other@example.edu");
+  });
+});
+
+describe("owner site service token (OWNER_SITE_CLIENT_IDS, v3.70)", () => {
+  const SITE = { sub: "", common_name: "site.access" };
+  const OTHER = { sub: "", common_name: "other.access" };
+  const saved = { site: env.OWNER_SITE_CLIENT_IDS, ids: env.OWNER_FORWARD_CLIENT_IDS, aud: env.OWNER_FORWARD_AUD, emails: env.OWNER_EMAILS };
+  beforeEach(() => {
+    env.OWNER_SITE_CLIENT_IDS = "site.access";
+    env.OWNER_FORWARD_CLIENT_IDS = "";
+    env.OWNER_FORWARD_AUD = "";
+    env.OWNER_EMAILS = "";
+  });
+  afterEach(() => {
+    env.OWNER_SITE_CLIENT_IDS = saved.site;
+    env.OWNER_FORWARD_CLIENT_IDS = saved.ids;
+    env.OWNER_FORWARD_AUD = saved.aud;
+    env.OWNER_EMAILS = saved.emails;
+  });
+  let n = 0;
+  async function createdBy(outer: Record<string, unknown>, forwarded?: string): Promise<string> {
+    const k = `site-${++n}-${crypto.randomUUID().slice(0, 8)}`;
+    const req = await personReq("POST", "/jobs", { lane: "work", repo: "owner/site", path: `src/${k}`, title: "T", prompt: "P", idempotency_key: k }, await accessToken(outer));
+    if (forwarded !== undefined) req.headers.set("X-Owner-Access-Jwt", forwarded);
+    const r = await call(req);
+    expect(r.status).toBe(201);
+    return ((await r.json()) as { created_by: string }).created_by;
+  }
+
+  it("a listed site client with the header and no forwarding secrets records person:owner", async () => {
+    expect(await createdBy(SITE, "unverifiable")).toBe("person:owner");
+  });
+
+  it("with OWNER_EMAILS set, the fallback is its first entry", async () => {
+    env.OWNER_EMAILS = "Milo@Example.edu, second@example.edu";
+    expect(await createdBy(SITE, "unverifiable")).toBe("person:milo@example.edu");
+  });
+
+  it("the site client without the header stays service:<client>", async () => {
+    expect(await createdBy(SITE)).toBe("service:site.access");
+  });
+
+  it("an unlisted service token with the header stays service:<client>", async () => {
+    expect(await createdBy(OTHER, "unverifiable")).toBe("service:other.access");
+    env.OWNER_EMAILS = "owner@example.edu";
+    expect(await createdBy(OTHER, "unverifiable")).toBe("service:other.access");
+  });
+
+  it("a verified forwarded JWT still gives person:<its email>", async () => {
+    env.OWNER_FORWARD_CLIENT_IDS = "site.access";
+    env.OWNER_FORWARD_AUD = "planner-aud";
+    env.OWNER_EMAILS = "first@example.edu, owner@example.edu";
+    expect(await createdBy(SITE, await accessToken({ email: "owner@example.edu" }, { aud: "planner-aud" }))).toBe("person:owner@example.edu");
   });
 });

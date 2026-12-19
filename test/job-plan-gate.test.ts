@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accessToken, call, deviceCall, makeDevice, personCall, personReq, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
@@ -186,5 +186,50 @@ describe("v3.25 allow-merge", () => {
     const ok = await consoleCall(w, "POST", `/console/jobs/${p}/allow-merge`, {}, own);
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as Job).merge_allowed_by).toBe("console:work");
+  });
+});
+
+describe("v3.70 owner site service token on a PLAN job", () => {
+  const SITE = { sub: "", common_name: "site.access" };
+  const saved = env.OWNER_SITE_CLIENT_IDS;
+  beforeEach(() => { env.OWNER_SITE_CLIENT_IDS = "site.access"; });
+  afterEach(() => { env.OWNER_SITE_CLIENT_IDS = saved; });
+  async function site(method: string, path: string, body: unknown): Promise<Response> {
+    const req = await personReq(method, path, body, await accessToken(SITE));
+    req.headers.set("X-Owner-Access-Jwt", "unverifiable");
+    return call(req);
+  }
+  // vitest.config.ts: OWNER_EMAILS owner@example.edu, so the unverified fallback is its first entry.
+  const OWNER = "person:owner@example.edu";
+  const eventActors = async (subject: string, type: string) =>
+    (await env.DB.prepare("SELECT actor FROM events WHERE subject_id = ? AND type = ?").bind(subject, type).all<{ actor: string }>()).results.map((r) => r.actor);
+
+  it("a question answer records the owner", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    const r = await site("POST", `/questions/${q}/answer`, { answer: "go" });
+    expect(r.status).toBe(200);
+    expect((await env.DB.prepare("SELECT answered_by FROM questions WHERE id = ?").bind(q).first<{ answered_by: string }>())!.answered_by).toBe(OWNER);
+    expect(await stateOf(p)).toBe("qualifying");
+  });
+
+  it("a chat message that answers an open question records the owner on the answer and the message", async () => {
+    const p = await job("needs_answers", "plan");
+    const q = await question(p);
+    expect((await site("POST", `/jobs/${p}/chat`, { text: "go" })).status).toBe(201);
+    expect((await env.DB.prepare("SELECT answered_by FROM questions WHERE id = ?").bind(q).first<{ answered_by: string }>())!.answered_by).toBe(OWNER);
+    const msg = await env.DB.prepare("SELECT actor FROM job_messages WHERE job_id = ? AND role = 'owner'").bind(p).first<{ actor: string }>();
+    expect(msg!.actor).toBe(OWNER);
+  });
+
+  it("an approve and a drive change record the owner in their events", async () => {
+    const p = await job("awaiting_approval", "plan");
+    expect((await site("POST", `/jobs/${p}/drive`, { drive: "auto" })).status).toBe(200);
+    expect(await eventActors(p, "job.drive")).toEqual([OWNER]);
+    expect((await site("POST", `/jobs/${p}/approve`, {})).status).toBe(200);
+    expect(await stateOf(p)).toBe("approved");
+    const actors = (await env.DB.prepare("SELECT actor FROM events WHERE subject_id = ?").bind(p).all<{ actor: string }>()).results.map((r) => r.actor);
+    expect(actors.length).toBeGreaterThan(1);
+    expect(new Set(actors)).toEqual(new Set([OWNER]));
   });
 });
