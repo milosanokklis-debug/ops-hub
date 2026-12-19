@@ -93,6 +93,27 @@ describe("project-scoped console turns (v3.75)", () => {
     expect(rows.results).toEqual([{ title: "Daily check" }]);
   });
 
+  it("a turn lists only its project's jobs and project, and makes no other project or job outside it", async () => {
+    const a = await newProject();
+    const b = await newProject();
+    await personCall("POST", `/projects/${b.id}/jobs`, { title: "B job", prompt: "x", idempotency_key: `bl-${++k}` });
+    const { token } = await projectTurn(w, a.id);
+    const made = (await (await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main" }), token)).json()) as { id: string };
+
+    const jobs = (await (await consoleCall(w, "GET", "/console/jobs", undefined, token)).json()) as { id: string; project_id: string | null }[];
+    expect(jobs.map((j) => j.id)).toContain(made.id);
+    expect(jobs.every((j) => j.project_id === a.id)).toBe(true);
+    const projects = (await (await consoleCall(w, "GET", "/console/projects", undefined, token)).json()) as { id: string }[];
+    expect(projects.map((p) => p.id)).toEqual([a.id]);
+
+    const np = await consoleCall(w, "POST", "/console/projects", { lane: "work", title: "New", proposal: "x", idempotency_key: `np-${k}` }, token);
+    expect(np.status).toBe(403);
+    expect(((await np.json()) as { error: string }).error).toBe("wrong_project");
+    const audit = await consoleCall(w, "POST", "/admin/auditors/hub-improver/test", { all: true }, token);
+    expect(audit.status).toBe(403);
+    expect(((await audit.json()) as { error: string }).error).toBe("wrong_project");
+  });
+
   it("pending lists a project console only while it is busy (owner waiting or a turn), so idle ones read no rows", async () => {
     const a = await newProject();
     const { terminal } = (await (await personCall("POST", `/projects/${a.id}/console`, {})).json()) as View;
