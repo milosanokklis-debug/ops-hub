@@ -469,6 +469,10 @@ export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_k
 export interface Project {
   id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
+  /** v3.75: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.75: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
@@ -483,6 +487,10 @@ export interface Project {
 }
 export interface ProjectSummary {
   id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  /** v3.75: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.75: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: { total: number } & Record<SectionState, number>;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
