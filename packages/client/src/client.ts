@@ -5,7 +5,7 @@ import type {
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
-  Changes, Command, CommandInput, Connection, ConnectionInput, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
@@ -15,7 +15,8 @@ import type {
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
 export class HubError extends Error {
-  constructor(readonly status: number, readonly error: string, readonly detail: string) {
+  /** v3.72: `field` names the body field a 422 refused, when the hub says. */
+  constructor(readonly status: number, readonly error: string, readonly detail: string, readonly field?: string) {
     super(`${status} ${error}: ${detail}`);
     this.name = "HubError";
   }
@@ -42,8 +43,8 @@ async function parse<T>(res: Response): Promise<T> {
   try { body = text ? JSON.parse(text) : null; } catch { parsed = false; }
   if (res.ok && !parsed) throw new HubError(res.status, "bad_response", `expected JSON, got: ${text.slice(0, 200)}`);
   if (!res.ok) {
-    const b = (body ?? {}) as { error?: string; detail?: string };
-    throw new HubError(res.status, b.error ?? "http_error", b.detail ?? (text.slice(0, 200) || res.statusText));
+    const b = (body ?? {}) as { error?: string; detail?: string; field?: string };
+    throw new HubError(res.status, b.error ?? "http_error", b.detail ?? (text.slice(0, 200) || res.statusText), b.field);
   }
   return body as T;
 }
@@ -287,6 +288,18 @@ export function personClient(o: PersonClientOptions) {
     testConnections: (t: { lane: Lane; device?: string }) => send<ConnectionTestResult>("POST", "/connections/test", t),
     /** v3.66: one "Ask me" warning notification with the fix step, once per connection state. */
     connectionHelpmee: (device: string, name: string) => send<{ ok: true; queued: boolean }>("POST", `/connections/${seg(device)}/${seg(name)}/helpmee`, {}),
+    /** v3.72: every PC timer agent (current version, status, feed health, active run request) per device. */
+    listPcAgents: () => send<PcAgent[]>("GET", "/pc-agents"),
+    /** v3.72: writes version base_version + 1; 409 version_conflict when base_version is not the newest. */
+    putPcAgent: (device: string, agent: PcAgentName, b: PcAgentPut) => send<PcAgentVersion>("PUT", `/pc-agents/${seg(device)}/${seg(agent)}`, b),
+    /** v3.72: newest first, at most 50. */
+    pcAgentHistory: (device: string, agent: PcAgentName, q?: { limit?: number }) =>
+      send<PcAgentVersion[]>("GET", withQuery(`/pc-agents/${seg(device)}/${seg(agent)}/history`, q)),
+    /** v3.72: a new version copied from `version`. */
+    revertPcAgent: (device: string, agent: PcAgentName, b: { version: number; base_version: number }) =>
+      send<PcAgentVersion>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/revert`, b),
+    /** v3.72: one pending run request per device and agent; a second call returns the active one. */
+    runPcAgent: (device: string, agent: PcAgentName) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/run`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),

@@ -561,3 +561,56 @@ export interface Connection {
 }
 /** v3.66: devices that got a re-test command, and those skipped (busy: another command is active; never reported: an opsctl without connections). */
 export interface ConnectionTestResult { queued: string[]; skipped: { device: string; reason: "busy" | "never reported" }[] }
+
+// ---- v3.72 PC timer agents ----
+
+export type PcAgentName = "canvas" | "email" | "scholarships";
+
+/** `days` empty = every day; `times` 1 to 6 of HH:MM (24 h), the PC's local time. */
+export interface PcAgentSchedule {
+  days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+  times: string[];
+}
+
+/** One immutable version; an edit or a revert writes the next one. Settings never hold a secret. */
+export interface PcAgentVersion {
+  device_id: string;
+  agent: PcAgentName;
+  version: number;
+  settings: Record<string, unknown>;
+  schedule: PcAgentSchedule;
+  paused: boolean;
+  /** person:<email> or device:<id> (the PC's seed, note "defaults"). */
+  changed_by: string;
+  changed_at: string;
+  note: string | null;
+}
+
+export interface PcAgentPut {
+  settings: Record<string, unknown>;
+  schedule: PcAgentSchedule;
+  paused: boolean;
+  base_version: number;
+  note?: string;
+}
+
+export interface PcAgentRunRequest {
+  id: string;
+  device_id: string;
+  agent: PcAgentName;
+  state: "pending" | "claimed" | "done";
+  created_by: string;
+  created_at: string;
+  claimed_at: string | null;
+  finished_at: string | null;
+  /** {ok, note} from the PC; null when it timed out. */
+  result: { ok: boolean; note: string } | null;
+}
+
+export interface PcAgent extends PcAgentVersion {
+  device_name: string;
+  /** null until the PC's first status report. */
+  status: { applied_version: number | null; next_run_at: string | null; timer_state: string | null; reported_at: string } | null;
+  feed_health: { last_success_at: string | null; last_error_at: string | null; last_error: string | null } | null;
+  run_request: Pick<PcAgentRunRequest, "id" | "state" | "created_by" | "created_at"> | null;
+}
