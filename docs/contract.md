@@ -2194,3 +2194,21 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+
+## Contract v3.76: project labels
+
+- **What.** A project carries `label`, the owner's own tag (`ongoing`, `paused`, `done`, `archived`, or a short custom
+  label), separate from the system `state`. Labels never change what a state allows, and any state or project kind
+  may carry one.
+- **Store.** Migration 0050 adds the nullable column `projects.label` (NULL = no label).
+- **Read.** `GET /projects` rows and `GET /projects/:id` carry `label` (string or null). No server-side label filter:
+  the site filters the list it already loads.
+- **Write (person; a device gets 403).** `PATCH /projects/:id` `{label: string | null}`, only that key. The label is
+  trimmed and lowercased and must then match `^[a-z0-9][a-z0-9 -]{0,23}$`; anything else, a missing `label` or an
+  extra key is 422 `bad_body`. `null` clears it. Logs one change (`kind: note`, text `label <old|none> -> <new|none>`)
+  and answers the full project; 404 for an unknown id.
+- **Order.** Hub before the site: an older hub answers `PATCH /projects/:id` with 404 and sends no `label` (the site
+  reads it as no label).
+- **D1 reads per day.** No new read path: the label rides on the existing `GET /projects` read. One write per owner
+  label change (a few a day).
+- **Client** 0.34.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.
