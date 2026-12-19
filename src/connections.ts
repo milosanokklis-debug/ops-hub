@@ -1,7 +1,8 @@
 /** Contract v3.66: device connection status (never a token), its scrub and the owner fix step of each kind. */
 import { badBody, isoTime, oneOf, onlyKeys, reqStr, str } from "./validate";
 
-export const CONNECTION_KINDS = ["claude_login", "claude_ai_connector", "mcp_server", "github"] as const;
+export const CONNECTION_KINDS = ["claude_login", "claude_ai_connector", "mcp_server", "github", "personal_agent"] as const;
+export const CONNECTION_SOURCES = ["opsctl", "ops-pc"] as const;
 export const CONNECTION_STATES = ["connected", "expiring", "expired", "failing", "unknown"] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 export const MAX_CONNECTIONS = 50;
@@ -24,7 +25,7 @@ export function scrub(s: string): string {
   return SECRETS.reduce((t, re) => t.replace(re, "[redacted]"), s).slice(0, ERROR_MAX);
 }
 
-export interface ConnectionItem { name: string; kind: ConnectionKind; state: string; detail: string | null; last_error: string | null; checked_at: string }
+export interface ConnectionItem { name: string; kind: ConnectionKind; state: string; detail: string | null; account: string | null; last_error: string | null; checked_at: string }
 
 /** The `connections` list of a device report: at most 50 items, unique names, text scrubbed. */
 export function connectionItems(v: unknown): ConnectionItem[] {
@@ -33,18 +34,20 @@ export function connectionItems(v: unknown): ConnectionItem[] {
   return v.map((x, i) => {
     if (!x || typeof x !== "object" || Array.isArray(x)) throw badBody(`connections[${i}] must be an object`);
     const o = x as Record<string, unknown>;
-    onlyKeys(o, ["name", "kind", "state", "detail", "last_error", "checked_at"]);
+    onlyKeys(o, ["name", "kind", "state", "detail", "account", "last_error", "checked_at"]);
     const name = reqStr(o.name, `connections[${i}].name`, 200);
     if (scrub(name) !== name) throw badBody(`connections[${i}].name looks like it holds a secret`);
     if (seen.has(name)) throw badBody(`connections[${i}].name "${name}" is listed twice`);
     seen.add(name);
     const detail = str(o.detail, `connections[${i}].detail`, { optional: true, nullable: true, max: 200 });
+    const account = str(o.account, `connections[${i}].account`, { optional: true, nullable: true, max: 200 });
     const err = o.last_error === undefined || o.last_error === null ? null : reqStr(o.last_error, `connections[${i}].last_error`, Infinity).slice(0, 4000);
     return {
       name,
       kind: oneOf(o.kind, `connections[${i}].kind`, CONNECTION_KINDS),
       state: oneOf(o.state, `connections[${i}].state`, CONNECTION_STATES),
       detail: detail ? scrub(detail) : null,
+      account: account ? scrub(account) : null,
       last_error: err ? scrub(err) : null,
       checked_at: isoTime(o.checked_at, `connections[${i}].checked_at`),
     };
