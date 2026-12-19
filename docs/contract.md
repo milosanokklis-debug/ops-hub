@@ -2119,8 +2119,10 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   `schedule.times[0]` or `settings.senders_include[2]`. Other routes may add `field` later; callers ignore it if unknown.
 - **Owner (person; a device gets 403).** `GET /pc-agents`: `[{...current version, device_name, status:
   {applied_version, next_run_at, timer_state, reported_at} | null, feed_health: {last_success_at, last_error_at,
-  last_error} | null, run_request: {id, state, created_by, created_at} | null}]` per seeded (device, agent), by
-  device name. `feed_health` is the agent's own feed row (v3.41; the last run). `PUT /pc-agents/:device/:agent`
+  last_error} | null, last_run: {started_at, ended_at, outcome} | null, run_request: {id, state, created_by,
+  created_at} | null}]` per seeded (device, agent), by device name. `last_run` is the newest run of `qol:<agent>` on
+  that device (v3.36 runs; only a run that called the model reports one). `feed_health` is the agent's own feed row
+  (v3.41), written on every run. `PUT /pc-agents/:device/:agent`
   `{settings, schedule, paused, base_version, note?}` writes version base_version + 1 and answers it; a base_version
   that is not the newest is 409 `version_conflict`; an agent the PC has not seeded is 404. `GET
   /pc-agents/:device/:agent/history?limit=` newest first (default 20, at most 50). `POST
@@ -2145,7 +2147,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
 - **Order.** Hub before devices: a hub before v3.72 answers 404 to sync, and the PC then keeps today's behaviour.
 - **D1 reads per day.** `GET /d/v1/pc-agents/sync` 1440 a day on the one ops-pc device, at most 6 rows (3 primary-key
   seeks, pending requests by index); `GET /v1/pc-agents` about 120 a day (page open, 60 s poll while visible), about
-  20 rows; loop `pcagents` 1440 a day, at most 3 rows. About 15k rows a day; `budget/d1-budget.json` lists them.
+  23 rows; loop `pcagents` 1440 a day, at most 3 rows. About 15k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.30.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
 ## Contract v3.71: connections per account and personal agents
 

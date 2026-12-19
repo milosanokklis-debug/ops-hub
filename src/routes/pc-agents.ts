@@ -89,6 +89,7 @@ interface ListRow extends VersionRow {
   applied_version: number | null; next_run_at: string | null; timer_state: string | null; reported_at: string | null;
   last_success_at: string | null; last_error_at: string | null; last_error: string | null;
   req_id: string | null; req_state: string | null; req_created_by: string | null; req_created_at: string | null;
+  last_run: string | null;
 }
 
 /** Driven from the status rows (one per seeded agent), so each agent costs a few index seeks, never the history. */
@@ -97,7 +98,9 @@ async function listAgents(c: Ctx): Promise<Response> {
   const { results } = await c.env.DB.prepare(
     `SELECT s.*, d.name AS device_name, st.applied_version, st.next_run_at, st.timer_state, st.reported_at,
        f.last_success_at, f.last_error_at, f.last_error,
-       q.id AS req_id, q.state AS req_state, q.created_by AS req_created_by, q.created_at AS req_created_at
+       q.id AS req_id, q.state AS req_state, q.created_by AS req_created_by, q.created_at AS req_created_at,
+       (SELECT json_object('started_at', r.started_at, 'ended_at', r.ended_at, 'outcome', r.outcome) FROM agent_runs r
+         WHERE r.agent = 'qol:' || st.agent AND r.device_id = st.device_id ORDER BY r.started_at DESC LIMIT 1) AS last_run
      FROM pc_agent_status st
      JOIN pc_agent_settings s ON s.device_id = st.device_id AND s.agent = st.agent
        AND s.version = (SELECT MAX(version) FROM pc_agent_settings WHERE device_id = st.device_id AND agent = st.agent)
@@ -110,6 +113,7 @@ async function listAgents(c: Ctx): Promise<Response> {
     ...toVersion(r),
     device_name: r.device_name,
     status: r.reported_at === null ? null : { applied_version: r.applied_version, next_run_at: r.next_run_at, timer_state: r.timer_state, reported_at: r.reported_at },
+    last_run: r.last_run === null ? null : JSON.parse(r.last_run),
     feed_health: r.last_success_at === null && r.last_error_at === null ? null : { last_success_at: r.last_success_at, last_error_at: r.last_error_at, last_error: r.last_error },
     run_request: r.req_id === null ? null : { id: r.req_id, state: r.req_state, created_by: r.req_created_by, created_at: r.req_created_at },
   })));

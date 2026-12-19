@@ -614,5 +614,7 @@ export interface PcAgent extends PcAgentVersion {
   /** null until the PC's first status report. */
   status: { applied_version: number | null; next_run_at: string | null; timer_state: string | null; reported_at: string } | null;
   feed_health: { last_success_at: string | null; last_error_at: string | null; last_error: string | null } | null;
+  /** The newest run of `qol:<agent>` on that device (a run that called the model); null when there is none. */
+  last_run: { started_at: string; ended_at: string | null; outcome: "done" | "error" | "killed" | "unknown" | null } | null;
   run_request: Pick<PcAgentRunRequest, "id" | "state" | "created_by" | "created_at"> | null;
 }
