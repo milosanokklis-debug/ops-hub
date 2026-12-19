@@ -103,7 +103,7 @@ describe("v3.73 device routes for PC timer agents", () => {
     expect(await row(`f-${d.id}`)).toMatchObject({ state: "claimed" });
   });
 
-  it("v3.74: the sweep times out a login after 10 min pending or 20 min claimed with a note; a run of the same age stays", async () => {
+  it("v3.75: the sweep times out a login after 10 min pending or 20 min claimed with a note; a run of the same age stays", async () => {
     const d = await seededDevice();
     const now = Math.floor(Date.now() / 300_000) * 300_000;
     const at = (min: number) => new Date(now - min * 60_000).toISOString();

@@ -74,7 +74,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /d/v1/connections; GET /connections, /console/connections; POST /connections/test, /console/connections/test | Connections name their `account` and `source` (`opsctl` or `ops-pc`); kind `personal_agent`; a report replaces only its source's rows; re-test skips ops-pc-only devices; reads ordered by account. Migration 0047; client 0.29.0. A body without `source` is opsctl, without `account` null; a hub before it answers 422 to them; see v3.71 | v3.71 |
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
-| New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.32.0; see v3.74 | v3.74 |
+| GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
+| New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1157,7 +1158,7 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 |---|---|
 | POST /projects | `{lane, title, proposal, repos?, idempotency_key}` (no `drive`: 422). v3.58: `repos` may be omitted or `[]`; the project's `repos` is then `[]` and its jobs have no repo until the Qualifier sets one. 201 with the project; a replay of the key 200 with the same project. In the same batch it creates the planning job: repo `repos[0]` (none when empty), related_repos the next ones (at most 5), title `Plan project: <title>`, prompt the proposal plus a line `Project: <id>`, drive `plan`, project_role `plan`, idempotency_key `project:<id>:plan`. Events `project.created` and `job.created`; change `plan` "project created" |
 | GET /projects?lane=&state= | Summaries `{id, lane, title, state, drive, doc_version, updated_at, change_seq (v3.34), estimate, remaining (v3.37), sections: {total, done, active, failed, blocked, ready, skipped}}`, newest update first (at most 1000). A device always gets its own lane |
-| GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project in the job summary shape of v3.15 plus `project_role`, oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
+| GET /projects/:id | The project plus `sections[]` (position order), `jobs[]` (every job of the project, any role and any state, in the job summary shape of v3.15 plus `project_role` and, v3.74, `section_key` (the section's key for a section job, else null), oldest first), `changes[]` (the last 500, oldest first), `usage` and `usage_manual` |
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
 | PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}], estimate?}` replaces the plan (v3.32: `estimate` goes to the planning job). 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
 | POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state`. From `planning` to `active` it also closes the open `plan` job (v3.30) |
@@ -2196,7 +2197,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
 
-## Contract v3.74: Canvas sign-in from the site
+## Contract v3.75: Canvas sign-in from the site
 
 The owner starts `ops-pc canvas login <label>` on an ops-pc device from the planner's Connections pane. The request
 uses the v3.73 run request queue; the PC opens its headed Chrome sign-in window, the owner signs in there by hand and
@@ -2214,7 +2215,7 @@ the PC saves the session as before.
   detail, id, action, label}` naming the active request. 404 when canvas is not seeded on the device. `GET
   /pc-agents/requests/:id` answers one request with `result` parsed (`{ok, note}` or null), 404 when unknown.
 - **Device.** `GET /d/v1/pc-agents/sync?login=1` also claims pending login requests; without `?login=1` they are
-  never claimed, so an ops-pc before v3.74 never runs one as a timer run. The PC posts the outcome to the v3.73 `POST
+  never claimed, so an ops-pc before v3.75 never runs one as a timer run. The PC posts the outcome to the v3.73 `POST
   /d/v1/pc-agents/runs/:id/result` `{ok, note}` (unchanged).
 - **States.** pending (waiting for the PC's next sync, at most a minute), claimed (the PC started the sign-in window,
   or is about to answer that it cannot), done with `{ok: true, note: "signed in"}` or `{ok: false, note}` (no display,
@@ -2223,9 +2224,9 @@ the PC saves the session as before.
 - **Sweep.** The five-minute loop `pcagents` sets a login pending over 10 minutes to done with `{ok: false, note:
   "timed out: the PC did not pick it up; update ops-qol-agents or run the manual step"}`, and one claimed over 20
   minutes with `{ok: false, note: "timed out: nobody finished the sign-in"}`. Run requests keep the v3.73 timeouts.
-- **Order.** Hub first, then ops-qol-agents, then the planner. A hub before v3.74 answers 404 to the new routes and the
+- **Order.** Hub first, then ops-qol-agents, then the planner. A hub before v3.75 answers 404 to the new routes and the
   planner shows the manual step (the connection's `fix`).
 - **D1 reads per day.** `POST /pc-agents/:device/canvas/login` a few a day, at most 4 rows; `GET
   /pc-agents/requests/:id` polled every 5 s by the planner only while its own sign-in is pending or claimed and the tab
   is visible (at most about 240 per sign-in), 1 row. `budget/d1-budget.json` lists them.
-- **Client** 0.32.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.
+- **Client** 0.33.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.

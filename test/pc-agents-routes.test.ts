@@ -123,7 +123,7 @@ describe("v3.73 owner routes for PC timer agents", () => {
   });
 });
 
-describe("v3.74 Canvas sign-in requests", () => {
+describe("v3.75 Canvas sign-in requests", () => {
   async function canvasDevice(): Promise<TestDevice> {
     const d = await seeded();
     await env.DB.prepare(

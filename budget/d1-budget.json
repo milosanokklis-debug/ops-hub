@@ -184,13 +184,13 @@
       "name": "POST /v1/pc-agents/seed-personal/canvas/login",
       "runs_per_day": 5,
       "max_rows_read": 4,
-      "note": "v3.74: the owner presses Sign in to Canvas a few times a week. The canvas settings seek, the insert through the one-active index (its unique check reads the index) and the active row read."
+      "note": "v3.75: the owner presses Sign in to Canvas a few times a week. The canvas settings seek, the insert through the one-active index (its unique check reads the index) and the active row read."
     },
     {
       "name": "GET /v1/pc-agents/requests/seed-login",
       "runs_per_day": 1000,
       "max_rows_read": 1,
-      "note": "v3.74: the planner polls one request every 5 s only while a sign-in it started is pending or claimed and the tab is visible (at most about 240 reads per sign-in, a few sign-ins a day). One primary-key read."
+      "note": "v3.75: the planner polls one request every 5 s only while a sign-in it started is pending or claimed and the tab is visible (at most about 240 reads per sign-in, a few sign-ins a day). One primary-key read."
     },
     {
       "name": "POST /d/v1/heartbeat",

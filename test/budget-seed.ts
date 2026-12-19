@@ -17,7 +17,7 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
   const at = new Date(nowMs).toISOString();
   await db.batch([
     ...DEVICES.map((id, k) => db.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES (?, ?, ?, 'x', ?)").bind(id, id, LANES[k], at)),
-    // v3.74: Canvas set up on the personal PC and one finished sign-in request.
+    // v3.75: Canvas set up on the personal PC and one finished sign-in request.
     db.prepare(`INSERT INTO pc_agent_settings (device_id, agent, version, settings, schedule, paused, changed_by, changed_at) VALUES ('${DEVICES[0]}', 'canvas', 1, '{}', '{}', 0, 'seed', ?)`).bind(at),
     db.prepare(`INSERT INTO pc_agent_run_requests (id, device_id, agent, action, label, state, created_by, created_at, result) VALUES ('seed-login', '${DEVICES[0]}', 'canvas', 'login', 'school', 'done', 'seed', ?, '{"ok":true,"note":"signed in"}')`).bind(at),
     // 15 connections per device (the report's usual size).
