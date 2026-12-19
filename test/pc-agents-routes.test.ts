@@ -161,7 +161,7 @@ describe("v3.74 Canvas sign-in requests", () => {
 
   it("a bad label is 422, an unseeded canvas is 404, a device caller is 403", async () => {
     const d = await canvasDevice();
-    for (const label of ["bad label!", "", "a".repeat(33), 5, undefined]) expect((await login(d, { label })).status).toBe(422);
+    for (const label of ["bad label!", "", "a".repeat(33), "-lead", "_lead", 5, undefined]) expect((await login(d, { label })).status).toBe(422);
     expect((await login(d, { label: "ok", x: 1 })).status).toBe(422);
     expect((await personCall("POST", `/pc-agents/${(await seeded()).id}/canvas/login`, { label: "school" })).status).toBe(404);
     expect((await deviceCall(d, "POST", `/pc-agents/${d.id}/canvas/login`, { label: "school" })).status).toBe(403);
