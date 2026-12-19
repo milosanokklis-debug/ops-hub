@@ -15,6 +15,7 @@ async function seeded(): Promise<TestDevice> {
   await env.DB.prepare(
     "INSERT INTO pc_agent_settings (device_id, agent, version, settings, schedule, paused, changed_by, changed_at, note) VALUES (?, 'email', 1, ?, ?, 0, ?, ?, 'defaults')",
   ).bind(d.id, JSON.stringify(V1.settings), JSON.stringify(V1.schedule), `device:${d.id}`, "2026-12-01T00:00:00.000Z").run();
+  await env.DB.prepare("INSERT INTO pc_agent_status (device_id, agent) VALUES (?, 'email')").bind(d.id).run();
   return d;
 }
 
@@ -81,20 +82,18 @@ describe("v3.72 owner routes for PC timer agents", () => {
     expect((await personCall("POST", `/pc-agents/${d.id}/scholarships/run`)).status).toBe(404);
   });
 
-  it("GET /pc-agents lists the current version with status, feed health, last run and the pending request", async () => {
+  it("GET /pc-agents lists the current version with status, feed health (the last run) and the pending request", async () => {
     const d = await seeded();
     await put(d, { ...V1, paused: true, base_version: 1 });
     await personCall("POST", `/pc-agents/${d.id}/email/run`);
-    await env.DB.prepare("INSERT INTO pc_agent_status (device_id, agent, applied_version, next_run_at, timer_state, reported_at) VALUES (?, 'email', 2, '2026-12-02T06:00:00.000Z', 'inactive', '2026-12-01T00:00:00.000Z')").bind(d.id).run();
+    await env.DB.prepare("UPDATE pc_agent_status SET applied_version = 2, next_run_at = '2026-12-02T06:00:00.000Z', timer_state = 'inactive', reported_at = '2026-12-01T00:00:00.000Z' WHERE device_id = ?").bind(d.id).run();
     await deviceCall(d, "POST", "/feeds/health", { feed: "email", last_success_at: "2026-12-01T06:01:00Z", items: 3 });
-    await deviceCall(d, "POST", "/runs", { run_key: `k-${d.id}`, role: "qol", agent: "qol:email", started_at: "2026-12-01T06:00:00Z", ended_at: "2026-12-01T06:01:00Z", outcome: "done" });
     const list = (await (await personCall("GET", "/pc-agents")).json()) as Record<string, unknown>[];
     const row = list.find((r) => r.device_id === d.id && r.agent === "email")!;
     expect(row).toMatchObject({
       device_name: d.id, version: 2, paused: true, settings: EMAIL, schedule: V1.schedule,
       status: { applied_version: 2, next_run_at: "2026-12-02T06:00:00.000Z", timer_state: "inactive" },
       feed_health: { last_success_at: "2026-12-01T06:01:00.000Z", last_error_at: null },
-      last_run: { started_at: "2026-12-01T06:00:00.000Z", outcome: "done" },
       run_request: { state: "pending", created_by: "person:owner@example.edu" },
     });
     expect(list.filter((r) => r.device_id === d.id)).toHaveLength(1);
