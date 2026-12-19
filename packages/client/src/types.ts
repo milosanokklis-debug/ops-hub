@@ -358,7 +358,7 @@ export interface AdminHealth {
 }
 export interface RunFilter {
   lane?: Lane; since?: string; running?: boolean; limit?: number;
-  /** v3.71: only this agent's runs (an agent name like `agent-maker`). */
+  /** v3.72: only this agent's runs (an agent name like `agent-maker`). */
   agent?: string;
 }
 export interface RunTotals { runs: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_usd: number; num_turns: number }

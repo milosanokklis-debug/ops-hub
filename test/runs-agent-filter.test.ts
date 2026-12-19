@@ -3,7 +3,7 @@ import { deviceCall, makeDevice, personCall } from "./helpers";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
-describe("v3.71 GET /runs?agent=", () => {
+describe("v3.72 GET /runs?agent=", () => {
   it("returns only that lane's runs of that agent, newest first; a bad name is 422", async () => {
     const hub = await makeDevice("hub");
     const other = await makeDevice("personal");

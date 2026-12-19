@@ -228,7 +228,7 @@
       "name": "GET /v1/runs?lane=hub&agent=ops-builder&limit=10",
       "runs_per_day": 50,
       "max_rows_read": 60,
-      "note": "planner agent detail page (v3.71): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per listed run.",
+      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per listed run.",
       "allow_scan": [
         "correlated:heartbeats"
       ]
