@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { personCall } from "./helpers";
-import { resetConsoles } from "./console-helpers";
+import { makeDevice, personCall, type TestDevice } from "./helpers";
+import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { newProject, type Project } from "./project-helpers";
 
 interface View { lane: string; terminal: number; name: string; project_id: string | null; pending: { owner: boolean } }
@@ -41,5 +41,70 @@ describe("project console terminals (v3.75)", () => {
 
   it("an unknown project is 404", async () => {
     expect((await personCall("POST", "/projects/nope/console", {})).status).toBe(404);
+  });
+});
+
+/** A live owner turn on project `id`'s console, claimed by device `d`. */
+async function projectTurn(d: TestDevice, id: string): Promise<{ token: string; terminal: number }> {
+  const { terminal } = (await (await personCall("POST", `/projects/${id}/console`, {})).json()) as View;
+  await personCall("POST", `/consoles/${d.lane}/messages?terminal=${terminal}`, { text: "go" });
+  const r = await consoleCall(d, "POST", "/console/claim", { terminal });
+  expect(r.status).toBe(200);
+  return { token: ((await r.json()) as { token: string }).token, terminal };
+}
+
+let k = 0;
+const jobBody = (extra: Record<string, unknown> = {}) => ({ lane: "work", path: "-", title: "From the console", prompt: "Do it", idempotency_key: `pc-${++k}-${crypto.randomUUID()}`, ...extra });
+
+describe("project-scoped console turns (v3.75)", () => {
+  let w: TestDevice;
+  beforeEach(async () => {
+    w = await makeDevice("work");
+  });
+
+  it("pending names the project; a turn creates jobs in its project, schedules it, and is refused on other jobs", async () => {
+    const a = await newProject();
+    const b = await newProject();
+    const { token, terminal } = await projectTurn(w, a.id);
+    const pend = (await (await consoleCall(w, "GET", "/console/pending")).json()) as { terminals: { terminal: number; project_id: string | null }[] };
+    expect(pend.terminals.find((t) => t.terminal === 1)?.project_id).toBeNull();
+    expect(pend.terminals.find((t) => t.terminal === terminal)?.project_id).toBe(a.id);
+
+    const made = await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main" }), token);
+    expect(made.status).toBe(201);
+    const job = (await made.json()) as { id: string; project_id: string; project_role: string; created_by: string };
+    expect(job).toMatchObject({ project_id: a.id, project_role: "change", created_by: "console:work" });
+
+    const other = (await (await personCall("POST", `/projects/${b.id}/jobs`, { title: "B job", prompt: "x", idempotency_key: `b-${k}` })).json()) as { id: string };
+    const cancel = await consoleCall(w, "POST", `/console/jobs/${other.id}/cancel`, {}, token);
+    expect(cancel.status).toBe(403);
+    expect(((await cancel.json()) as { error: string }).error).toBe("wrong_project");
+    expect((await consoleCall(w, "POST", `/console/jobs/${job.id}/cancel`, {}, token)).status).toBe(200);
+
+    const loose = (await (await personCall("POST", "/jobs", { ...jobBody(), repo: "o/main" })).json()) as { id: string };
+    expect((await consoleCall(w, "GET", `/console/jobs/${loose.id}`, undefined, token)).status).toBe(403);
+
+    const sched = { cadence: "daily", at_hhmm: "08:00", title: "Daily check", prompt: "Look" };
+    expect((await consoleCall(w, "POST", `/console/projects/${a.id}/schedules`, sched, token)).status).toBe(201);
+    expect((await consoleCall(w, "POST", `/console/projects/${b.id}/schedules`, sched, token)).status).toBe(403);
+    const rows = await env.DB.prepare("SELECT title FROM project_schedules WHERE project_id = ?").bind(a.id).all();
+    expect(rows.results).toEqual([{ title: "Daily check" }]);
+  });
+
+  it("GET /console/project reads the turn's project and POST /console/project/changes logs a note; a lane turn is 409", async () => {
+    const a = await newProject();
+    const { token } = await projectTurn(w, a.id);
+    const note = await consoleCall(w, "POST", "/console/project/changes", { text: "found https://x.test/doc" }, token);
+    expect(note.status).toBe(201);
+    const r = await consoleCall(w, "GET", "/console/project", undefined, token);
+    expect(r.status).toBe(200);
+    const p = (await r.json()) as Project & { schedules: unknown[] };
+    expect(p.id).toBe(a.id);
+    expect(p.schedules).toEqual([]);
+    expect(p.changes.at(-1)).toMatchObject({ kind: "note", text: "found https://x.test/doc", actor: "console:work" });
+
+    const lt = await consoleTurn(w);
+    expect((await consoleCall(w, "GET", "/console/project", undefined, lt)).status).toBe(409);
+    expect((await consoleCall(w, "POST", "/console/project/changes", { text: "x" }, lt)).status).toBe(409);
   });
 });
