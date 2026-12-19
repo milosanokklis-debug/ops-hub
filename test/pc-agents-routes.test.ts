@@ -99,6 +99,18 @@ describe("v3.72 owner routes for PC timer agents", () => {
     expect(list.filter((r) => r.device_id === d.id)).toHaveLength(1);
   });
 
+  it("GET /pc-agents carries the last run from runs qol:<agent> of that device; none is null", async () => {
+    const d = await seeded();
+    const other = await seeded();
+    await deviceCall(d, "POST", "/runs", { run_key: `a-${d.id}`, role: "qol", agent: "qol:email", started_at: "2026-12-01T06:00:00Z", ended_at: "2026-12-01T06:01:00Z", outcome: "done" });
+    await deviceCall(d, "POST", "/runs", { run_key: `b-${d.id}`, role: "qol", agent: "qol:email", started_at: "2026-12-01T12:00:00Z", ended_at: "2026-12-01T12:02:00Z", outcome: "error" });
+    await deviceCall(other, "POST", "/runs", { run_key: `c-${other.id}`, role: "qol", agent: "qol:email", started_at: "2026-12-02T06:00:00Z", ended_at: null, outcome: null });
+    const list = (await (await personCall("GET", "/pc-agents")).json()) as Record<string, unknown>[];
+    const row = (agent: string) => list.find((r) => r.device_id === d.id && r.agent === agent)!;
+    expect(row("email").last_run).toEqual({ started_at: "2026-12-01T12:00:00.000Z", ended_at: "2026-12-01T12:02:00.000Z", outcome: "error" });
+    expect(row("canvas").last_run).toBeNull();
+  });
+
   it("a device caller gets 403 on the owner routes", async () => {
     const d = await seeded();
     expect((await deviceCall(d, "GET", "/pc-agents")).status).toBe(403);
