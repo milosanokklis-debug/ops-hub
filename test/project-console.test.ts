@@ -45,12 +45,13 @@ describe("project console terminals (v3.75)", () => {
 });
 
 /** A live owner turn on project `id`'s console, claimed by device `d`. */
-async function projectTurn(d: TestDevice, id: string): Promise<{ token: string; terminal: number }> {
+async function projectTurn(d: TestDevice, id: string): Promise<{ token: string; terminal: number; claim: Record<string, unknown> }> {
   const { terminal } = (await (await personCall("POST", `/projects/${id}/console`, {})).json()) as View;
   await personCall("POST", `/consoles/${d.lane}/messages?terminal=${terminal}`, { text: "go" });
   const r = await consoleCall(d, "POST", "/console/claim", { terminal });
   expect(r.status).toBe(200);
-  return { token: ((await r.json()) as { token: string }).token, terminal };
+  const claim = (await r.json()) as { token: string };
+  return { token: claim.token, terminal, claim };
 }
 
 let k = 0;
@@ -65,7 +66,8 @@ describe("project-scoped console turns (v3.75)", () => {
   it("pending names the project; a turn creates jobs in its project, schedules it, and is refused on other jobs", async () => {
     const a = await newProject();
     const b = await newProject();
-    const { token, terminal } = await projectTurn(w, a.id);
+    const { token, terminal, claim } = await projectTurn(w, a.id);
+    expect(claim).toMatchObject({ project_id: a.id, project_title: a.title });
     const pend = (await (await consoleCall(w, "GET", "/console/pending")).json()) as { terminals: { terminal: number; project_id: string | null }[] };
     expect(pend.terminals.find((t) => t.terminal === 1)?.project_id).toBeNull();
     expect(pend.terminals.find((t) => t.terminal === terminal)?.project_id).toBe(a.id);
