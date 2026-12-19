@@ -4,6 +4,8 @@ export class HttpError extends Error {
     readonly status: number,
     readonly error: string,
     readonly detail: string,
+    /** v3.73: the body field a 422 refuses (e.g. `schedule.times[0]`). */
+    readonly field?: string,
   ) {
     super(`${status} ${error}: ${detail}`);
   }
@@ -12,7 +14,8 @@ export class HttpError extends Error {
 export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-export const errorResponse = (e: HttpError): Response => json({ error: e.error, detail: e.detail }, e.status);
+export const errorResponse = (e: HttpError): Response =>
+  json(e.field === undefined ? { error: e.error, detail: e.detail } : { error: e.error, detail: e.detail, field: e.field }, e.status);
 
 export const notFound = (detail = "no such route"): HttpError => new HttpError(404, "not_found", detail);
 

@@ -73,6 +73,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Every /v1 route (actor only) | A service token listed in the var `OWNER_SITE_CLIENT_IDS` that sends `X-Owner-Access-Jwt` records the owner (`person:<email>`, else `person:<first OWNER_EMAILS>` or `person:owner`) when the JWT does not verify. What a caller may do is unchanged; other service tokens unchanged; see v3.70 | v3.70 |
 | POST /d/v1/connections; GET /connections, /console/connections; POST /connections/test, /console/connections/test | Connections name their `account` and `source` (`opsctl` or `ops-pc`); kind `personal_agent`; a report replaces only its source's rows; re-test skips ops-pc-only devices; reads ordered by account. Migration 0047; client 0.29.0. A body without `source` is opsctl, without `account` null; a hub before it answers 422 to them; see v3.71 | v3.71 |
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
+| New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2134,3 +2135,62 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   (about 50 a day) on the `agent_runs_agent (agent, started_at)` index: at most about 60 rows per read with the
   seeded sizes, about 3k rows a day (budget entry `GET /v1/runs?lane=hub&agent=ops-builder&limit=10`).
 - **Client 0.30.0.** `RunFilter` gains `agent`; `listRuns` sends it.
+
+## Contract v3.73: PC timer agents
+
+- **What.** The ops-pc-agents timer feeds `canvas`, `email` and `scholarships` keep their schedule, pause flag and
+  settings (what they watch for, the context they use) on the hub per (ops-pc device, agent). Hub loops, the auditor
+  scheduler and the planner's cron are not PC timer agents. Settings never hold a secret: logins stay on the PC and
+  on the Connections tab (v3.66).
+- **Versions.** Each (device, agent) has immutable versions `{device_id, agent, version, settings, schedule, paused,
+  changed_by, changed_at, note}`. An edit or a revert writes version n+1; nothing is updated or deleted. `changed_by`
+  is the caller's actor (`person:<email>`, or `device:<id>` for the PC's seed with note `defaults`).
+- **Schedule.** `{days, times}`: `days` a list of distinct `mon`..`sun` (empty = every day), `times` 1 to 6 distinct
+  `HH:MM` (24 h, the PC's local time or `OPS_PC_TZ`). The PC renders `OnCalendar=<Mon,Wed> *-*-* HH:MM:00` from these
+  parts itself; nothing else from the hub reaches a unit file.
+- **Settings** (every key required, unknown keys refused): `email` `{senders_include[], senders_exclude[], labels[],
+  subject_keywords[], keywords[], importance_rule, lookback_days (1-30), max_threads (10-2000), reply_window_days
+  (1-90), context_notes, context_links[]}`; `scholarships` `{criteria, keywords[], sites_include[], sites_exclude[],
+  min_award_usd (0-1000000), context_notes, context_links[]}`; `canvas` `{canvas_url (https), context_notes}`. Lists
+  hold at most 50 items of 1 to 200 characters (senders: letters, digits and `. _ % + @ -`; sites: a domain), links at
+  most 20 https URLs; `importance_rule` and `criteria` at most 8000 characters, `context_notes` at most 4000.
+- **Secrets refused.** A key named like `token|password|secret|cookie|refresh|api_key`, or a value that looks like a
+  credential is 422: a known prefix (`ya29.`, `gh[pousr]_`, `github_pat_`, `glpat-`, `GOCSPX-`, `1//0`, `AIza`, `sk-`,
+  `xox?-`), `-----BEGIN`, a JWT, a run of 32+ hex/base64 characters holding a digit, or of 32+ base64/base64url
+  characters (`+ / = - _` included) holding a digit and both cases. Links get the same check. The error names the
+  field and never echoes the value.
+- **422 field.** A refused PC agent body answers `{error: "bad_body", detail, field}`, `field` like
+  `schedule.times[0]` or `settings.senders_include[2]`. Other routes may add `field` later; callers ignore it if unknown.
+- **Owner (person; a device gets 403).** `GET /pc-agents`: `[{...current version, device_name, status:
+  {applied_version, next_run_at, timer_state, reported_at} | null, feed_health: {last_success_at, last_error_at,
+  last_error} | null, last_run: {started_at, ended_at, outcome} | null, run_request: {id, state, created_by,
+  created_at} | null}]` per seeded (device, agent), by device name. `last_run` is the newest run of `qol:<agent>` on
+  that device (v3.36 runs; only a run that called the model reports one). `feed_health` is the agent's own feed row
+  (v3.41), written on every run. `PUT /pc-agents/:device/:agent`
+  `{settings, schedule, paused, base_version, note?}` writes version base_version + 1 and answers it; a base_version
+  that is not the newest is 409 `version_conflict`; an agent the PC has not seeded is 404. `GET
+  /pc-agents/:device/:agent/history?limit=` newest first (default 20, at most 50). `POST
+  /pc-agents/:device/:agent/revert` `{version, base_version}` writes a new version with that version's settings,
+  schedule and paused (note `revert to v<n>`); 404 for an unknown version, 409 on a stale base. `POST
+  /pc-agents/:device/:agent/run` makes a pending run request, or answers the active (pending or claimed) one.
+- **Device (its own rows only).** `GET /d/v1/pc-agents/sync` answers `{agents: [current versions], run_requests:
+  [requests]}` and claims this device's pending run requests in one UPDATE (two racing syncs never both get one).
+  `?agent=<name>` reads that agent only and claims nothing (a feed reading its settings at run start). `POST
+  /d/v1/pc-agents/seed` `{agent, settings, schedule, paused}` writes version 1 only when the agent has no versions
+  (409 `already_seeded` otherwise), validated as a PUT. `POST /d/v1/pc-agents/status` `{agents: [{agent,
+  applied_version, next_run_at, timer_state}]}` (at most 3) updates the seeded rows (`timer_state` 1 to 32 of a-z and
+  -). `POST /d/v1/pc-agents/runs/:id/result` `{ok, note}` (note at most 200 characters) closes a claimed request; 403
+  for another device's, 409 when it is not claimed.
+- **Sweep.** The five-minute loop `pcagents` sets a request claimed over 2 h ago, or pending over 24 h ago, to done with
+  result null.
+- **The PC.** `ops-pc-sync.timer` runs `ops-pc sync` every minute: seeds missing agents from its built-in defaults
+  (today's values), applies a changed version (validates it again, writes its cache, re-renders and reloads only
+  that feed's timer, disables a paused one), starts a claimed run with `systemctl --user start --no-block
+  ops-pc-<agent>.service` and posts the result, and posts status when anything changed or every 30 minutes. Each feed
+  reads its settings at run start: env overrides, then the hub (10 s), then the local cache, then the defaults.
+- **Order.** Hub before devices: a hub before v3.73 answers 404 to sync, and the PC then keeps today's behaviour.
+- **D1 reads per day.** `GET /d/v1/pc-agents/sync` 1440 a day on the one ops-pc device, at most 6 rows (3 primary-key
+  seeks, pending requests by index); `GET /v1/pc-agents` about 120 a day (page open, 60 s poll while visible), about
+  23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
+  `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
+- **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.

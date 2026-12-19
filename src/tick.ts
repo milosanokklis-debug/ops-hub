@@ -1,6 +1,7 @@
 /** The hub timer (every minute). Each loop runs on its own, so one failing loop never stops the others. */
 import { processDeliveries } from "./github";
 import { sweepCommands } from "./routes/commands";
+import { sweepPcAgentRuns } from "./routes/pc-agents";
 import { expireLeases } from "./lease";
 import { pruneHistory } from "./prune";
 import { pruneRuns } from "./routes/runs";
@@ -49,6 +50,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
     ["github", async () => note(await processDeliveries(env, nowMs))],
     ["lease", async () => note(await expireLeases(env.DB, nowMs))],
     ["commands", async () => note(await sweepCommands(env.DB, nowMs))],
+    ["pcagents", async () => { if (fiveMin) note(await sweepPcAgentRuns(env.DB, nowMs)); }],
     // Before "runs": a day's totals are final before its raw runs are pruned.
     ["usage", async () => {
       const min = new Date(nowMs).getUTCMinutes();
