@@ -54,6 +54,18 @@ export async function reschedule(c: Ctx): Promise<Response> {
   if (!s) throw badBody("give start_at or after");
   if (s.after_job_id === id) throw badBody("a job cannot wait on itself");
   const db = c.env.DB;
+  if (s.after_job_id) {
+    // shortcut: read-then-write, so two reschedules at once can still close a cycle; upgrade if that ever happens.
+    const loop = await db.prepare(
+      `WITH RECURSIVE chain(id, depth) AS (
+         SELECT ?, 0
+         UNION ALL
+         SELECT j.after_job_id, chain.depth + 1 FROM chain JOIN jobs j ON j.id = chain.id
+         WHERE j.state = 'draft' AND j.released_at IS NULL AND j.after_job_id IS NOT NULL AND chain.depth < 100
+       ) SELECT 1 AS hit FROM chain WHERE id = ? LIMIT 1`,
+    ).bind(s.after_job_id, id).first();
+    if (loop) throw badBody("a job cannot wait on a job that waits on it, directly or through other held jobs");
+  }
   const token = newToken();
   const m = meta(c, "job.scheduled");
   const due = s.start_at ?? `after ${s.after_job_id} +${s.after_delay_min}m`;
