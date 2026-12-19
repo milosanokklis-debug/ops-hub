@@ -149,7 +149,7 @@ describe("connections read, re-test and HELPMEE (v3.66)", () => {
   });
 });
 
-describe("connections per account and personal agents (v3.70)", () => {
+describe("connections per account and personal agents (v3.71)", () => {
   let d: TestDevice;
   let pc: TestDevice;
   type AccRow = Row & { account: string | null; source: string };

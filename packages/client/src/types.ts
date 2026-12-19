@@ -550,11 +550,11 @@ export interface SweepReportInput {
 
 /** v3.66: one login or OAuth connection of a device, as the device reports it. Never a token. */
 export type ConnectionKind = "claude_login" | "claude_ai_connector" | "mcp_server" | "github" | "personal_agent";
-/** v3.70: who reported the row; a report replaces only its own source's rows. */
+/** v3.71: who reported the row; a report replaces only its own source's rows. */
 export type ConnectionSource = "opsctl" | "ops-pc";
 export type ConnectionState = "connected" | "expiring" | "expired" | "failing" | "unknown";
 /** last_error is scrubbed of token-like text and cut to 300 characters by the device and again by the hub. */
-export interface ConnectionInput { name: string; kind: ConnectionKind; state: ConnectionState; detail?: string | null; /** v3.70: who it is signed in as */ account?: string | null; last_error?: string | null; checked_at: string }
+export interface ConnectionInput { name: string; kind: ConnectionKind; state: ConnectionState; detail?: string | null; /** v3.71: who it is signed in as */ account?: string | null; last_error?: string | null; checked_at: string }
 /** The owner's fix step; the hub and opsctl never run a login. */
 export interface ConnectionFix { text: string; owner_only: true; url?: string }
 export interface Connection {

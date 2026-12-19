@@ -202,7 +202,7 @@ export function deviceClient(o: DeviceClientOptions) {
     commandResult: (id: string, r: UpdateResult) => send<Command>("POST", `/commands/${seg(id)}/result`, r),
     /** v3.12: the result of a timer or manual run (command_id null). */
     postUpdate: (r: UpdateResult) => send<{ ok: true; received_at: string }>("POST", "/updates", r),
-    /** v3.66: replaces this device's connection set (v3.70: only the rows of `source`, default opsctl); with commandId it also closes that connections command. */
+    /** v3.66: replaces this device's connection set (v3.71: only the rows of `source`, default opsctl); with commandId it also closes that connections command. */
     reportConnections: (connections: ConnectionInput[], commandId?: string, source?: ConnectionSource) =>
       send<{ ok: true; received_at: string; command_done: boolean }>("POST", "/connections", {
         connections, ...(commandId ? { command_id: commandId } : {}), ...(source ? { source } : {}),

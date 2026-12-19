@@ -88,6 +88,14 @@ npx wrangler secret put OWNER_EMAILS               # the owner's email (comma-se
 
 The planner and the hub must use the same Access team. With any of the three unset, those calls stay `service:*`.
 
+Contract v3.70: the owner's own site is listed in the `wrangler.toml` var `OWNER_SITE_CLIENT_IDS` (its Access client
+id, not a secret). Its calls that carry `X-Owner-Access-Jwt` are recorded as the owner even with the three secrets
+above unset: as `person:<the forwarded email>` when the JWT verifies, otherwise as `person:<first OWNER_EMAILS entry>`
+(`person:owner` while `OWNER_EMAILS` is unset). A Worker log warning `X-Owner-Access-Jwt not verified for owner site
+service:<id>: <reason>` means `OWNER_FORWARD_AUD` or `OWNER_EMAILS` (or `OWNER_FORWARD_CLIENT_IDS`) needs setting.
+When the site's client id changes, update this var and ops-controller's `OWNER_SITE_CLIENTS` (or its conf key
+`owner_site_clients`).
+
 ## Live checks
 
 ```bash

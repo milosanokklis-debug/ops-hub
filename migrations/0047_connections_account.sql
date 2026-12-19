@@ -1,4 +1,4 @@
--- Contract v3.70: a connection names the account it is signed in as and the reporter that owns it (opsctl or the
+-- Contract v3.71: a connection names the account it is signed in as and the reporter that owns it (opsctl or the
 -- ops-pc personal agents); kind gains 'personal_agent'. SQLite cannot change a CHECK, so connections is rebuilt
 -- (no table has an FK to it), keeping every row as source 'opsctl' with no account.
 CREATE TABLE connections_new (
