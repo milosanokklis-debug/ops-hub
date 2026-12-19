@@ -604,12 +604,15 @@ export interface PcAgentRunRequest {
   id: string;
   device_id: string;
   agent: PcAgentName;
+  /** v3.74: a timer run, or a Canvas sign-in for `label`. */
+  action: "run" | "login";
+  label: string | null;
   state: "pending" | "claimed" | "done";
   created_by: string;
   created_at: string;
   claimed_at: string | null;
   finished_at: string | null;
-  /** {ok, note} from the PC; null when it timed out. */
+  /** {ok, note} from the PC; null when a run timed out (a login that timed out says why). */
   result: { ok: boolean; note: string } | null;
 }
 
