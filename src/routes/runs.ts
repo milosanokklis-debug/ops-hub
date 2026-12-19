@@ -28,6 +28,10 @@ function count(v: unknown, name: string): number | null {
   return v;
 }
 
+function checkAgent(agent: string | null): void {
+  if (agent !== null && !/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(agent)) throw badBody("agent may hold only a-z, 0-9 and . _ : - (starting with a letter or digit)");
+}
+
 const optTime = (v: unknown, name: string) => (v === undefined || v === null ? null : isoTime(v, name));
 
 async function postRun(c: Ctx): Promise<Response> {
@@ -37,7 +41,7 @@ async function postRun(c: Ctx): Promise<Response> {
   if (!/^[A-Za-z0-9._:-]+$/.test(key)) throw badBody("run_key may hold only letters, digits and . _ : -");
   const role = oneOf(b.role, "role", RUN_ROLES);
   const agent = (str(b.agent, "agent", { optional: true, nullable: true, max: 64 }) ?? null) as string | null;
-  if (agent !== null && !/^[a-z0-9][a-z0-9._:-]*$/.test(agent)) throw badBody("agent may hold only a-z, 0-9 and . _ : - (starting with a letter or digit)");
+  checkAgent(agent);
   const jobId = (str(b.job_id, "job_id", { optional: true, nullable: true, max: 100 }) ?? null) as string | null;
   const started = isoTime(b.started_at, "started_at");
   const ended = optTime(b.ended_at, "ended_at");
@@ -79,7 +83,7 @@ async function postRun(c: Ctx): Promise<Response> {
 
 interface RunRow { ended_at: string | null; outcome: string | null; running: number }
 
-async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null; running?: boolean; limit?: number; deviceId?: string; runKey?: string }) {
+async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null; running?: boolean; limit?: number; deviceId?: string; runKey?: string; agent?: string | null }) {
   const stale = iso(c.now - RUN_STALE_MS);
   // A literal lane and ended_at predicate let SQLite use agent_runs_lane_ended; a bound-parameter OR never does. For
   // running=1 the `+` keeps SQLite from walking agent_runs_lane_started for the sort past every ended run.
@@ -93,10 +97,10 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
          (r.ended_at IS NULL AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running
        FROM agent_runs r JOIN devices d ON d.id = r.device_id LEFT JOIN jobs j ON j.id = r.job_id
-       WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)
+       WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)${o.agent ? " AND r.agent = ?8" : ""}
      ) WHERE ?6 = 0 OR running = 1
      ORDER BY ${order} DESC, id DESC LIMIT ?7`,
-  ).bind(stale, o.lane ?? null, o.since ?? null, o.deviceId ?? null, o.runKey ?? null, o.running ? 1 : 0, o.limit ?? 50).all<RunRow>();
+  ).bind(stale, o.lane ?? null, o.since ?? null, o.deviceId ?? null, o.runKey ?? null, o.running ? 1 : 0, o.limit ?? 50, ...(o.agent ? [o.agent] : [])).all<RunRow>();
   // An open row whose device went quiet is not running any more: it shows as unknown.
   return results.map((r) => ({ ...r, running: r.running === 1, outcome: r.ended_at === null && r.running !== 1 ? "unknown" : r.outcome }));
 }
@@ -108,7 +112,9 @@ async function getRuns(c: Ctx): Promise<Response> {
   if (running !== null && running !== "0" && running !== "1") throw badBody("running must be 0 or 1");
   const limit = q.get("limit") === null ? 50 : int(Number(q.get("limit")), "limit", 1);
   if (limit > 500) throw badBody("limit must be at most 500");
-  return json(await listRuns(c, { lane: readLane(c), since: since === null ? null : isoTime(since.replace(" ", "+"), "since"), running: running === "1", limit }));
+  const agent = q.get("agent");
+  checkAgent(agent);
+  return json(await listRuns(c, { lane: readLane(c), agent, since: since === null ? null : isoTime(since.replace(" ", "+"), "since"), running: running === "1", limit }));
 }
 
 const SUMS = `count(*) AS runs, COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens,

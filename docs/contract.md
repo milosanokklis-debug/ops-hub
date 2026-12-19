@@ -70,6 +70,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /agents; POST /jobs, POST /console/jobs, job reads, POST /queue/:id/qualify | Seven new agents; optional `requested_agent` on create (null on reads); qualify with another agent is 422 `agent_mismatch`; GET /agents lists the agents and `deprecated`; migration 0046; client 0.27.0. A hub before it answers 422 `bad_body` to `requested_agent` and 404 to GET /agents | v3.67 |
 | GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.68 | v3.68 |
 | POST /updates, /commands/:id/result; GET /updates | UpdateResult `status` may be `deferred`; optional `instance`, `versions`, `retry`; new `GET /updates?latest=1` (`{converged, updates}`). A hub before it answers 422 to `deferred`; see v3.69 | v3.69 |
+| GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.71 | v3.71 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -933,8 +934,9 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
   carries and never clears one, so a retried start post cannot reopen an ended run. Returns the run (AgentRun).
 - Rows are kept 30 days (the timer prunes by `started_at`).
 
-`GET /runs?lane=&since=&running=1&limit=` (device, person). Runs, newest `started_at` first, with `device_name`,
-`job_title` and `running`. `since` filters on `started_at`; `limit` 1..500 (default 50).
+`GET /runs?lane=&since=&running=1&agent=&limit=` (device, person). Runs, newest `started_at` first, with `device_name`,
+`job_title` and `running`. `since` filters on `started_at`; `limit` 1..500 (default 50). v3.71: `agent` keeps only
+that agent's runs (a malformed name is 422).
 - An open run (`ended_at` null) is `running` while its row or its device's last heartbeat is under 10 minutes old.
   A stale open run is not running and reads `outcome: "unknown"` (a run killed while the listener was down).
 - `running=1` returns only running runs.
@@ -2080,3 +2082,15 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   row out of `latest=1` (one pass per OS user covers all its instances, so they post together).
 - **Client** unchanged (0.28.0): it has no typed call for `latest=1` and its `UpdateResult` type does not list the
   new fields yet.
+
+## Contract v3.71: runs of one agent
+
+- **GET /runs?agent=<name>** (device, person): only the runs whose `agent` is that name, with the other filters
+  (`lane`, `since`, `running`, `limit`) unchanged; a device still reads only its own lane. The name follows the rule
+  of a run's `agent` (a-z, 0-9 and `. _ : -`, starting with a letter or digit, at most 64 characters), else 422
+  `bad_body`. Without `agent` the response is unchanged. A hub before v3.71 ignores the query (all agents come back),
+  so it deploys before the planner's agent page. (v3.70 is taken by two open changes, so this is v3.71.)
+- **D1 reads per day.** The planner's agent page reads `GET /runs?lane=<lane>&agent=<id>&limit=10` once per view
+  (about 50 a day) on the `agent_runs_agent (agent, started_at)` index: at most about 60 rows per read with the
+  seeded sizes, about 3k rows a day (budget entry `GET /v1/runs?lane=hub&agent=ops-builder&limit=10`).
+- **Client 0.30.0.** `RunFilter` gains `agent`; `listRuns` sends it.
