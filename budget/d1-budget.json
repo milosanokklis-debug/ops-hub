@@ -139,9 +139,9 @@
     },
     {
       "name": "loop:pcagents",
-      "runs_per_day": 1440,
+      "runs_per_day": 288,
       "max_rows_read": 3,
-      "note": "v3.73: every minute, times out stale PC timer agent run requests through the (state, created_at) index; reads only pending and claimed requests (at most one per agent on the one ops-pc device)."
+      "note": "v3.73: every 5 minutes, times out stale PC timer agent run requests through the (state, created_at) index; reads only pending and claimed requests (at most one per agent on the one ops-pc device)."
     },
     {
       "name": "loop:cron",

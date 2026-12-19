@@ -50,7 +50,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
     ["github", async () => note(await processDeliveries(env, nowMs))],
     ["lease", async () => note(await expireLeases(env.DB, nowMs))],
     ["commands", async () => note(await sweepCommands(env.DB, nowMs))],
-    ["pcagents", async () => note(await sweepPcAgentRuns(env.DB, nowMs))],
+    ["pcagents", async () => { if (fiveMin) note(await sweepPcAgentRuns(env.DB, nowMs)); }],
     // Before "runs": a day's totals are final before its raw runs are pruned.
     ["usage", async () => {
       const min = new Date(nowMs).getUTCMinutes();

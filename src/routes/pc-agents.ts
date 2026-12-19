@@ -121,7 +121,7 @@ async function listAgents(c: Ctx): Promise<Response> {
 
 // ---- Device routes: the caller's own rows only ----
 
-/** Times out stale run requests (minute tick). True when one changed. */
+/** Times out stale run requests (five-minute tick). True when one changed. */
 export async function sweepPcAgentRuns(db: D1Database, nowMs: number): Promise<boolean> {
   const r = await db.prepare(`UPDATE pc_agent_run_requests SET state = 'done', finished_at = ?1, result = NULL
     WHERE (state = 'claimed' AND claimed_at < ?2) OR (state = 'pending' AND created_at < ?3)`)

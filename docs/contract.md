@@ -73,7 +73,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Every /v1 route (actor only) | A service token listed in the var `OWNER_SITE_CLIENT_IDS` that sends `X-Owner-Access-Jwt` records the owner (`person:<email>`, else `person:<first OWNER_EMAILS>` or `person:owner`) when the JWT does not verify. What a caller may do is unchanged; other service tokens unchanged; see v3.70 | v3.70 |
 | POST /d/v1/connections; GET /connections, /console/connections; POST /connections/test, /console/connections/test | Connections name their `account` and `source` (`opsctl` or `ops-pc`); kind `personal_agent`; a report replaces only its source's rows; re-test skips ops-pc-only devices; reads ordered by account. Migration 0047; client 0.29.0. A body without `source` is opsctl, without `account` null; a hub before it answers 422 to them; see v3.71 | v3.71 |
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
-| New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
+| New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2179,7 +2179,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   applied_version, next_run_at, timer_state}]}` (at most 3) updates the seeded rows (`timer_state` 1 to 32 of a-z and
   -). `POST /d/v1/pc-agents/runs/:id/result` `{ok, note}` (note at most 200 characters) closes a claimed request; 403
   for another device's, 409 when it is not claimed.
-- **Sweep.** The minute loop `pcagents` sets a request claimed over 2 h ago, or pending over 24 h ago, to done with
+- **Sweep.** The five-minute loop `pcagents` sets a request claimed over 2 h ago, or pending over 24 h ago, to done with
   result null.
 - **The PC.** `ops-pc-sync.timer` runs `ops-pc sync` every minute: seeds missing agents from its built-in defaults
   (today's values), applies a changed version (validates it again, writes its cache, re-renders and reloads only
@@ -2189,5 +2189,5 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
 - **Order.** Hub before devices: a hub before v3.73 answers 404 to sync, and the PC then keeps today's behaviour.
 - **D1 reads per day.** `GET /d/v1/pc-agents/sync` 1440 a day on the one ops-pc device, at most 6 rows (3 primary-key
   seeks, pending requests by index); `GET /v1/pc-agents` about 120 a day (page open, 60 s poll while visible), about
-  23 rows; loop `pcagents` 1440 a day, at most 3 rows. About 15k rows a day; `budget/d1-budget.json` lists them.
+  23 rows; loop `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
