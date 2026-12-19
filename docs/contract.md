@@ -75,6 +75,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
+| New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2195,3 +2196,37 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+
+## Contract v3.75: Canvas sign-in from the site
+
+The owner starts `ops-pc canvas login <label>` on an ops-pc device from the planner's Connections pane. The request
+uses the v3.73 run request queue; the PC opens its headed Chrome sign-in window, the owner signs in there by hand and
+the PC saves the session as before.
+
+- **No secrets.** The hub, the planner and every request, result and log carry only the label and `{ok, note}` (note
+  plain status text, at most 200 characters). Cookies, passwords, the session file and email addresses never leave
+  the PC.
+- **Requests.** `pc_agent_run_requests` gains `action` (`run` default, or `login`) and `label` (null for a run). Every
+  read of a request returns both. A login uses agent `canvas`, so it shares the one active (pending or claimed)
+  request per (device, canvas) with run now.
+- **Owner (person; a device gets 403).** `POST /pc-agents/:device/canvas/login` `{label}` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`, the ops-pc `validLabel`;
+  else 422 with `field: "label"`) makes a pending login request and answers it. A second press while a login for the
+  same label is active answers that request. An active run, or a login for another label, is 409 `{error: "busy",
+  detail, id, action, label}` naming the active request. 404 when canvas is not seeded on the device. `GET
+  /pc-agents/requests/:id` answers one request with `result` parsed (`{ok, note}` or null), 404 when unknown.
+- **Device.** `GET /d/v1/pc-agents/sync?login=1` also claims pending login requests; without `?login=1` they are
+  never claimed, so an ops-pc before v3.75 never runs one as a timer run. The PC posts the outcome to the v3.73 `POST
+  /d/v1/pc-agents/runs/:id/result` `{ok, note}` (unchanged).
+- **States.** pending (waiting for the PC's next sync, at most a minute), claimed (the PC started the sign-in window,
+  or is about to answer that it cannot), done with `{ok: true, note: "signed in"}` or `{ok: false, note}` (no display,
+  a window already open, closed without a session, nobody signed in within 10 minutes). After a sign-in the PC also
+  sends its connections report, so the `canvas:<label>` row updates.
+- **Sweep.** The five-minute loop `pcagents` sets a login pending over 10 minutes to done with `{ok: false, note:
+  "timed out: the PC did not pick it up; update ops-qol-agents or run the manual step"}`, and one claimed over 20
+  minutes with `{ok: false, note: "timed out: nobody finished the sign-in"}`. Run requests keep the v3.73 timeouts.
+- **Order.** Hub first, then ops-qol-agents, then the planner. A hub before v3.75 answers 404 to the new routes and the
+  planner shows the manual step (the connection's `fix`).
+- **D1 reads per day.** `POST /pc-agents/:device/canvas/login` a few a day, at most 4 rows; `GET
+  /pc-agents/requests/:id` polled every 5 s by the planner only while its own sign-in is pending or claimed and the tab
+  is visible (at most about 240 per sign-in), 1 row. `budget/d1-budget.json` lists them.
+- **Client** 0.33.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.
