@@ -42,9 +42,10 @@ export async function create(c: Ctx): Promise<Response> {
   const token = newToken();
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null, requested),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null, requested,
+      c.caller.projectId ?? null, c.caller.projectId ? "change" : null),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
   ]);

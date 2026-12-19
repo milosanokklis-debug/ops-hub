@@ -520,6 +520,31 @@ async function openConsole(c: Ctx): Promise<Response> {
   return json(view(r, c.now, r.last_seq), ins.results.length ? 201 : 200);
 }
 
+/** The project of a project console's turn; a lane terminal's turn is 409 not_project_console. */
+function turnHead(c: Ctx): Promise<ProjectRow> {
+  if (!c.caller.projectId) throw new HttpError(409, "not_project_console", "only a project console's turn has a project");
+  return head(c, c.caller.projectId);
+}
+
+/** GET /console/project (v3.75): the turn's project with its schedules and its last 50 changes. */
+export async function turnProject(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const p = await turnHead(c);
+  const f = await full(c.env.DB, p);
+  const { results: schedules } = await c.env.DB.prepare(`SELECT ${SCHEDULE_COLS} FROM project_schedules WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all();
+  return json({ ...f, changes: f.changes.slice(-50), schedules });
+}
+
+/** POST /console/project/changes (v3.75): a note in the turn's project log. */
+export async function turnNote(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text"]);
+  const text = reqStr(b.text, "text", 4000);
+  const p = await turnHead(c);
+  await write(c, p.id, "", [], "1", [], "project.change", { kind: "note", text });
+  return json(await full(c.env.DB, await head(c, p.id)), 201);
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));

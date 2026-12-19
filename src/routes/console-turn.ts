@@ -37,7 +37,7 @@ const pendingOf = (r: ConsoleRow, now: number) =>
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const { results } = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal").bind(c.caller.lane!).all<ConsoleRow>();
-  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, ...pendingOf(r, c.now) })) });
+  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, project_id: r.project_id, ...pendingOf(r, c.now) })) });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */

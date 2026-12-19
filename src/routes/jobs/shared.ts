@@ -240,7 +240,7 @@ export function resetJob(db: D1Database, id: string, token: string, m: EventMeta
 
 /** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
 export async function jobHead(c: Ctx, id: string): Promise<Head> {
-  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent FROM jobs WHERE id = ?").bind(id).first<Head>();
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent, project_id FROM jobs WHERE id = ?").bind(id).first<Head>();
   if (!cur) throw notFound("no such job");
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
@@ -296,7 +296,7 @@ export function deviceId(caller: Caller): string {
   return caller.deviceId;
 }
 
-export interface Head { lane: string; flow: string; state: string; requested_agent: string | null }
+export interface Head { lane: string; flow: string; state: string; requested_agent: string | null; project_id: string | null }
 export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
