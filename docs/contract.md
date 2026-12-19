@@ -2155,8 +2155,9 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   hold at most 50 items of 1 to 200 characters (senders: letters, digits and `. _ % + @ -`; sites: a domain), links at
   most 20 https URLs; `importance_rule` and `criteria` at most 8000 characters, `context_notes` at most 4000.
 - **Secrets refused.** A key named like `token|password|secret|cookie|refresh|api_key`, or a value that looks like a
-  credential (`ya29.`, `ghp_`, `gho_`, `sk-`, `xox?-`, `-----BEGIN`, a JWT, or a run of 32+ base64/hex characters
-  holding a digit) is 422. The error names the field and never echoes the value.
+  credential is 422: a known prefix (`ya29.`, `gh[pousr]_`, `github_pat_`, `glpat-`, `GOCSPX-`, `1//0`, `AIza`, `sk-`,
+  `xox?-`), `-----BEGIN`, a JWT; outside links also a run of 32+ hex/base64 characters holding a digit, or of 32+
+  base64/base64url characters (`+ / = - _` included) holding a digit and both cases. Links get the prefix checks only. The error names the field and never echoes the value.
 - **422 field.** A refused PC agent body answers `{error: "bad_body", detail, field}`, `field` like
   `schedule.times[0]` or `settings.senders_include[2]`. Other routes may add `field` later; callers ignore it if unknown.
 - **Owner (person; a device gets 403).** `GET /pc-agents`: `[{...current version, device_name, status:
