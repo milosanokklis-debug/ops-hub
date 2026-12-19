@@ -70,6 +70,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /agents; POST /jobs, POST /console/jobs, job reads, POST /queue/:id/qualify | Seven new agents; optional `requested_agent` on create (null on reads); qualify with another agent is 422 `agent_mismatch`; GET /agents lists the agents and `deprecated`; migration 0046; client 0.27.0. A hub before it answers 422 `bad_body` to `requested_agent` and 404 to GET /agents | v3.67 |
 | GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.68 | v3.68 |
 | POST /updates, /commands/:id/result; GET /updates | UpdateResult `status` may be `deferred`; optional `instance`, `versions`, `retry`; new `GET /updates?latest=1` (`{converged, updates}`). A hub before it answers 422 to `deferred`; see v3.69 | v3.69 |
+| Every /v1 route (actor only) | A service token listed in the var `OWNER_SITE_CLIENT_IDS` that sends `X-Owner-Access-Jwt` records the owner (`person:<email>`, else `person:<first OWNER_EMAILS>` or `person:owner`) when the JWT does not verify. What a caller may do is unchanged; other service tokens unchanged; see v3.70 | v3.70 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1224,6 +1225,16 @@ same as a direct user token, only when all of these hold:
 Otherwise the actor stays `service:<common_name>` and the request is served as before (never refused for the
 header); the hub logs one warning naming the reason, never the token. The header is ignored on a user token. With
 any of the three secrets unset the feature is off. The header changes only the actor, never what the caller may do.
+
+### v3.70 The owner's own site records the owner
+
+The Worker var `OWNER_SITE_CLIENT_IDS` (comma-separated Access client ids, not secrets) lists the owner's own site.
+A /v1 request whose service token `common_name` is listed and that carries `X-Owner-Access-Jwt` (the site sends it only
+on owner actions) is recorded as the owner: `person:<email>` when the v3.29 checks pass, otherwise
+`person:<first OWNER_EMAILS entry, lowercased>`, or `person:owner` while `OWNER_EMAILS` is unset, with one warning in
+the Worker log naming the client id and the reason (never the token). The same call without the header, and any
+unlisted service token with or without it, stay `service:<common_name>` as before. User tokens and device auth are
+unchanged; the actor never changes what the caller may do. Rows stored before v3.70 keep their actor.
 
 ### v3.30 Starting a project closes its plan job
 
