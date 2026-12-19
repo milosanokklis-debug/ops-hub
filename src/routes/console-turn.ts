@@ -33,10 +33,18 @@ const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stop
 const pendingOf = (r: ConsoleRow, now: number) =>
   ({ state: stateOf(r, now), turn: dueTurn(r, now), stop: stopOf(r, now), turn_id: held(r, now) ? r.turn_id : null, holder: held(r, now) ? r.turn_device_id : null });
 
-/** One read for every open terminal; the top-level fields are terminal 1's (v3.16 listeners read only those). */
+/**
+ * One read for every open lane terminal; the top-level fields are terminal 1's (v3.16 listeners read only those).
+ * v3.75: a project console is listed only while busy (an owner message waiting or a turn held).
+ */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const { results } = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal").bind(c.caller.lane!).all<ConsoleRow>();
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NULL
+     UNION ALL
+     SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NOT NULL AND (owner_waiting_at IS NOT NULL OR turn_id IS NOT NULL)
+     ORDER BY terminal`,
+  ).bind(c.caller.lane!).all<ConsoleRow>();
   return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, project_id: r.project_id, ...pendingOf(r, c.now) })) });
 }
 

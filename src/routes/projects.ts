@@ -15,8 +15,10 @@ import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
-const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
+const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
+/** v3.75: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
+const KINDS = ["coding", "workspace"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
@@ -28,7 +30,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -75,7 +77,7 @@ async function full(db: D1Database, p: ProjectRow) {
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key"]);
+  onlyKeys(b, ["lane", "kind", "title", "proposal", "repos", "idempotency_key"]);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (key.startsWith("hub-improver:")) throw badBody("hub-improver: keys belong to POST /queue/:id/project");
   return insertProject(c, oneOf(b.lane, "lane", LANES), b, key);
@@ -95,11 +97,16 @@ async function proposeProject(c: Ctx): Promise<Response> {
   return insertProject(c, "hub", b, `hub-improver:${id}`);
 }
 
-/** A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. */
+/**
+ * A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. v3.75: a
+ * workspace has no repos and no planning job; it is active at once with its console open.
+ */
 async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key: string): Promise<Response> {
+  const kind = b.kind === undefined ? "coding" : oneOf(b.kind, "kind", KINDS);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
+  if (kind === "workspace" && repos.length) throw badBody("a workspace has no repos");
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
@@ -108,15 +115,20 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
   const m = meta(c, "project.created");
   const res = await db.batch([
     db.prepare(
-      `INSERT INTO projects (id, lane, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(id, lane, title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token),
+      `INSERT INTO projects (id, lane, kind, state, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(id, lane, kind, kind === "workspace" ? "active" : "planning", title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token),
     eventFor(db, "projects", token, m, PROJECT_DATA),
-    logChange(db, "projects", token, { kind: "plan", text: "project created" }, m.actor, m.at),
-    ...jobInsert(db, {
+    ...(kind === "workspace" ? [
+      logChange(db, "projects", token, { kind: "scope", text: "workspace created" }, m.actor, m.at),
+      openProjectConsole(db, lane, id, title, m.at, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+    ] : [
+      logChange(db, "projects", token, { kind: "plan", text: "project created" }, m.actor, m.at),
+      ...jobInsert(db, {
       id: crypto.randomUUID(), lane, repo: repos[0] ?? "", related: repos.slice(1, 6), title: `Plan project: ${title}`, prompt: `${proposal}\n\nProject: ${id}`,
       key: `project:${id}:plan`, drive: "plan", projectId: id, role: "plan", sectionKey: null, actor: m.actor, at: m.at, token: newToken(),
-    }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+      }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+    ]),
     db.prepare(`SELECT ${PROJECT_COLS}, wtoken FROM projects WHERE idempotency_key = ?`).bind(key),
   ]);
   const { wtoken, ...row } = (res.at(-1)!.results as (ProjectRow & { wtoken: string })[])[0];
@@ -135,7 +147,7 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    `SELECT id, lane, title, state, drive, doc_version, updated_at,
+    `SELECT id, lane, kind, title, state, drive, doc_version, updated_at,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
      FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
@@ -376,6 +388,7 @@ async function createJob(c: Ctx): Promise<Response> {
   const prompt = reqStr(b.prompt, "prompt", 100_000);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   const p = await head(c, c.params[0]);
+  if (p.kind === "workspace" && (b.repo !== undefined || b.related_repos !== undefined)) throw badBody("a workspace job has no repo");
   const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] ?? "" : repoName(b.repo, "repo");
   if (b.related_repos !== undefined && !repo) throw badBody("related_repos needs a repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);

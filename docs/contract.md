@@ -74,6 +74,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /d/v1/connections; GET /connections, /console/connections; POST /connections/test, /console/connections/test | Connections name their `account` and `source` (`opsctl` or `ops-pc`); kind `personal_agent`; a report replaces only its source's rows; re-test skips ops-pc-only devices; reads ordered by account. Migration 0047; client 0.29.0. A body without `source` is opsctl, without `account` null; a hub before it answers 422 to them; see v3.71 | v3.71 |
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
+| GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0049; client 0.33.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.75 | v3.75 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2194,3 +2195,43 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+
+## Contract v3.75: project consoles and workspaces
+
+- **What.** A project console is a console terminal tied to one project (`consoles.project_id`, at most one per
+  project): a chat with a project-scoped Claude (opsctl's `project-console` agent) on the project's page. It reuses
+  the lane console's turns, claim, finish, archives and owner messages unchanged. v3.74 is taken by the project jobs'
+  `section_key`.
+- **Owner routes (person).** `GET /projects/:id/console` answers the console view (`Console` plus `project_id`), 404
+  `no_console` before it is opened (404 `not_found` for an unknown project). `POST /projects/:id/console` `{}` opens it
+  on the lane's next terminal number (above every terminal, closed ones too), named the project's title cut to 40
+  characters: 201 when new, 200 with the open one. The person console routes `/consoles/:lane/{messages,stop,reset,
+  archives}?terminal=n` serve it unchanged. Lane terminal reads and the 3-terminal cap (`GET, POST
+  /consoles/:lane/terminals`) leave project consoles out; `POST /consoles/:lane/terminals/:n/close` on one is 409
+  `project_console`. Every view of a console carries `project_id` (null on lane terminals).
+- **Pending.** `GET /console/pending` `terminals[]` entries carry `project_id`. A project console is listed only while
+  it is busy (an owner message waiting or a turn held), so an idle one costs no rows. It never gets event messages or
+  event turns: hub events stay on terminal 1.
+- **Scoped turns.** A turn on a project console acts as `console:<lane>` (the owner's go, as on the lane console) on
+  its own project only. Every `/console/jobs/:id/...` route (and its questions) on a job of another project, or of no
+  project, is 403 `wrong_project`; so are `/console/projects/:id/schedules...` on another project. `POST
+  /console/jobs` in such a turn stores `project_id` and `project_role` `change`. `GET /console/project` answers the
+  turn's project as `GET /projects/:id` does, with its last 50 `changes` and its `schedules`;
+  `POST /console/project/changes` `{text}` (at most 4000) logs a `note` by `console:<lane>` (201, the project). A lane
+  terminal's turn gets 409 `not_project_console` on both.
+- **Workspaces.** `POST /projects` and `POST /console/projects` take `kind`: `coding` (default) or `workspace`. A
+  workspace has `repos` `[]` (any repo is 422), is `active` at once with no planning job, logs `scope` "workspace
+  created", and opens its console in the same batch. `GET /projects` and `GET /projects/:id` carry `kind`. `POST
+  /projects/:id/jobs` on a workspace with `repo` or `related_repos` is 422 and stores `project_role` `change`; so is a
+  repo on `POST /console/jobs` in a workspace's console turn. `POST /jobs/:id/approve` skips 409 `no_repo` only for a
+  job of a workspace whose agent is local-builder; every other job without a repo is still 409 `no_repo`. Hub-lane
+  rules hold: a coding project's repos still pass `hub_repos`.
+- **Order.** Hub first (migration 0049), then opsctl (the `project-console` agent) and the site. Both treat a 404 on
+  the new routes as "no project console". An older listener runs a busy project console's turns as a lane terminal;
+  the hub still scopes them to the project.
+- **D1 reads per day.** `GET /d/v1/console/pending` reads no row for an idle project console and one per busy one
+  (fast polls around a few project turns a day: about 600 rows). `GET /v1/projects/:id/console` one row per project
+  page open (about 50 a day). The console pane polls are the lane console's (one pane is visible at a time).
+  `budget/d1-budget.json` lists them.
+- **Client** 0.33.0: `getProjectConsole`, `openProjectConsole`, `ProjectInput.kind`, `Project.kind`,
+  `ProjectSummary.kind`, `Console.project_id`, and on a console turn `project()` and `projectNote(text)`.

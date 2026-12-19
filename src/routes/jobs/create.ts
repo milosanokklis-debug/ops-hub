@@ -34,6 +34,10 @@ export async function create(c: Ctx): Promise<Response> {
     if (flow !== "v3") throw notFound("a device creates only flow v3 jobs");
     if (j.lane !== c.caller.lane) throw wrongLane();
   }
+  if (c.caller.projectId && (b.repo !== undefined || b.related_repos !== undefined)) {
+    const p = await c.env.DB.prepare("SELECT kind FROM projects WHERE id = ?").bind(c.caller.projectId).first<{ kind: string }>();
+    if (p?.kind === "workspace") throw new HttpError(422, "bad_body", "a workspace job has no repo");
+  }
   await assertHubRepos(c.env.DB, j.lane, [j.repo, ...(relatedList ?? [])].filter(Boolean));
   const sched = await scheduleBody(c, b, j.lane);
   if (sched && flow !== "v3") throw new HttpError(422, "bad_body", "start_at and after are for v3 jobs");
