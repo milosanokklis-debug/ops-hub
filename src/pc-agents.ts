@@ -49,21 +49,26 @@ const SCHEMAS: Record<PcAgent, Record<string, Field>> = {
 };
 
 const SECRET_KEY = /token|password|secret|cookie|refresh|api_?key/i;
-/** Credential shapes: known token prefixes, a PEM block, a JWT, or a 32+ run of base64/hex with a digit in it. */
-const SECRET_VALUE = /\bya29\.|\bgh[po]_|\bsk-|\bxox[a-z]?-|-----BEGIN|\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?=[A-Za-z0-9+=]*\d)[A-Za-z0-9+=]{32,}/;
+/** Credential shapes anywhere, links included: known token prefixes, a PEM block, a JWT. */
+const SECRET_PREFIX = /\bya29\.|\bgh[pousr]_|\bgithub_pat_|\bglpat-|\bGOCSPX-|(?<![\w/])1\/\/0|\bAIza[\w-]{30}|\bsk-|\bxox[a-z]?-|-----BEGIN|\beyJ[\w-]+\.[\w-]+\.[\w-]+/;
+/** Outside links: a 32+ run of hex or base64 with a digit, or of base64/base64url (+ / = - _) with a digit and both cases. */
+const SECRET_RUN = /(?=[A-Za-z0-9+=]*\d)[A-Za-z0-9+=]{32,}|(?=[\w+/=-]*\d)(?=[\w+/=-]*[a-z])(?=[\w+/=-]*[A-Z])[\w+/=-]{32,}/;
+const LINK = /\bhttps?:\/\/\S+/g;
+
+const looksSecret = (v: string, link: boolean) => SECRET_PREFIX.test(v) || (!link && SECRET_RUN.test(v.replace(LINK, " ")));
 
 const refuse = (field: string, why: string) => new HttpError(422, "bad_body", `${field} ${why}`, field);
 
 /** A secret-looking value is refused by its field name only: the value never reaches the error. */
-export function text(v: unknown, field: string, max: number, empty: boolean): string {
+export function text(v: unknown, field: string, max: number, empty: boolean, link = false): string {
   if (typeof v !== "string" || (!empty && v.length === 0)) throw refuse(field, "must be a non-empty string");
   if (v.length > max) throw refuse(field, `is longer than ${max} characters`);
-  if (SECRET_VALUE.test(v)) throw refuse(field, "looks like a credential; logins belong on the Connections tab, never in settings");
+  if (looksSecret(v, link)) throw refuse(field, "looks like a credential; logins belong on the Connections tab, never in settings");
   return v;
 }
 
 function https(v: unknown, field: string): string {
-  const s = text(v, field, 200, false);
+  const s = text(v, field, 200, false, true);
   let u: URL;
   try {
     u = new URL(s);
