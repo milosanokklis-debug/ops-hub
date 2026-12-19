@@ -50,6 +50,7 @@ export async function approve(c: Ctx): Promise<Response> {
   if (open && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
   // v3.75: a workspace's local-builder job is the one job that runs without a repo.
   if (open && !row.repo && !(row.kind === "workspace" && row.agent === "local-builder")) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
+  if (open && row.kind === "workspace" && (row.repo || row.agent !== "local-builder")) throw badState("a workspace job runs on local-builder with no repo; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again. v3.62: it ends a running Qualifier (its
   // lease goes, so its next renew is lease_lost) and closes the job's open owner questions.
   const m = meta(c, "question.closed");

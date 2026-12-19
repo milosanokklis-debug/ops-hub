@@ -2227,7 +2227,9 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   workspace has `repos` `[]` (any repo is 422), is `active` at once with no planning job, logs `scope` "workspace
   created", and opens its console in the same batch. `GET /projects` and `GET /projects/:id` carry `kind`. `POST
   /projects/:id/jobs` on a workspace with `repo` or `related_repos` is 422 and stores `project_role` `change`; so is a
-  repo on `POST /console/jobs` in a workspace's console turn. `POST /jobs/:id/approve` skips 409 `no_repo` only for a
+  repo on `POST /console/jobs` in a workspace's console turn, and `POST /queue/:id/qualify` with `repo` or
+  `related_repos` on a workspace job (422 "a workspace job has no repo"). `POST /jobs/:id/approve` refuses a workspace
+  job with a repo or another agent (409 `bad_state`) and skips 409 `no_repo` only for a
   job of a workspace whose agent is local-builder, and the `stage: approved` claim hands such a job out; every other
   job without a repo is still 409 `no_repo` and never claimed. The projects loop does not auto-approve it. Hub-lane
   rules hold: a coding project's repos still pass `hub_repos`.

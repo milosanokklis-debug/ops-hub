@@ -139,7 +139,9 @@ export async function qualify(c: Ctx): Promise<Response> {
   let repo: string | null = null;
   let related: string | null = null;
   if (given !== null || b.related_repos !== undefined) {
-    const row = (await c.env.DB.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ lane: Lane; repo: string }>())!;
+    const row = (await c.env.DB.prepare("SELECT lane, repo, (SELECT kind FROM projects WHERE id = jobs.project_id) AS kind FROM jobs WHERE id = ?")
+      .bind(c.params[0]).first<{ lane: Lane; repo: string; kind: string | null }>())!;
+    if (row.kind === "workspace") throw badBody("a workspace job has no repo");
     if (given !== null && row.repo && row.repo.toLowerCase() !== given.toLowerCase()) throw badState("the job's main repo is set; name other repos in related_repos");
     if (!row.repo) repo = given;
     const main = repo ?? row.repo;
