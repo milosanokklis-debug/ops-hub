@@ -109,6 +109,14 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     expect((await deviceCall(d, "POST", "/connections", { source: "moon", connections: [] })).status).toBe(422);
   });
 
+  it("refuses a personal_agent name that is not canvas:<label> or email:<label>", async () => {
+    const d = await makeDevice("personal");
+    const pa = (name: string) => ({ name, kind: "personal_agent", state: "connected", checked_at: at });
+    for (const bad of ["personal", "canvas:", "slides:x", "canvas:x; rm -rf ~", "email:a b"])
+      expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [pa(bad)] })).status, bad).toBe(422);
+    expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [pa("canvas:uni_2"), pa("email:School-1")] })).status).toBe(200);
+  });
+
   it("stores account scrubbed", async () => {
     const d = await makeDevice("work");
     const tok = "ghp_" + "abc123DEF456ghi789";
