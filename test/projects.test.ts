@@ -531,6 +531,37 @@ describe("v3.75 workspace projects", () => {
     expect(claimed).toContain(a.id);
   });
 
+  it("the Qualifier cannot give a workspace job a repo (422), and approve refuses a workspace job with a repo", async () => {
+    const ws = (await (await personCall("POST", "/projects", body({ lane: "hub", kind: "workspace", repos: undefined }))).json()) as Project;
+    const job = async () => (await (await personCall("POST", `/projects/${ws.id}/jobs`, { title: "Q", prompt: "Find", idempotency_key: `wq-${crypto.randomUUID()}` })).json()) as Job;
+    const d = await makeDevice("hub");
+    const claim = async (id: string) => {
+      await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE lane = 'hub' AND state = 'qualifying' AND id <> ?").bind(id).run();
+      await env.DB.prepare("UPDATE jobs SET state = 'qualifying', flow = 'v3', claimed_by = NULL WHERE id = ?").bind(id).run();
+      expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    };
+    const q = { handoff: "# H", brief: "B", agent: "local-builder", tier: "sonnet", mode: "light", reasoning: "R" };
+    const a = await job();
+    await claim(a.id);
+    for (const over of [{ repo: "milosanokklis-debug/ops-hub" }, { repo: "milosanokklis-debug/ops-hub", related_repos: ["milosanokklis-debug/ops-controller"] }]) {
+      const r = await deviceCall(d, "POST", `/queue/${a.id}/qualify`, { ...q, ...over });
+      expect(r.status).toBe(422);
+      expect(await r.text()).toContain("a workspace job has no repo");
+    }
+    expect(((await (await personCall("GET", `/jobs/${a.id}`)).json()) as Job).repo).toBeNull();
+    const ok = await deviceCall(d, "POST", `/queue/${a.id}/qualify`, q);
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect(((await ok.json()) as Job).repo).toBeNull();
+
+    for (const agent of ["local-builder", "ops-builder"]) {
+      const b = await job();
+      await env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', agent = ?, tier = 'sonnet', mode = 'light', handoff = 'h', repo = 'milosanokklis-debug/ops-hub' WHERE id = ?").bind(agent, b.id).run();
+      const r = await personCall("POST", `/jobs/${b.id}/approve`, {});
+      expect(r.status).toBe(409);
+      expect(await r.text()).toContain("a workspace job runs on local-builder with no repo");
+    }
+  });
+
   it("a console turn on a workspace creates repo-less jobs; a repo is 422", async () => {
     const w = await makeDevice("work");
     const ws = (await (await personCall("POST", "/projects", body({ kind: "workspace", repos: [] }))).json()) as Project;
