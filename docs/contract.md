@@ -2250,7 +2250,9 @@ the PC saves the session as before.
   and an older hub never sets `verify_requested_at`, so the controller's manager never starts a verify run there. An
   AUTO project already active with every section finished when this ships is held at its next loop run and goes
   through the verify run once.
-- **D1 reads per day.** The loop reads one more column of the rows it already reads. The finish route runs at most a
-  few times per project (manager verify runs), each a few indexed reads on the project's sections and jobs.
+- **D1 reads per day.** The loop reads one more column of the rows it already reads. The finish route succeeds once per AUTO
+  project and opsctl refuses it on a red verify: budgeted at 3 runs a day, `max_rows_read` 90 (measured 70 rows on a
+  3-section project with 4 jobs, mostly `full()`'s reply), about 270 rows a day. Its guard's subqueries are indexed
+  searches for the one project (jobs by primary key, `jobs_project`), allowed as `correlated:jobs`.
 - **Client 0.34.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
   and `verified_at`.

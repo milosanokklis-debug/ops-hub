@@ -406,6 +406,13 @@
       "runs_per_day": 20,
       "max_rows_read": 40,
       "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows of its own; measured 8 in the full budget run, after the POST /d/v1/updates entry stored one), about 800 rows a day."
+    },
+    {
+      "name": "POST /d/v1/projects/seed-auto/finish",
+      "runs_per_day": 3,
+      "max_rows_read": 90,
+      "allow_scan": ["correlated:jobs"],
+      "note": "v3.76: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 3); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 270 rows a day."
     }
   ]
 }
