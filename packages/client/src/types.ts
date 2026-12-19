@@ -440,7 +440,11 @@ export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | 
 /** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
 /** v3.75: a busy project console (owner waiting or a turn held) is listed too, with its `project_id` (null on lane terminals). */
 export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[] }
-export interface ConsoleClaim { turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
+export interface ConsoleClaim {
+  turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[];
+  /** v3.75: the project of a project console (null on lane terminals); absent from an older hub. */
+  project_id?: string | null; project_title?: string | null;
+}
 /** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
 export interface ConsoleMessageInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; role?: "console" | "system"; id?: string }
 export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; stop: boolean }

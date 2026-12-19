@@ -2209,7 +2209,8 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   archives}?terminal=n` serve it unchanged. Lane terminal reads and the 3-terminal cap (`GET, POST
   /consoles/:lane/terminals`) leave project consoles out; `POST /consoles/:lane/terminals/:n/close` on one is 409
   `project_console`. Every view of a console carries `project_id` (null on lane terminals).
-- **Pending.** `GET /console/pending` `terminals[]` entries carry `project_id`. A project console is listed only while
+- **Pending and claim.** `GET /console/pending` `terminals[]` entries carry `project_id`; `POST /console/claim`
+  answers `project_id` and `project_title` too (null on lane terminals). A project console is listed only while
   it is busy (an owner message waiting or a turn held), so an idle one costs no rows. It never gets event messages or
   event turns: hub events stay on terminal 1.
 - **Scoped turns.** A turn on a project console acts as `console:<lane>` (the owner's go, as on the lane console) on

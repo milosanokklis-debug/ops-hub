@@ -110,7 +110,12 @@ async function claim(c: Ctx): Promise<Response> {
   const got = (upd.results as { session_id: string | null }[])[0];
   // Lost a race with another claim or a stop: nothing was handed out.
   if (!got) return new Response(null, { status: 204 });
-  return json({ turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
+  // v3.75: a project console's claim names its project, so a restarted listener runs the right agent.
+  const project = cur.project_id ? await db.prepare("SELECT title FROM projects WHERE id = ?").bind(cur.project_id).first<{ title: string }>() : null;
+  return json({
+    turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage),
+    project_id: cur.project_id, project_title: project?.title ?? null,
+  });
 }
 
 async function append(c: Ctx): Promise<Response> {
