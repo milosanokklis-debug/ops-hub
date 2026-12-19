@@ -23,6 +23,10 @@ EMAIL_FROM = "hub@milovonklis.cc"
 # ACCESS_AUD` (docs/deploy.md). A secret survives deploys from this file; a var here would overwrite it.
 # Optional owner-forwarding secrets (contract v3.29, docs/deploy.md): OWNER_FORWARD_CLIENT_IDS, OWNER_FORWARD_AUD,
 # OWNER_EMAILS. With any unset, a service token's X-Owner-Access-Jwt is ignored.
+# The owner's own site (contract v3.70): its Access client id, not a secret. Its calls that carry X-Owner-Access-Jwt
+# record the owner even when forwarding is unset or the JWT does not verify. A new site client id goes here and in
+# ops-controller's OWNER_SITE_CLIENTS (or the conf key owner_site_clients).
+OWNER_SITE_CLIENT_IDS = "45b0373162fb2babb8ee6c21711538cb.access"
 
 [[d1_databases]]
 binding = "DB"
