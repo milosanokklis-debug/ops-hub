@@ -148,3 +148,53 @@ describe("connections read, re-test and HELPMEE (v3.66)", () => {
     expect(await active(d)).toMatchObject({ kind: "update", state: "pending" });
   });
 });
+
+describe("connections per account and personal agents (v3.71)", () => {
+  let d: TestDevice;
+  let pc: TestDevice;
+  type AccRow = Row & { account: string | null; source: string };
+  beforeAll(async () => {
+    d = await makeDevice("personal");
+    pc = await makeDevice("personal");
+    await report(d, [
+      { name: "claude-login", kind: "claude_login", state: "connected", detail: "a@x", account: "a@x" },
+      { name: "github:l1", kind: "github", state: "connected", detail: "l1", account: "l1" },
+    ]);
+    await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [
+      { name: "email:uni", kind: "personal_agent", state: "expired", account: "u@y", checked_at: at },
+      { name: "canvas:school", kind: "personal_agent", state: "expired", account: "school", checked_at: at },
+    ] });
+    await deviceCall(pc, "POST", "/connections", { source: "ops-pc", connections: [{ name: "canvas:default", kind: "personal_agent", state: "connected", account: "default", checked_at: at }] });
+  });
+
+  it("GET returns each row with its own account and source, ordered by account, with a fix per kind", async () => {
+    const rows = ((await (await personCall("GET", "/connections?lane=personal")).json()) as AccRow[]).filter((r) => r.device_id === d.id);
+    expect(rows.map((r) => [r.account, r.name, r.source])).toEqual([
+      ["a@x", "claude-login", "opsctl"],
+      ["l1", "github:l1", "opsctl"],
+      ["school", "canvas:school", "ops-pc"],
+      ["u@y", "email:uni", "ops-pc"],
+    ]);
+    const fix = (n: string) => rows.find((r) => r.name === n)!.fix.text;
+    expect(fix("email:uni")).toContain("ops-pc email login uni");
+    expect(fix("email:uni")).toContain("u@y");
+    expect(fix("canvas:school")).toContain("ops-pc canvas login school");
+    expect(fix("claude-login")).toContain("a@x");
+    expect(fix("github:l1")).toContain("l1");
+    expect(JSON.stringify(rows)).not.toMatch(/token|ghp_|sk-ant/i);
+  });
+
+  it("re-test skips a device with only ops-pc rows and creates no command for it", async () => {
+    const res = (await (await personCall("POST", "/connections/test", { lane: "personal", device: pc.id })).json()) as unknown;
+    expect(res).toEqual({ queued: [], skipped: [{ device: pc.id, reason: "personal agents: run ops-pc connections --report" }] });
+    expect(await active(pc)).toBeNull();
+    expect(await (await personCall("POST", "/connections/test", { lane: "personal", device: d.id })).json()).toEqual({ queued: [d.id], skipped: [] });
+  });
+
+  it("HELPMEE on a personal agent queues one warning with its fix", async () => {
+    expect((await personCall("POST", `/connections/${d.id}/email%3Auni/helpmee`, {})).status).toBe(200);
+    const n = await env.DB.prepare("SELECT body FROM notifications WHERE dedupe_key LIKE ?").bind(`connection:${d.id}:email:uni:%`).all<{ body: string }>();
+    expect(n.results).toHaveLength(1);
+    expect(n.results[0].body).toContain("ops-pc email login uni");
+  });
+});
