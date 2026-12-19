@@ -2216,7 +2216,9 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   event turns: hub events stay on terminal 1.
 - **Scoped turns.** A turn on a project console acts as `console:<lane>` (the owner's go, as on the lane console) on
   its own project only. Every `/console/jobs/:id/...` route (and its questions) on a job of another project, or of no
-  project, is 403 `wrong_project`; so are `/console/projects/:id/schedules...` on another project. `POST
+  project, is 403 `wrong_project`; so are `/console/projects/:id/schedules...` on another project, `POST
+  /console/projects` and `POST /admin/auditors/:a/test`. `GET /console/jobs` and `GET /console/projects` list only its
+  project's jobs and its project. `POST
   /console/jobs` in such a turn stores `project_id` and `project_role` `change`. `GET /console/project` answers the
   turn's project as `GET /projects/:id` does, with its last 50 `changes` and its `schedules`;
   `POST /console/project/changes` `{text}` (at most 4000) logs a `note` by `console:<lane>` (201, the project). A lane

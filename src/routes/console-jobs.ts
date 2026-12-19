@@ -27,7 +27,7 @@ export async function asConsole(c: Ctx): Promise<Ctx> {
 }
 
 /** v3.75: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */
-function inProject(c: Ctx, projectId: string | null): void {
+export function inProject(c: Ctx, projectId: string | null): void {
   if (c.caller.projectId && projectId !== c.caller.projectId) throw new HttpError(403, "wrong_project", "this console acts only on its own project");
 }
 
@@ -39,6 +39,13 @@ const onJob = (h: Handler): Handler => async (c) => {
 };
 
 const anyJob = (h: Handler): Handler => async (c) => h(await asConsole(c));
+
+/** A console route that acts outside any project: a project console's turn is 403 wrong_project. */
+const laneOnly = (h: Handler): Handler => async (c) => {
+  const cc = await asConsole(c);
+  inProject(cc, null);
+  return h(cc);
+};
 
 /** A console route on project params[0], checked against a project console's project. */
 const onProject = (h: Handler): Handler => async (c) => {
@@ -78,7 +85,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "GET", pattern: /^\/console\/project$/, bases: ["device"], handler: anyJob(turnProject) },
   { method: "POST", pattern: /^\/console\/project\/changes$/, bases: ["device"], handler: anyJob(turnNote) },
   { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },
-  { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(createProject) },
+  { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: laneOnly(createProject) },
   { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(addSchedule) },
   { method: "GET", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(listSchedules) },
   { method: "PATCH", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: onProject(patchSchedule) },

@@ -150,8 +150,8 @@ export async function listProjects(c: Ctx): Promise<Response> {
     `SELECT id, lane, kind, title, state, drive, doc_version, updated_at,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
-     FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
-  ).bind(lane, state).all<{ id: string; estimate: unknown }>();
+     FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) AND (?3 IS NULL OR id = ?3) ORDER BY updated_at DESC, id LIMIT 1000`,
+  ).bind(lane, state, c.caller.projectId ?? null).all<{ id: string; estimate: unknown }>();
   const ids = JSON.stringify(results.map((p) => p.id));
   const sections = await loadSections(db, results.map((p) => p.id));
   const { results: open } = await db.prepare(
