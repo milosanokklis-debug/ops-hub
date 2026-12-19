@@ -1,2 +1,4 @@
 # fake tokens in test fixture of job db741dd3 (scrub test); not secrets
 350e0baa3cc36ef0cfac42c181d7f14aae0c8e0b:test/connections-report.test.ts:generic-api-key:17
+# fake token in test fixture of job f7a7dadf (pc-agents validate test); not a secret
+66a3b5a0594b3bb6cbf50930965678da4bef6413:test/pc-agents-validate.test.ts:generic-api-key:41

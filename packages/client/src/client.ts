@@ -114,7 +114,7 @@ function taskCalls(send: Send) {
     // v3.18 (a device always reads its own lane; asking for the other lane is 403)
     /** Each PC's last 5-hour and 7-day usage windows. */
     getUsageWindows: (q?: { lane?: Lane }) => send<DeviceUsage[]>("GET", withQuery("/usage/windows", q)),
-    /** Agent runs, newest first; running only with `running: true`. */
+    /** Agent runs, newest first; running only with `running: true`; one agent's only with `agent` (v3.72). */
     listRuns: (q?: RunFilter) => send<AgentRun[]>("GET", withQuery("/runs", q && { ...q, running: q.running === undefined ? undefined : q.running ? 1 : 0 })),
     /** Token and cost totals by role, job and repo for runs that ended in the last 1 or 7 days. */
     runSummary: (q: { lane?: Lane; days: 1 | 7 } | { lane?: Lane; since: string }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
