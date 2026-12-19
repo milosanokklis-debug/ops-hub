@@ -344,7 +344,7 @@ describe("v3.48 dead jobs of an AUTO project are retried", () => {
   });
 });
 
-describe("v3.75 an AUTO project waits at the done gate", () => {
+describe("v3.76 an AUTO project waits at the done gate", () => {
   const verifyAt = async (id: string) =>
     (await env.DB.prepare("SELECT verify_requested_at FROM projects WHERE id = ?").bind(id).first<{ verify_requested_at: string | null }>())!.verify_requested_at;
 

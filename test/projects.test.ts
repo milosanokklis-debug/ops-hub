@@ -495,7 +495,7 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
   });
 });
 
-describe("v3.75 POST /projects/:id/finish", () => {
+describe("v3.76 POST /projects/:id/finish", () => {
   const autoActive = async () => {
     const p = await newProject();
     expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);

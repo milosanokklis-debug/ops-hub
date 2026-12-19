@@ -141,7 +141,7 @@ function taskCalls(send: Send) {
     /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.68: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
-    /** v3.75: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
+    /** v3.76: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
     finishProject: (id: string, proof: string) => send<Project>("POST", `/projects/${seg(id)}/finish`, { proof }),
   };
 }
@@ -304,6 +304,9 @@ export function personClient(o: PersonClientOptions) {
       send<PcAgentVersion>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/revert`, b),
     /** v3.73: one pending run request per device and agent; a second call returns the active one. */
     runPcAgent: (device: string, agent: PcAgentName) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/run`, {}),
+    /** v3.75: asks the PC to open the Canvas sign-in window for `label`; 409 `busy` while another Canvas request is active. */
+    canvasLogin: (device: string, label: string) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/canvas/login`, { label }),
+    pcAgentRequest: (id: string) => send<PcAgentRunRequest>("GET", `/pc-agents/requests/${seg(id)}`),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),

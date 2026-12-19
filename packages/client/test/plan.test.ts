@@ -58,6 +58,6 @@ describe("v3.25 drive, chat and merge permission calls", () => {
 
   it("AC-4.3 the client package is version 0.33.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.33.0");
+    expect(pkg.version).toBe("0.34.0");
   });
 });

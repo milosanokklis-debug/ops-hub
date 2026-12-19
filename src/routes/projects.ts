@@ -405,14 +405,14 @@ async function createJob(c: Ctx): Promise<Response> {
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
-/** v3.75: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on `projects`). */
+/** v3.76: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on `projects`). */
 const FINISHABLE = `state = 'active' AND drive = 'auto'
   AND EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id)
   AND NOT EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id AND s.skipped_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = s.job_id AND j.state = 'done'))
   AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.project_id = projects.id AND j.project_role IS NOT 'plan' AND j.state NOT IN ('done', 'failed', 'dead'))`;
 
-/** v3.75 POST /projects/:id/finish: the manager's final verification passed; the AUTO project goes done with its proof logged. */
+/** v3.76 POST /projects/:id/finish: the manager's final verification passed; the AUTO project goes done with its proof logged. */
 async function finish(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["proof"]);

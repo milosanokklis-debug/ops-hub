@@ -75,7 +75,7 @@ describe("v3.39 start sections", () => {
   });
 });
 
-describe("v3.75 the done gate", () => {
+describe("v3.76 the done gate", () => {
   it("step 2: finishProject POSTs the proof to /projects/:id/finish; Project carries verify_requested_at and verified_at", async () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch();
