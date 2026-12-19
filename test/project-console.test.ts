@@ -24,7 +24,7 @@ describe("project console terminals (v3.75)", () => {
     expect(b.status).toBe(200);
     const again = (await b.json()) as View;
     expect(again.terminal).toBe(first.terminal);
-    expect(first).toMatchObject({ lane: "hub", terminal: 4, project_id: p.id, name: "A project with a rather long title that g" });
+    expect(first).toMatchObject({ lane: "hub", terminal: 4, project_id: p.id, name: "A project with a rather long title that " });
     expect(((await (await personCall("GET", `/projects/${p.id}/console`)).json()) as View).terminal).toBe(4);
 
     const list = (await (await personCall("GET", "/consoles/hub/terminals")).json()) as View[];
