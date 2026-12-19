@@ -135,7 +135,7 @@ async function openTerminal(c: Ctx): Promise<Response> {
   const at = iso(c.now);
   const row = await db.prepare(
     `INSERT INTO consoles (lane, terminal, name, opened_at, updated_at)
-     SELECT lane, MAX(terminal) + 1, ?, ?, ? FROM consoles WHERE lane = ? GROUP BY lane HAVING SUM(closed_at IS NULL) < ?
+     SELECT lane, MAX(terminal) + 1, ?, ?, ? FROM consoles WHERE lane = ? GROUP BY lane HAVING SUM(closed_at IS NULL AND project_id IS NULL) < ?
      RETURNING terminal`,
   ).bind(name, at, at, lane, MAX_TERMINALS).first<{ terminal: number }>();
   if (!row) throw new HttpError(409, "terminal_cap", `a lane has at most ${MAX_TERMINALS} open terminals`);
@@ -164,6 +164,7 @@ async function closeTerminal(c: Ctx): Promise<Response> {
   if (terminal === 1) throw bad("terminal 1 cannot be closed");
   const db = c.env.DB;
   const cur = await loadConsole(db, lane, terminal);
+  if (cur.project_id) throw new HttpError(409, "project_console", "a project's console closes only with its project");
   if (held(cur, c.now)) throw new HttpError(409, "turn_running", "a turn is running in this terminal: stop it first");
   const at = iso(c.now);
   // The close only lands while the terminal is open and no turn is held; the archive follows only a close that landed.

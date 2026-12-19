@@ -13,6 +13,7 @@ import { estimateBody } from "./jobs/queue";
 import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
+import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
 const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
@@ -500,6 +501,25 @@ export async function stopSchedule(c: Ctx): Promise<Response> {
   return json(await scheduleOf(c, p, s.id));
 }
 
+/** GET /projects/:id/console (v3.75): the project console's view; 404 no_console when it has none. */
+async function getConsole(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const p = await head(c, c.params[0]);
+  const r = await projectConsoleStmt(c.env.DB, p.id).first<ConsoleRow & { last_seq: number }>();
+  if (!r) throw new HttpError(404, "no_console", "this project has no console yet");
+  return json(view(r, c.now, r.last_seq));
+}
+
+/** POST /projects/:id/console (v3.75): opens the project console once; 201 when new, 200 with the open one. */
+async function openConsole(c: Ctx): Promise<Response> {
+  onlyKeys(jsonBody(c), []);
+  const p = await head(c, c.params[0]);
+  const db = c.env.DB;
+  const [ins, sel] = await db.batch([openProjectConsole(db, p.lane, p.id, p.title, iso(c.now)), projectConsoleStmt(db, p.id)]);
+  const r = (sel.results as (ConsoleRow & { last_seq: number })[])[0];
+  return json(view(r, c.now, r.last_seq), ins.results.length ? 201 : 200);
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));
@@ -510,6 +530,8 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/project$/, bases: ["device", "person"], handler: proposeProject },
   { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: listProjects },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
+  { method: "GET", pattern: /^\/projects\/([^/]+)\/console$/, bases: ["person"], handler: getConsole },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/console$/, bases: ["person"], handler: openConsole },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/state$/, bases: ["device", "person"], handler: setState },

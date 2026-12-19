@@ -16,7 +16,7 @@ export const BATCH_MS = 15 * 60_000;
 export const MAX_TERMINALS = 3;
 
 export interface ConsoleRow {
-  lane: Lane; terminal: number; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
+  lane: Lane; terminal: number; project_id: string | null; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
   consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
@@ -45,10 +45,25 @@ export async function loadConsoleWithSeq(db: D1Database, lane: string, terminal:
   return consoleRow((await consoleStmt(db, lane, terminal, true).all<ConsoleRow & { last_seq: number }>()).results, terminal);
 }
 
-/** Every open terminal of the lane with its last seq, terminal 1 first. */
+/** Every open lane terminal (project consoles left out) with its last seq, terminal 1 first. */
 export const openTerminals = async (db: D1Database, lane: string) =>
-  (await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal`)
+  (await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND closed_at IS NULL AND project_id IS NULL ORDER BY terminal`)
     .bind(lane).all<ConsoleRow & { last_seq: number }>()).results;
+
+/** v3.75: the read of a project's open console row with its last seq. */
+export const projectConsoleStmt = (db: D1Database, projectId: string) =>
+  db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE project_id = ? AND closed_at IS NULL`).bind(projectId);
+
+/**
+ * v3.75: opens a project's console on the lane's next terminal number (above every one, closed ones too), named after
+ * the project; nothing when the project has one. `guard` (SQL, binds `gb`) must hold too.
+ */
+export const openProjectConsole = (db: D1Database, lane: string, projectId: string, title: string, at: string, guard = "1", gb: unknown[] = []) =>
+  db.prepare(
+    `INSERT INTO consoles (lane, terminal, project_id, name, opened_at, updated_at)
+     SELECT ?, t, ?, ?, ?, ? FROM (SELECT COALESCE(MAX(terminal), 0) + 1 AS t FROM consoles WHERE lane = ?) WHERE ${guard}
+     ON CONFLICT (project_id) WHERE project_id IS NOT NULL DO NOTHING RETURNING terminal`,
+  ).bind(lane, projectId, title.slice(0, 40), at, at, lane, ...gb);
 
 /** The ?terminal query param: 1 when absent. */
 export const terminalParam = (q: Record<string, string>) => seqParam(q.terminal, "terminal", 1, 1_000_000) ?? 1;
@@ -81,6 +96,7 @@ export function view(r: ConsoleRow, now: number, lastSeq: number) {
   return {
     lane: r.lane,
     terminal: r.terminal,
+    project_id: r.project_id,
     name: r.name ?? `Terminal ${r.terminal}`,
     state: stateOf(r, now),
     session_id: r.session_id,
