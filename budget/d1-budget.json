@@ -175,6 +175,12 @@
       "note": "v3.73: ops-pc-sync.timer every minute on the one ops-pc device (the personal PC: the timer feeds file personal-lane tasks; a second device doubles this). One primary-key seek per agent (3) and the claim UPDATE through the (state, created_at) index, which reads only pending requests (at most 3). Each feed run also reads its own agent (?agent=, 1 row, a few runs a day)."
     },
     {
+      "name": "POST /d/v1/pc-agents/status",
+      "runs_per_day": 60,
+      "max_rows_read": 3,
+      "note": "v3.73: ops-pc sync on the one ops-pc device posts its timers' state every 30 minutes (48 a day) and after each applied change (a few a day). One primary-key UPDATE of pc_agent_status per agent (3)."
+    },
+    {
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,

@@ -2189,5 +2189,6 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
 - **Order.** Hub before devices: a hub before v3.73 answers 404 to sync, and the PC then keeps today's behaviour.
 - **D1 reads per day.** `GET /d/v1/pc-agents/sync` 1440 a day on the one ops-pc device, at most 6 rows (3 primary-key
   seeks, pending requests by index); `GET /v1/pc-agents` about 120 a day (page open, 60 s poll while visible), about
-  23 rows; loop `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
+  23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
+  `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
