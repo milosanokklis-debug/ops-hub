@@ -2226,7 +2226,8 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   created", and opens its console in the same batch. `GET /projects` and `GET /projects/:id` carry `kind`. `POST
   /projects/:id/jobs` on a workspace with `repo` or `related_repos` is 422 and stores `project_role` `change`; so is a
   repo on `POST /console/jobs` in a workspace's console turn. `POST /jobs/:id/approve` skips 409 `no_repo` only for a
-  job of a workspace whose agent is local-builder; every other job without a repo is still 409 `no_repo`. Hub-lane
+  job of a workspace whose agent is local-builder, and the `stage: approved` claim hands such a job out; every other
+  job without a repo is still 409 `no_repo` and never claimed. The projects loop does not auto-approve it. Hub-lane
   rules hold: a coding project's repos still pass `hub_repos`.
 - **Order.** Hub first (migration 0049), then opsctl (the `project-console` agent) and the site. Both treat a 404 on
   the new routes as "no project console". An older listener runs a busy project console's turns as a lane terminal;
