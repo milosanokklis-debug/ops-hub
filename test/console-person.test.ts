@@ -193,3 +193,66 @@ describe("console terminals (v3.59)", () => {
     expect((await (await open("hub")).json())).toMatchObject({ terminal: 3 });
   });
 });
+
+describe("person routes make one D1 call", () => {
+  /** The console statements a request prepares, and how many of them ran in a batch (the usage and change-stamp writes run apart, after the response). */
+  async function d1Calls(run: () => Promise<Response>) {
+    const prepare = vi.spyOn(env.DB, "prepare");
+    const batch = vi.spyOn(env.DB, "batch");
+    const res = await run();
+    const prepared = prepare.mock.calls.filter((c) => /console/.test(String(c[0]))).length;
+    const batched = batch.mock.calls.reduce((n, c) => n + c[0].length, 0);
+    const batches = batch.mock.calls.length;
+    prepare.mockRestore();
+    batch.mockRestore();
+    return { res, batches, alone: prepared - batched };
+  }
+  const open2 = () => personCall("POST", "/consoles/work/terminals", {});
+  const close2 = () => personCall("POST", "/consoles/work/terminals/2/close", {});
+  const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+
+  it("a messages poll is one batch; a closed terminal is still 404", async () => {
+    await post("work", "hello");
+    const ok = await d1Calls(() => personCall("GET", "/consoles/work/messages?after=0"));
+    expect(ok.res.status).toBe(200);
+    expect((await ok.res.json() as Message[]).length).toBeGreaterThan(0);
+    expect(ok).toMatchObject({ batches: 1, alone: 0 });
+    await open2();
+    await close2();
+    const closed = await d1Calls(() => personCall("GET", "/consoles/work/messages?terminal=2"));
+    expect(closed.res.status).toBe(404);
+  });
+
+  it("reset is one guarded batch; on a closed terminal it writes nothing", async () => {
+    await open2();
+    await post("work", "one");
+    await personCall("POST", "/consoles/work/messages?terminal=2", { text: "two" });
+    await env.DB.prepare("UPDATE consoles SET session_id = 's2' WHERE lane = 'work' AND terminal = 2").run();
+    const ok = await d1Calls(() => personCall("POST", "/consoles/work/reset?terminal=2", {}));
+    expect(ok.res.status).toBe(200);
+    expect(await ok.res.json()).toMatchObject({ terminal: 2, session_id: null });
+    expect(ok).toMatchObject({ batches: 1, alone: 0 });
+    expect(await count("SELECT COUNT(*) AS n FROM console_archives WHERE lane = 'work' AND terminal = 2 AND session_id = 's2'")).toBe(1);
+
+    await env.DB.prepare("UPDATE consoles SET session_id = 's3' WHERE lane = 'work' AND terminal = 2").run();
+    await close2();
+    const archives = await count("SELECT COUNT(*) AS n FROM console_archives WHERE lane = 'work' AND terminal = 2");
+    const msgs = await count("SELECT COUNT(*) AS n FROM console_messages WHERE lane = 'work' AND terminal = 2");
+    const before = await env.DB.prepare("SELECT resets, session_id FROM consoles WHERE lane = 'work' AND terminal = 2").first();
+    expect((await personCall("POST", "/consoles/work/reset?terminal=2", {})).status).toBe(404);
+    expect(await count("SELECT COUNT(*) AS n FROM console_archives WHERE lane = 'work' AND terminal = 2")).toBe(archives);
+    expect(await count("SELECT COUNT(*) AS n FROM console_messages WHERE lane = 'work' AND terminal = 2")).toBe(msgs);
+    expect(await env.DB.prepare("SELECT resets, session_id FROM consoles WHERE lane = 'work' AND terminal = 2").first()).toEqual(before);
+  });
+
+  it("rename is one guarded batch; a closed terminal keeps its name and answers 404", async () => {
+    await open2();
+    const ok = await d1Calls(() => personCall("POST", "/consoles/work/terminals/2", { name: "builds" }));
+    expect(ok.res.status).toBe(200);
+    expect(await ok.res.json()).toMatchObject({ terminal: 2, name: "builds" });
+    expect(ok).toMatchObject({ batches: 1, alone: 0 });
+    await close2();
+    expect((await personCall("POST", "/consoles/work/terminals/2", { name: "late" })).status).toBe(404);
+    expect(await env.DB.prepare("SELECT name FROM consoles WHERE lane = 'work' AND terminal = 2").first()).toEqual({ name: "builds" });
+  });
+});
