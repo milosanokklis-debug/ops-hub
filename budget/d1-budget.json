@@ -196,19 +196,19 @@
       "name": "POST /d/v1/jobs/job-100/proofs",
       "runs_per_day": 1500,
       "max_rows_read": 10,
-      "note": "v3.76: a Builder records about 30 proofs a job, about 50 jobs a day. The job head by primary key (with the device's auth reads), the insert's guard on the job's proof_count (primary key, no count of proofs) and the job's proof_count and last_activity_at by primary key."
+      "note": "v3.77: a Builder records about 30 proofs a job, about 50 jobs a day. The job head by primary key (with the device's auth reads), the insert's guard on the job's proof_count (primary key, no count of proofs) and the job's proof_count and last_activity_at by primary key."
     },
     {
       "name": "GET /d/v1/jobs/job-100/proofs",
       "runs_per_day": 400,
       "max_rows_read": 301,
-      "note": "v3.76: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
+      "note": "v3.77: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "GET /v1/jobs/job-100/proofs",
       "runs_per_day": 1100,
       "max_rows_read": 301,
-      "note": "v3.76: the planner's job page, once on open and again only when the job's last_activity_at changes, never while the tab is hidden (about 20 a job a day). The job head and at most 300 proofs through job_proofs_job."
+      "note": "v3.77: the planner's job page, once on open and again only when the job's last_activity_at changes, never while the tab is hidden (about 20 a job a day). The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "POST /d/v1/heartbeat",
@@ -381,6 +381,18 @@
       "runs_per_day": 13000,
       "max_rows_read": 4,
       "note": "v3.59: 3 listeners, each about 1440 idle polls (60 s) plus about 3000 fast polls (2 s for FAST_FOR 300 s after each of about 20 starts or turns a day). One read per poll for every open terminal of the lane: up to 3 console rows (MAX_TERMINALS) plus one (measured 2 with terminal 1 only). v3.59: console pending + pane polls budgeted (+~65k rows/day, ~26k from terminals); ci_headroom 0.61 -> 0.62 approved by BigBossSteven (hub job ca39515f, question 71b74edd); projection ~3.07M of the 5M D1 limit."
+    },
+    {
+      "name": "GET /d/v1/console/pending (busy project consoles)",
+      "runs_per_day": 300,
+      "max_rows_read": 2,
+      "note": "v3.76: the extra row of a busy project console, counted as 300 more pending reads of 2 rows (600 rows a day). A project console is listed (partial index consoles_project_busy) only while an owner message waits or a turn is held: the fast polls around a few owner-message turns a day (about 150 polls each). Idle project consoles read no rows (lane terminals use consoles_lane_open)."
+    },
+    {
+      "name": "GET /v1/projects/{id}/console",
+      "runs_per_day": 50,
+      "max_rows_read": 2,
+      "note": "v3.76: once per project page open in the planner (not polled): the project by primary key and its console row by the unique consoles_project index."
     },
     {
       "name": "GET /v1/consoles/work/messages?after=0",

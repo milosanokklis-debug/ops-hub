@@ -1,5 +1,5 @@
 /**
- * Contract v3.76: job proofs. A Builder records the evidence of each handoff step (a command, its exit code, the
+ * Contract v3.77: job proofs. A Builder records the evidence of each handoff step (a command, its exit code, the
  * output tail, the sha, a link); opsctl decides what blocks a merge. The hub stores capped records.
  */
 import { iso } from "../../time";

@@ -52,18 +52,18 @@ export async function list(c: Ctx): Promise<Response> {
   // v3.46: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
   const updatedSince = q.updated_since === undefined ? null : isoTime(q.updated_since, "updated_since");
   const changed = updatedSince === null ? "" : `
-         AND id IN (SELECT id FROM jobs WHERE updated_at >= ?7
-           UNION ALL SELECT job_id FROM questions WHERE asked_at >= ?7 OR answered_at >= ?7
-           UNION ALL SELECT job_id FROM job_flags WHERE set_at >= ?7 OR cleared_at >= ?7
-           UNION ALL SELECT job_id FROM job_progress WHERE at >= ?7)`;
+         AND id IN (SELECT id FROM jobs WHERE updated_at >= ?8
+           UNION ALL SELECT job_id FROM questions WHERE asked_at >= ?8 OR answered_at >= ?8
+           UNION ALL SELECT job_id FROM job_flags WHERE set_at >= ?8 OR cleared_at >= ?8
+           UNION ALL SELECT job_id FROM job_progress WHERE at >= ?8)`;
   const { results } = await c.env.DB
     .prepare(
       `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}${held}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
-         AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5))${changed}
+         AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5)) AND (?7 IS NULL OR project_id = ?7)${changed}
        ORDER BY created_at, id LIMIT ?6`,
     )
-    .bind(c.caller.lane, state, flag, cAt, cId, take, ...(updatedSince === null ? [] : [updatedSince]))
+    .bind(c.caller.lane, state, flag, cAt, cId, take, c.caller.projectId ?? null, ...(updatedSince === null ? [] : [updatedSince]))
     .all<JobRow & { created_at: string }>();
   const more = paging && results.length > limit;
   const page = more ? results.slice(0, limit) : results;

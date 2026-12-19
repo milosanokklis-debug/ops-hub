@@ -76,7 +76,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
 | New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
-| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0050; client 0.34.0; see v3.76 | v3.76 |
+| GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
+| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0051; client 0.35.0; see v3.77 | v3.77 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2231,8 +2232,53 @@ the PC saves the session as before.
   /pc-agents/requests/:id` polled every 5 s by the planner only while its own sign-in is pending or claimed and the tab
   is visible (at most about 240 per sign-in), 1 row. `budget/d1-budget.json` lists them.
 - **Client** 0.33.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.
+## Contract v3.76: project consoles and workspaces
 
-## Contract v3.76: job proofs
+- **What.** A project console is a console terminal tied to one project (`consoles.project_id`, at most one per
+  project): a chat with a project-scoped Claude (opsctl's `project-console` agent) on the project's page. It reuses
+  the lane console's turns, claim, finish, archives and owner messages unchanged. v3.74 and v3.75 are taken by the
+  project jobs' `section_key` and by Canvas sign-in from the site.
+- **Owner routes (person).** `GET /projects/:id/console` answers the console view (`Console` plus `project_id`), 404
+  `no_console` before it is opened (404 `not_found` for an unknown project). `POST /projects/:id/console` `{}` opens it
+  on the lane's next terminal number (above every terminal, closed ones too), named the project's title cut to 40
+  characters: 201 when new, 200 with the open one. The person console routes `/consoles/:lane/{messages,stop,reset,
+  archives}?terminal=n` serve it unchanged. Lane terminal reads and the 3-terminal cap (`GET, POST
+  /consoles/:lane/terminals`) leave project consoles out; `POST /consoles/:lane/terminals/:n/close` on one is 409
+  `project_console`. Every view of a console carries `project_id` (null on lane terminals).
+- **Pending and claim.** `GET /console/pending` `terminals[]` entries carry `project_id`; `POST /console/claim`
+  answers `project_id` and `project_title` too (null on lane terminals). A project console is listed only while
+  it is busy (an owner message waiting or a turn held), so an idle one costs no rows. It never gets event messages or
+  event turns: hub events stay on terminal 1.
+- **Scoped turns.** A turn on a project console acts as `console:<lane>` (the owner's go, as on the lane console) on
+  its own project only. Every `/console/jobs/:id/...` route (and its questions) on a job of another project, or of no
+  project, is 403 `wrong_project`; so are `/console/projects/:id/schedules...` on another project, `POST
+  /console/projects` and `POST /admin/auditors/:a/test`. `GET /console/jobs` and `GET /console/projects` list only its
+  project's jobs and its project. `POST
+  /console/jobs` in such a turn stores `project_id` and `project_role` `change`. `GET /console/project` answers the
+  turn's project as `GET /projects/:id` does, with its last 50 `changes` and its `schedules`;
+  `POST /console/project/changes` `{text}` (at most 4000) logs a `note` by `console:<lane>` (201, the project). A lane
+  terminal's turn gets 409 `not_project_console` on both.
+- **Workspaces.** `POST /projects` and `POST /console/projects` take `kind`: `coding` (default) or `workspace`. A
+  workspace has `repos` `[]` (any repo is 422), is `active` at once with no planning job, logs `scope` "workspace
+  created", and opens its console in the same batch. `GET /projects` and `GET /projects/:id` carry `kind`. `POST
+  /projects/:id/jobs` on a workspace with `repo` or `related_repos` is 422 and stores `project_role` `change`; so is a
+  repo on `POST /console/jobs` in a workspace's console turn, and `POST /queue/:id/qualify` with `repo` or
+  `related_repos` on a workspace job (422 "a workspace job has no repo"). `POST /jobs/:id/approve` refuses a workspace
+  job with a repo or another agent (409 `bad_state`) and skips 409 `no_repo` only for a
+  job of a workspace whose agent is local-builder, and the `stage: approved` claim hands such a job out; every other
+  job without a repo is still 409 `no_repo` and never claimed. The projects loop does not auto-approve it. Hub-lane
+  rules hold: a coding project's repos still pass `hub_repos`.
+- **Order.** Hub first (migration 0050), then opsctl (the `project-console` agent) and the site. Both treat a 404 on
+  the new routes as "no project console". An older listener runs a busy project console's turns as a lane terminal;
+  the hub still scopes them to the project.
+- **D1 reads per day.** `GET /d/v1/console/pending` reads no row for an idle project console and one per busy one
+  (fast polls around a few project turns a day: about 600 rows). `GET /v1/projects/:id/console` one row per project
+  page open (about 50 a day). The console pane polls are the lane console's (one pane is visible at a time).
+  `budget/d1-budget.json` lists them.
+- **Client** 0.34.0: `getProjectConsole`, `openProjectConsole`, `ProjectInput.kind`, `Project.kind`,
+  `ProjectSummary.kind`, `Console.project_id`, and on a console turn `project()` and `projectNote(text)`.
+
+## Contract v3.77: job proofs
 
 A proof is a Builder's machine-checkable evidence for one handoff step: the command it ran, its exit code, the output
 tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) records them and holds the merge and
@@ -2260,4 +2306,4 @@ tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) 
   the listener's merge path (at most hourly per held job) and the planner's job page (on open and when
   `last_activity_at` changes, never while the tab is hidden): about 45k rows a day typically, 450k at worst.
   `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
-- **Client** 0.34.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
+- **Client** 0.35.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.

@@ -10,7 +10,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
-  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
+  ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -187,9 +187,9 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     /** v3.64: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
     putInfraReview: (id: string, r: InfraReviewInput) => send<Job>("PUT", `/jobs/${seg(id)}/infra-review`, r),
-    /** v3.76: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
+    /** v3.77: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
     addJobProof: (id: string, p: JobProofInput) => send<JobProof>("POST", `/jobs/${seg(id)}/proofs`, p),
-    /** v3.76: the job's proofs, oldest first. */
+    /** v3.77: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
@@ -248,6 +248,10 @@ export function deviceClient(o: DeviceClientOptions) {
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
+        /** v3.76, project console turns only (a lane terminal's turn is 409 not_project_console). */
+        project: () => t<ConsoleProject>("GET", "/console/project"),
+        /** v3.76: a note in the turn's project log, by console:<lane>. */
+        projectNote: (text: string) => t<Project>("POST", "/console/project/changes", { text }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
         archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
@@ -312,6 +316,10 @@ export function personClient(o: PersonClientOptions) {
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
+    /** v3.76: the project's console (404 no_console before it is opened). */
+    getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
+    /** v3.76: opens the project's console once; then returns the open one. */
+    openProjectConsole: (id: string) => send<Console>("POST", `/projects/${seg(id)}/console`, {}),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */
     setDrive: (id: string, drive: Drive) => send<Job>("POST", `/jobs/${seg(id)}/drive`, { drive }),
@@ -321,7 +329,7 @@ export function personClient(o: PersonClientOptions) {
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     /** v3.64: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
-    /** v3.76: the job's proofs, oldest first. */
+    /** v3.77: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     // v3.16 lane console (a person drives both lanes)
     // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.

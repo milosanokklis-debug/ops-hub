@@ -25,7 +25,7 @@ const add = (d: TestDevice, id: string, body: Record<string, unknown>) => device
 const list = async (id: string) => ((await (await personCall("GET", `/jobs/${id}/proofs`)).json()) as { proofs: Proof[] }).proofs;
 const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 
-describe("job proofs (v3.76)", () => {
+describe("job proofs (v3.77)", () => {
   it("a lane device posts a proof; GET returns it with the command and excerpt capped", async () => {
     const id = await job();
     const r = await add(work, id, {
