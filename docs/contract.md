@@ -75,6 +75,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
+| GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.33.0 (`finishProject`) | v3.75 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2195,3 +2196,26 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+
+## Contract v3.75: the AUTO project done gate
+
+- **Projects loop.** An active AUTO project whose sections are all done or skipped no longer goes `done`. The first
+  loop that sees it sets `verify_requested_at` and logs one `scope` change by `service:hub`: "all sections finished;
+  waiting for the manager's final verification". The project stays `active` until the finish route. A PLAN project
+  still goes `done` as before.
+- **POST /projects/:id/finish** `{proof}` (device or person; `proof` 1 to 4000 characters). Sets `state='done'` and
+  `verified_at`, logs a `scope` change `manager: verified: <proof>`, and answers the project. 409 `not_ready` unless the
+  project is `active` and AUTO, has sections, every section is done or skipped, and no non-plan job of the project is
+  open (state other than done, failed or dead). It does not need `verify_requested_at`.
+- **Fields.** `verify_requested_at` and `verified_at` (ISO time or null) on GET /projects/:id and on GET /projects
+  rows. Migration 0049.
+- **GET /projects/:id `jobs[]`** also carry `auto_retries` (the v3.48 count of the hub's retries of a dead AUTO job;
+  0 for others), so the controller keys a new death of the same job apart.
+- **Order.** Hub before devices. A device on an older hub gets 404 from finish (opsctl exits 1 with the hub error),
+  and an older hub never sets `verify_requested_at`, so the controller's manager never starts a verify run there. An
+  AUTO project already active with every section finished when this ships is held at its next loop run and goes
+  through the verify run once.
+- **D1 reads per day.** The loop reads one more column of the rows it already reads. The finish route runs at most a
+  few times per project (manager verify runs), each a few indexed reads on the project's sections and jobs.
+- **Client 0.33.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
+  and `verified_at`.

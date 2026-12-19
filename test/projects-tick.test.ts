@@ -343,3 +343,24 @@ describe("v3.48 dead jobs of an AUTO project are retried", () => {
     }
   });
 });
+
+describe("v3.75 an AUTO project waits at the done gate", () => {
+  const verifyAt = async (id: string) =>
+    (await env.DB.prepare("SELECT verify_requested_at FROM projects WHERE id = ?").bind(id).first<{ verify_requested_at: string | null }>())!.verify_requested_at;
+
+  it("step 1: an AUTO project whose last section completes stays active with verify_requested_at and one change; PLAN goes done", async () => {
+    const auto = await activeProject([sec("a")]);
+    expect((await personCall("POST", `/projects/${auto.id}/drive`, { drive: "auto" })).status).toBe(200);
+    const plan = await activeProject([sec("a")]);
+    await tick(t0);
+    for (const p of [auto, plan]) for (const j of await sectionJobs(p.id)) await setJob(j.id, "done");
+    await tick(t0 + TICK);
+    await tick(t0 + 2 * TICK);
+    const got = await getProject(auto.id);
+    expect(got.state).toBe("active");
+    expect(await verifyAt(auto.id)).toBe(new Date(t0 + TICK).toISOString());
+    expect(got.changes.filter((c) => c.text === "all sections finished; waiting for the manager's final verification")).toHaveLength(1);
+    expect((await getProject(plan.id)).state).toBe("done");
+    expect(await verifyAt(plan.id)).toBeNull();
+  });
+});

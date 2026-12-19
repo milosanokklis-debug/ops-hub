@@ -14,7 +14,7 @@ import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
+const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
@@ -27,7 +27,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -47,7 +47,7 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 async function full(db: D1Database, p: ProjectRow) {
   const sections = await loadSections(db, [p.id]);
   const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
+  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
   const { results: changes } = await db.prepare(
     "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
   ).bind(p.id).all();
@@ -134,7 +134,7 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    `SELECT id, lane, title, state, drive, doc_version, updated_at,
+    `SELECT id, lane, title, state, drive, doc_version, updated_at, verify_requested_at, verified_at,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
      FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
@@ -405,6 +405,24 @@ async function createJob(c: Ctx): Promise<Response> {
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
+/** v3.75: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on `projects`). */
+const FINISHABLE = `state = 'active' AND drive = 'auto'
+  AND EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id)
+  AND NOT EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id AND s.skipped_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = s.job_id AND j.state = 'done'))
+  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.project_id = projects.id AND j.project_role IS NOT 'plan' AND j.state NOT IN ('done', 'failed', 'dead'))`;
+
+/** v3.75 POST /projects/:id/finish: the manager's final verification passed; the AUTO project goes done with its proof logged. */
+async function finish(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["proof"]);
+  const proof = reqStr(b.proof, "proof", 4000);
+  const p = await head(c, c.params[0]);
+  if (!(await write(c, p.id, "state = 'done', verified_at = ?", [iso(c.now)], FINISHABLE, [], "project.state", { kind: "scope", text: `manager: verified: ${proof}` })))
+    throw new HttpError(409, "not_ready", "the project finishes only when it is active and AUTO, every section is done or skipped and no non-plan job is open");
+  return json(await full(c.env.DB, await head(c, p.id)));
+}
+
 /** POST /projects/:id/changes: appends to the change log (the phase 2 agents log Builder changes with it). */
 async function addChange(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -519,6 +537,7 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/jobs$/, bases: ["device", "person"], handler: createJob },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/changes$/, bases: ["device", "person"], handler: addChange },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/finish$/, bases: ["device", "person"], handler: finish },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: addSchedule },
   { method: "GET", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: listSchedules },
   { method: "PATCH", pattern: /^\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device", "person"], handler: patchSchedule },

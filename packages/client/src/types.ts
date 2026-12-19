@@ -469,11 +469,15 @@ export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_k
 export interface Project {
   id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
+  /** v3.75: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.75: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
-  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null })[];
+  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.75: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
@@ -483,6 +487,10 @@ export interface Project {
 }
 export interface ProjectSummary {
   id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  /** v3.75: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.75: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: { total: number } & Record<SectionState, number>;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;

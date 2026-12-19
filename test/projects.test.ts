@@ -494,3 +494,52 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
     expect((await post(p.id, "/jobs", { title: "PM new", prompt: "fix", idempotency_key: "pm:new:1" })).status).toBe(201);
   });
 });
+
+describe("v3.75 POST /projects/:id/finish", () => {
+  const autoActive = async () => {
+    const p = await newProject();
+    expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
+    await tick(Date.parse("2026-12-02T12:00:00.000Z"));
+    const [job] = (await getProject(p.id)).jobs.filter((j) => j.project_role === "section");
+    return { p, job };
+  };
+  const finish = (d: Awaited<ReturnType<typeof makeDevice>>, id: string, proof: unknown) => deviceCall(d, "POST", `/projects/${id}/finish`, { proof });
+
+  it("step 1: 409 not_ready with an open section; 200 once every section is done, with the proof in the log", async () => {
+    const d = await makeDevice("work");
+    const { p, job } = await autoActive();
+    const r = await finish(d, p.id, "all green");
+    expect(r.status).toBe(409);
+    expect(await errorOf(r)).toBe("not_ready");
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(job.id).run();
+    const ok = await finish(d, p.id, "all green: PR merged, CI success");
+    expect(ok.status).toBe(200);
+    const got = (await ok.json()) as Project & { verified_at: string | null; verify_requested_at: string | null };
+    expect(got.state).toBe("done");
+    expect(got.verified_at).not.toBeNull();
+    expect(got).toHaveProperty("verify_requested_at");
+    expect(got.changes.filter((c) => c.kind === "scope" && c.text === "manager: verified: all green: PR merged, CI success")).toHaveLength(1);
+    expect((got.jobs as { project_role: string; auto_retries?: number }[]).find((j) => j.project_role === "section")!.auto_retries).toBe(0);
+    const listed = ((await (await personCall("GET", "/projects")).json()) as { id: string; verified_at: string | null }[]).find((x) => x.id === p.id)!;
+    expect(listed.verified_at).toBe(got.verified_at);
+    expect((await finish(d, p.id, "again")).status).toBe(409);
+  });
+
+  it("step 1: 409 not_ready for a PLAN project, or while a change job is open; 422 for a missing or long proof", async () => {
+    const d = await makeDevice("work");
+    const { p, job } = await autoActive();
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(job.id).run();
+    expect(await errorOf(await finish(d, p.id, ""))).toBe("bad_body");
+    expect(await errorOf(await finish(d, p.id, "x".repeat(4001)))).toBe("bad_body");
+    const change = await personCall("POST", `/projects/${p.id}/jobs`, { title: "Fix", prompt: "p", idempotency_key: crypto.randomUUID() });
+    const cid = ((await change.json()) as { id: string }).id;
+    expect(await errorOf(await finish(d, p.id, "proof"))).toBe("not_ready");
+    await env.DB.prepare("UPDATE jobs SET state = 'dead' WHERE id = ?").bind(cid).run();
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "plan" })).status).toBe(200);
+    expect(await errorOf(await finish(d, p.id, "proof"))).toBe("not_ready");
+    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
+    expect((await finish(d, p.id, "proof")).status).toBe(200);
+  });
+});

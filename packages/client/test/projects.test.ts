@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
+import type { Project, ProjectSummary } from "../src/types.js";
 
 interface Seen { method: string; url: string; body: string }
 
@@ -71,5 +72,17 @@ describe("v3.39 start sections", () => {
     const { f, seen } = fakeFetch();
     await personClient({ baseUrl: BASE, fetch: f }).startSections("p1", ["a", "b"]);
     expect(seen.map(call)).toEqual([["POST /v1/projects/p1/sections/start", { keys: ["a", "b"] }]]);
+  });
+});
+
+describe("v3.75 the done gate", () => {
+  it("step 2: finishProject POSTs the proof to /projects/:id/finish; Project carries verify_requested_at and verified_at", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await c.finishProject("p 1", "all green");
+    expect(seen.map(call)).toEqual([["POST /d/v1/projects/p%201/finish", { proof: "all green" }]]);
+    const gate: Pick<Project, "verify_requested_at" | "verified_at"> & Pick<ProjectSummary, "verify_requested_at" | "verified_at"> = { verify_requested_at: null, verified_at: "2026-12-19T00:00:00.000Z" };
+    expect(gate.verified_at).toBe("2026-12-19T00:00:00.000Z");
   });
 });
