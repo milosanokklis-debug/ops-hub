@@ -49,10 +49,23 @@ describe("pc agent settings validation (step 1)", () => {
   it.each([
     ["ghp_abcdefghijklmnop"], ["sk-ant-123456"], ["xoxb-1234"], ["-----BEGIN PRIVATE KEY-----"],
     ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"], ["notes 0123456789abcdef0123456789abcdef0 end"],
+    ["refresh 1//0gLk3Rx-9aB_cD2eF-gH7iJ_kL8mN-oP9qR"], ["GOCSPX-Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9"],
+    ["github_pat_11ABCDEFG0abcdefghijkl"], ["glpat-abcdefghij1234567890"],
+    ["key q7Zk2+Lm9/Xw4Rt8Yp1Nv/6Hs3Jd0Fb5Gc/Ke7Wu2Ma=="], ["base64url Zk2-Lm9_Xw4Rt8Yp1Nv_6Hs3Jd0Fb5Gc-Ke7Wu2Ma"],
   ])("refuses the secret shape %s in context notes", (v) => {
     const e = refused("email", { ...EMAIL, context_notes: v });
     expect(e.field).toBe("settings.context_notes");
     expect(e.detail).not.toContain(v);
+  });
+
+  it("links and plain notes with mixed-case paths, ids and dates pass", () => {
+    const sch = {
+      criteria: "Junior, CS major; see https://example.org/Scholarships/2026-Undergrad-Awards-List and apply by 2027-03-01",
+      keywords: ["computer science"], sites_include: ["scholarships-2026-vermont-state-colleges.org"], sites_exclude: [], min_award_usd: 500,
+      context_notes: "Profile: https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit",
+      context_links: ["https://example.org/Scholarships/2026-Undergrad-Awards-List", "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd/edit"],
+    };
+    expect(validateAgentBody("scholarships", sch, { days: ["mon"], times: ["07:00"] }, false).settings).toEqual(sch);
   });
 
   it("refuses an hour past 23", () => {
