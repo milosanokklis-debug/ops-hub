@@ -91,6 +91,15 @@ describe("project-scoped console turns (v3.75)", () => {
     expect(rows.results).toEqual([{ title: "Daily check" }]);
   });
 
+  it("pending lists a project console only while it is busy (owner waiting or a turn), so idle ones read no rows", async () => {
+    const a = await newProject();
+    const { terminal } = (await (await personCall("POST", `/projects/${a.id}/console`, {})).json()) as View;
+    const listed = async () => ((await (await consoleCall(w, "GET", "/console/pending")).json()) as { terminals: { terminal: number }[] }).terminals.map((t) => t.terminal);
+    expect(await listed()).toEqual([1]);
+    await personCall("POST", `/consoles/work/messages?terminal=${terminal}`, { text: "go" });
+    expect(await listed()).toEqual([1, terminal]);
+  });
+
   it("GET /console/project reads the turn's project and POST /console/project/changes logs a note; a lane turn is 409", async () => {
     const a = await newProject();
     const { token } = await projectTurn(w, a.id);
