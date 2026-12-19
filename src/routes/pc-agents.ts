@@ -89,6 +89,36 @@ async function runNow(c: Ctx): Promise<Response> {
   return json(row);
 }
 
+/** The ops-qol-agents Canvas account label rule (`validLabel`). */
+const CANVAS_LABEL = /^[A-Za-z0-9_-]{1,32}$/;
+
+interface RequestRow { id: string; action: string; label: string | null; state: string; result: string | null }
+
+/** Queues a Canvas sign-in for one label; it shares the one active request per (device, canvas) with run now. */
+async function canvasLogin(c: Ctx): Promise<Response> {
+  ownerOnly(c);
+  const [device] = c.params;
+  const b = jsonBody(c);
+  onlyKeys(b, ["label"]);
+  if (typeof b.label !== "string" || !CANVAS_LABEL.test(b.label)) throw new HttpError(422, "bad_body", "label must be 1 to 32 of A-Z, a-z, 0-9, _ and -", "label");
+  const db = c.env.DB;
+  const seededRow = await db.prepare("SELECT 1 FROM pc_agent_settings WHERE device_id = ? AND agent = 'canvas' LIMIT 1").bind(device).first();
+  if (!seededRow) throw notFound("canvas is not set up on this device");
+  await db.prepare("INSERT OR IGNORE INTO pc_agent_run_requests (id, device_id, agent, action, label, state, created_by, created_at) VALUES (?, ?, 'canvas', 'login', ?, 'pending', ?, ?)")
+    .bind(crypto.randomUUID(), device, b.label, c.caller.actor, new Date(c.now).toISOString()).run();
+  const row = await db.prepare("SELECT * FROM pc_agent_run_requests WHERE device_id = ? AND agent = 'canvas' AND state IN ('pending', 'claimed')").bind(device).first<RequestRow>();
+  if (!row) throw new HttpError(409, "busy", "the active Canvas request just finished; try again");
+  if (row.action === "login" && row.label === b.label) return json(row);
+  return json({ error: "busy", detail: `a Canvas ${row.action} is active on this device`, id: row.id, action: row.action, label: row.label }, 409);
+}
+
+async function readRequest(c: Ctx): Promise<Response> {
+  ownerOnly(c);
+  const row = await c.env.DB.prepare("SELECT * FROM pc_agent_run_requests WHERE id = ?").bind(c.params[0]).first<RequestRow>();
+  if (!row) throw notFound("no such request");
+  return json({ ...row, result: row.result === null ? null : JSON.parse(row.result) });
+}
+
 interface ListRow extends VersionRow {
   device_name: string;
   applied_version: number | null; next_run_at: string | null; timer_state: string | null; reported_at: string | null;
@@ -142,7 +172,8 @@ export async function sweepPcAgentRuns(db: D1Database, nowMs: number): Promise<b
 const NEWEST = (n: number) => `SELECT * FROM (SELECT * FROM pc_agent_settings WHERE device_id = ?1 AND agent = ?${n} ORDER BY version DESC LIMIT 1)`;
 
 /** The current version of each agent (one primary-key seek each), then the pending run requests claimed in one UPDATE.
- * `?agent=` reads one agent and claims nothing (a feed reading its settings at run start). */
+ * `?agent=` reads one agent and claims nothing (a feed reading its settings at run start).
+ * Login requests go only to a sync that sends `?login=1`, so an older ops-pc never runs one as a timer run. */
 async function deviceSync(c: Ctx): Promise<Response> {
   const dev = c.caller.deviceId!;
   const one = c.url.searchParams.get("agent");
@@ -152,8 +183,8 @@ async function deviceSync(c: Ctx): Promise<Response> {
   // The (state, created_at) index: an idle sync reads no request rows.
   const claimed = one !== null ? [] : (await c.env.DB.prepare(
     `UPDATE pc_agent_run_requests SET state = 'claimed', claimed_at = ?1
-     WHERE device_id = ?2 AND state = 'pending' RETURNING *`,
-  ).bind(new Date(c.now).toISOString(), dev).all()).results;
+     WHERE device_id = ?2 AND state = 'pending' AND (action = 'run' OR ?3) RETURNING *`,
+  ).bind(new Date(c.now).toISOString(), dev, c.url.searchParams.get("login") === "1" ? 1 : 0).all()).results;
   return json({ agents: results.map(toVersion), run_requests: claimed });
 }
 
@@ -222,4 +253,6 @@ export const pcAgentRoutes: Route[] = [
   { method: "GET", pattern: /^\/pc-agents\/([^/]+)\/([^/]+)\/history$/, bases: [...BOTH], handler: history },
   { method: "POST", pattern: /^\/pc-agents\/([^/]+)\/([^/]+)\/revert$/, bases: [...BOTH], handler: revertAgent },
   { method: "POST", pattern: /^\/pc-agents\/([^/]+)\/([^/]+)\/run$/, bases: [...BOTH], handler: runNow },
+  { method: "POST", pattern: /^\/pc-agents\/([^/]+)\/canvas\/login$/, bases: [...BOTH], handler: canvasLogin },
+  { method: "GET", pattern: /^\/pc-agents\/requests\/([^/]+)$/, bases: [...BOTH], handler: readRequest },
 ];
