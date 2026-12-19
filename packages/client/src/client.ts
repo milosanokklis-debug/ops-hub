@@ -5,7 +5,7 @@ import type {
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
-  Changes, Command, CommandInput, Connection, ConnectionInput, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Changes, Command, CommandInput, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
@@ -202,9 +202,11 @@ export function deviceClient(o: DeviceClientOptions) {
     commandResult: (id: string, r: UpdateResult) => send<Command>("POST", `/commands/${seg(id)}/result`, r),
     /** v3.12: the result of a timer or manual run (command_id null). */
     postUpdate: (r: UpdateResult) => send<{ ok: true; received_at: string }>("POST", "/updates", r),
-    /** v3.66: replaces this device's connection set; with commandId it also closes that connections command. */
-    reportConnections: (connections: ConnectionInput[], commandId?: string) =>
-      send<{ ok: true; received_at: string; command_done: boolean }>("POST", "/connections", commandId ? { connections, command_id: commandId } : { connections }),
+    /** v3.66: replaces this device's connection set (v3.70: only the rows of `source`, default opsctl); with commandId it also closes that connections command. */
+    reportConnections: (connections: ConnectionInput[], commandId?: string, source?: ConnectionSource) =>
+      send<{ ok: true; received_at: string; command_done: boolean }>("POST", "/connections", {
+        connections, ...(commandId ? { command_id: commandId } : {}), ...(source ? { source } : {}),
+      }),
     // v3.16 lane console (the device's own lane)
     /** Cheap poll (about every 2 s): whether a claim would get work now, and whether to stop the running turn. */
     consolePending: () => send<ConsolePending>("GET", "/console/pending"),

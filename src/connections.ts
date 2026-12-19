@@ -58,20 +58,27 @@ export interface Fix { text: string; owner_only: true; url?: string }
 
 const CONNECTORS_URL = "https://claude.ai/settings/connectors";
 
-/** The owner's fix step for one connection; the hub and opsctl never run a login themselves. */
-export function fixFor(kind: string, name: string, detail: string | null, device: string): Fix {
-  switch (kind) {
+/** The owner's fix step for one connection; the hub, opsctl and ops-pc never run a login themselves. */
+export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null }, device: string): Fix {
+  const as = c.account ? ` (signed in as ${c.account})` : "";
+  switch (c.kind) {
     case "claude_login":
-      return { owner_only: true, text: `On ${device}, run \`claude auth login\` as the agent user and finish the browser login.` };
+      return { owner_only: true, text: `On ${device}, run \`claude auth login\` as the agent user and finish the browser login${c.account ? ` as ${c.account}` : ""}.` };
     case "claude_ai_connector":
       return {
         owner_only: true,
         url: CONNECTORS_URL,
-        text: `Reconnect ${name.replace(/^claude\.ai /, "")} at claude.ai > Settings > Connectors. It is fixed once for every device on that Claude account.`,
+        text: `Reconnect ${c.name.replace(/^claude\.ai /, "")} at claude.ai > Settings > Connectors${as}. It is fixed once for every device on that Claude account.`,
       };
     case "mcp_server":
-      return { owner_only: true, text: `On ${device}, start \`claude\`, run /mcp, pick ${name} and choose Authenticate.` };
+      return { owner_only: true, text: `On ${device}, start \`claude\`${as}, run /mcp, pick ${c.name} and choose Authenticate.` };
+    case "personal_agent": {
+      const [agent, label] = c.name.split(":", 2);
+      return agent === "canvas"
+        ? { owner_only: true, text: `On ${device}, as the lane user, run \`ops-pc canvas login ${label}\` and sign in to Canvas in the window that opens.` }
+        : { owner_only: true, text: `On ${device}, run \`ops-pc email login ${label}\` and sign in as ${c.account ?? label}.` };
+    }
     default:
-      return { owner_only: true, text: `On ${device}, run \`gh auth login -h github.com\` and sign in as ${detail ?? name}.` };
+      return { owner_only: true, text: `On ${device}, run \`gh auth login -h github.com\` and sign in as ${c.account ?? c.detail ?? c.name}.` };
   }
 }
