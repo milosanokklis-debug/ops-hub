@@ -1,7 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
   AgentsInfo, ClaimStage,
-  Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput,
+  Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
@@ -187,6 +187,10 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     /** v3.64: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
     putInfraReview: (id: string, r: InfraReviewInput) => send<Job>("PUT", `/jobs/${seg(id)}/infra-review`, r),
+    /** v3.76: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
+    addJobProof: (id: string, p: JobProofInput) => send<JobProof>("POST", `/jobs/${seg(id)}/proofs`, p),
+    /** v3.76: the job's proofs, oldest first. */
+    jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
     appendJobChat: (id: string, messages: JobChatInput[]) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat`, { messages }),
@@ -317,6 +321,8 @@ export function personClient(o: PersonClientOptions) {
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     /** v3.64: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
+    /** v3.76: the job's proofs, oldest first. */
+    jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     // v3.16 lane console (a person drives both lanes)
     // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.
     getConsole: (lane: Lane, terminal?: number) => send<Console>("GET", withQuery(`/consoles/${lane}`, { terminal })),

@@ -153,6 +153,11 @@ export type Agent = "ops-builder" | "ui-builder" | "local-builder" | "ui-forge" 
 export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
+/** v3.76: the kinds of a job proof. */
+export type JobProofKind = "test-red" | "test-green" | "lint" | "typecheck" | "ci" | "commit" | "screenshot" | "command" | "file" | "simplicity" | "rerun";
+/** v3.76: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa". The hub cuts command to 500 and excerpt to its last 2000 characters. */
+export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
+export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent }
 /** v3.43: GET /changes, the hub's change stamp. */

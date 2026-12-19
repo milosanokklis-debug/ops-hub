@@ -3,6 +3,7 @@ import { create, get } from "./jobs/create";
 import { history } from "./jobs/history";
 import { approveInfra, grafanaUsage, putInfraReview } from "./jobs/infra";
 import { list } from "./jobs/list";
+import { addProof, listProofs } from "./jobs/proofs";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
 import { ask, answer } from "./jobs/questions";
@@ -26,6 +27,8 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/infra-approve$/, bases: ["device", "person"], handler: approveInfra },
   { method: "GET", pattern: /^\/infra\/grafana-usage$/, bases: ["device", "person"], handler: grafanaUsage },
   { method: "PUT", pattern: /^\/jobs\/([^/]+)\/infra-review$/, bases: ["device"], handler: putInfraReview },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/proofs$/, bases: ["device", "person"], handler: addProof },
+  { method: "GET", pattern: /^\/jobs\/([^/]+)\/proofs$/, bases: ["device", "person"], handler: listProofs },
   { method: "POST", pattern: /^\/queue\/claim$/, bases: ["device"], handler: claim },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/renew$/, bases: ["device"], handler: renew },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/ask$/, bases: ["device"], handler: ask },

@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.63,
+  "ci_headroom": 0.73,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -191,6 +191,24 @@
       "runs_per_day": 1000,
       "max_rows_read": 1,
       "note": "v3.75: the planner polls one request every 5 s only while a sign-in it started is pending or claimed and the tab is visible (at most about 240 reads per sign-in, a few sign-ins a day). One primary-key read."
+    },
+    {
+      "name": "POST /d/v1/jobs/job-100/proofs",
+      "runs_per_day": 1500,
+      "max_rows_read": 10,
+      "note": "v3.76: a Builder records about 30 proofs a job, about 50 jobs a day. The job head by primary key (with the device's auth reads), the insert's guard on the job's proof_count (primary key, no count of proofs) and the job's proof_count and last_activity_at by primary key."
+    },
+    {
+      "name": "GET /d/v1/jobs/job-100/proofs",
+      "runs_per_day": 400,
+      "max_rows_read": 301,
+      "note": "v3.76: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
+    },
+    {
+      "name": "GET /v1/jobs/job-100/proofs",
+      "runs_per_day": 1100,
+      "max_rows_read": 301,
+      "note": "v3.76: the planner's job page, once on open and again only when the job's last_activity_at changes, never while the tab is hidden (about 20 a job a day). The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "POST /d/v1/heartbeat",

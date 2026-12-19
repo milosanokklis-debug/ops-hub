@@ -88,6 +88,7 @@ describe("job proofs (v3.76)", () => {
       `WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 300)
        INSERT INTO job_proofs (id, job_id, step, kind, actor, created_at) SELECT ?1 || '-' || i, ?1, '1', 'lint', 'seed', ?2 FROM s`,
     ).bind(id, at).run();
+    await env.DB.prepare("UPDATE jobs SET proof_count = 300 WHERE id = ?").bind(id).run();
     const r = await add(work, id, { step: "1", kind: "lint", exit_code: 0 });
     expect(r.status).toBe(409);
     expect(await errorOf(r)).toBe("proof_cap");
@@ -96,7 +97,7 @@ describe("job proofs (v3.76)", () => {
   it("a proof moves the job's last_activity_at; a deleted job takes its proofs", async () => {
     const id = await job();
     expect((await add(work, id, { step: "1", kind: "lint", exit_code: 0 })).status).toBe(201);
-    expect(await env.DB.prepare("SELECT last_activity_at FROM jobs WHERE id = ?").bind(id).first("last_activity_at")).toMatch(/^\d{4}-/);
+    expect(await env.DB.prepare("SELECT last_activity_at, proof_count FROM jobs WHERE id = ?").bind(id).first()).toMatchObject({ last_activity_at: expect.stringMatching(/^\d{4}-/), proof_count: 1 });
     await env.DB.prepare("DELETE FROM events WHERE subject_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM jobs WHERE id = ?").bind(id).run();
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_proofs WHERE job_id = ?").bind(id).first("n")).toBe(0);
