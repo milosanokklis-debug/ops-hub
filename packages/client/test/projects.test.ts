@@ -73,3 +73,23 @@ describe("v3.39 start sections", () => {
     expect(seen.map(call)).toEqual([["POST /v1/projects/p1/sections/start", { keys: ["a", "b"] }]]);
   });
 });
+
+describe("v3.75 project consoles and workspaces", () => {
+  it("the person client opens and reads a project's console; the turn reads its project and logs a note", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.createProject({ lane: "hub", kind: "workspace", title: "W", proposal: "Research", idempotency_key: "w" });
+    await c.getProjectConsole("p 1");
+    await c.openProjectConsole("p1");
+    const d = deviceClient({ baseUrl: BASE, deviceId: "d1", privateKey: (await generateDeviceKeys()).privateKey, fetch: f }).consoleTurn("tok");
+    await d.project();
+    await d.projectNote("found it");
+    expect(seen.map(call)).toEqual([
+      ["POST /v1/projects", { lane: "hub", kind: "workspace", title: "W", proposal: "Research", idempotency_key: "w" }],
+      ["GET /v1/projects/p%201/console", undefined],
+      ["POST /v1/projects/p1/console", {}],
+      ["GET /d/v1/console/project", undefined],
+      ["POST /d/v1/console/project/changes", { text: "found it" }],
+    ]);
+  });
+});

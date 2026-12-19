@@ -353,6 +353,18 @@
       "note": "v3.59: 3 listeners, each about 1440 idle polls (60 s) plus about 3000 fast polls (2 s for FAST_FOR 300 s after each of about 20 starts or turns a day). One read per poll for every open terminal of the lane: up to 3 console rows (MAX_TERMINALS) plus one (measured 2 with terminal 1 only). v3.59: console pending + pane polls budgeted (+~65k rows/day, ~26k from terminals); ci_headroom 0.61 -> 0.62 approved by BigBossSteven (hub job ca39515f, question 71b74edd); projection ~3.07M of the 5M D1 limit."
     },
     {
+      "name": "GET /d/v1/console/pending (busy project consoles)",
+      "runs_per_day": 300,
+      "max_rows_read": 2,
+      "note": "v3.75: the extra row of a busy project console, counted as 300 more pending reads of 2 rows (600 rows a day). A project console is listed (partial index consoles_project_busy) only while an owner message waits or a turn is held: the fast polls around a few owner-message turns a day (about 150 polls each). Idle project consoles read no rows (lane terminals use consoles_lane_open)."
+    },
+    {
+      "name": "GET /v1/projects/{id}/console",
+      "runs_per_day": 50,
+      "max_rows_read": 2,
+      "note": "v3.75: once per project page open in the planner (not polled): the project by primary key and its console row by the unique consoles_project index."
+    },
+    {
       "name": "GET /v1/consoles/work/messages?after=0",
       "runs_per_day": 3300,
       "max_rows_read": 2,

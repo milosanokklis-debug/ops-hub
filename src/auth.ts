@@ -23,6 +23,8 @@ export interface Caller {
   console?: boolean;
   /** v3.25: the kind of the console's live turn (owner or event); set with `console`. */
   turnKind?: string | null;
+  /** v3.75: the project of a project console's turn; set with `console`, null on a lane terminal. */
+  projectId?: string | null;
 }
 
 const MAX_SKEW_SEC = 60;

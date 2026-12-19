@@ -33,11 +33,19 @@ const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stop
 const pendingOf = (r: ConsoleRow, now: number) =>
   ({ state: stateOf(r, now), turn: dueTurn(r, now), stop: stopOf(r, now), turn_id: held(r, now) ? r.turn_id : null, holder: held(r, now) ? r.turn_device_id : null });
 
-/** One read for every open terminal; the top-level fields are terminal 1's (v3.16 listeners read only those). */
+/**
+ * One read for every open lane terminal; the top-level fields are terminal 1's (v3.16 listeners read only those).
+ * v3.75: a project console is listed only while busy (an owner message waiting or a turn held).
+ */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const { results } = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND closed_at IS NULL ORDER BY terminal").bind(c.caller.lane!).all<ConsoleRow>();
-  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, ...pendingOf(r, c.now) })) });
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NULL
+     UNION ALL
+     SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NOT NULL AND (owner_waiting_at IS NOT NULL OR turn_id IS NOT NULL)
+     ORDER BY terminal`,
+  ).bind(c.caller.lane!).all<ConsoleRow>();
+  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, project_id: r.project_id, ...pendingOf(r, c.now) })) });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
@@ -102,7 +110,12 @@ async function claim(c: Ctx): Promise<Response> {
   const got = (upd.results as { session_id: string | null }[])[0];
   // Lost a race with another claim or a stop: nothing was handed out.
   if (!got) return new Response(null, { status: 204 });
-  return json({ turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage) });
+  // v3.75: a project console's claim names its project, so a restarted listener runs the right agent.
+  const project = cur.project_id ? await db.prepare("SELECT title FROM projects WHERE id = ?").bind(cur.project_id).first<{ title: string }>() : null;
+  return json({
+    turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage),
+    project_id: cur.project_id, project_title: project?.title ?? null,
+  });
 }
 
 async function append(c: Ctx): Promise<Response> {

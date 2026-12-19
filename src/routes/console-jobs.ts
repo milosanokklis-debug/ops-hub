@@ -8,7 +8,7 @@ import type { Ctx, Route } from "../router";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { addSchedule, createProject, listProjects, listSchedules, patchSchedule, stopSchedule } from "./projects";
+import { addSchedule, createProject, listProjects, listSchedules, patchSchedule, stopSchedule, turnNote, turnProject } from "./projects";
 import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { approveInfra } from "./jobs/infra";
@@ -23,22 +23,41 @@ export async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
-  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind } };
+  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
 }
 
-/** A console route on job params[0]: lane checked (404 unknown, 403 other lane), then the job route runs. */
+/** v3.75: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */
+export function inProject(c: Ctx, projectId: string | null): void {
+  if (c.caller.projectId && projectId !== c.caller.projectId) throw new HttpError(403, "wrong_project", "this console acts only on its own project");
+}
+
+/** A console route on job params[0]: lane and project checked (404 unknown, 403 other lane or project), then the job route runs. */
 const onJob = (h: Handler): Handler => async (c) => {
   const cc = await asConsole(c);
-  await jobHead(cc, cc.params[0]);
+  inProject(cc, (await jobHead(cc, cc.params[0])).project_id);
   return h(cc);
 };
 
 const anyJob = (h: Handler): Handler => async (c) => h(await asConsole(c));
 
+/** A console route that acts outside any project: a project console's turn is 403 wrong_project. */
+const laneOnly = (h: Handler): Handler => async (c) => {
+  const cc = await asConsole(c);
+  inProject(cc, null);
+  return h(cc);
+};
+
+/** A console route on project params[0], checked against a project console's project. */
+const onProject = (h: Handler): Handler => async (c) => {
+  const cc = await asConsole(c);
+  inProject(cc, cc.params[0]);
+  return h(cc);
+};
+
 async function answerOnJob(c: Ctx): Promise<Response> {
   const cc = await asConsole(c);
   const [id, qid] = cc.params;
-  await jobHead(cc, id);
+  inProject(cc, (await jobHead(cc, id)).project_id);
   const q = await cc.env.DB.prepare("SELECT q.job_id, j.lane FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?").bind(qid)
     .first<{ job_id: string; lane: string }>();
   if (!q) throw notFound("no such question");
@@ -63,10 +82,12 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },
+  { method: "GET", pattern: /^\/console\/project$/, bases: ["device"], handler: anyJob(turnProject) },
+  { method: "POST", pattern: /^\/console\/project\/changes$/, bases: ["device"], handler: anyJob(turnNote) },
   { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },
-  { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(createProject) },
-  { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: anyJob(addSchedule) },
-  { method: "GET", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: anyJob(listSchedules) },
-  { method: "PATCH", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: anyJob(patchSchedule) },
-  { method: "DELETE", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: anyJob(stopSchedule) },
+  { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: laneOnly(createProject) },
+  { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(addSchedule) },
+  { method: "GET", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(listSchedules) },
+  { method: "PATCH", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: onProject(patchSchedule) },
+  { method: "DELETE", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: onProject(stopSchedule) },
 ];
