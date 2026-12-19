@@ -71,6 +71,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /projects/:id; POST /projects/:id/jobs | `jobs[]` rows also carry `last_activity_at`. A change job whose `idempotency_key` starts `pm:` (the project manager) counts toward at most 3 per project in 24 h; a 4th is 429 `manager_limit`. Other keys unchanged; see v3.68 | v3.68 |
 | POST /updates, /commands/:id/result; GET /updates | UpdateResult `status` may be `deferred`; optional `instance`, `versions`, `retry`; new `GET /updates?latest=1` (`{converged, updates}`). A hub before it answers 422 to `deferred`; see v3.69 | v3.69 |
 | Every /v1 route (actor only) | A service token listed in the var `OWNER_SITE_CLIENT_IDS` that sends `X-Owner-Access-Jwt` records the owner (`person:<email>`, else `person:<first OWNER_EMAILS>` or `person:owner`) when the JWT does not verify. What a caller may do is unchanged; other service tokens unchanged; see v3.70 | v3.70 |
+| POST /d/v1/connections; GET /connections, /console/connections; POST /connections/test, /console/connections/test | Connections name their `account` and `source` (`opsctl` or `ops-pc`); kind `personal_agent`; a report replaces only its source's rows; re-test skips ops-pc-only devices; reads ordered by account. Migration 0047; client 0.29.0. A body without `source` is opsctl, without `account` null; a hub before it answers 422 to them; see v3.71 | v3.71 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; see v3.72 | v3.72 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -2146,3 +2147,30 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   seeks, pending requests by index); `GET /v1/pc-agents` about 120 a day (page open, 60 s poll while visible), about
   20 rows; loop `pcagents` 1440 a day, at most 3 rows. About 15k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.30.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+## Contract v3.71: connections per account and personal agents
+
+- **Account.** Each connection item takes an optional `account` (who it is signed in as, at most 200 characters,
+  scrubbed like `detail`; null when unknown). opsctl sends the Claude email for `claude_login` and for the claude.ai
+  connectors and remote MCP servers of the same probe (only when that probe read the email), and the login for
+  `github`. ops-pc sends the mailbox address for an email agent and the Canvas account label for a Canvas agent.
+- **Personal agents.** `kind` may be `personal_agent`: a personal agent of ops-pc-agents signed in per account
+  label, named `canvas:<label>` or `email:<label>` (label: letters, digits, `-`, `_`, at most 32; else 422). Its fix step: Canvas "On <device>, as the lane user, run
+  `ops-pc canvas login <label>` and sign in to Canvas in the window that opens."; email "On <device>, run `ops-pc
+  email login <label>` and sign in as <account>.". The GitHub, Claude login, connector and MCP fix texts name the
+  account when it is known.
+- **Source.** POST /d/v1/connections takes an optional `source`, `opsctl` (the default) or `ops-pc`. A report
+  replaces only the device's rows of that source (rows of the other source stay) and never overwrites a row of the
+  same name from the other source. Reads carry `account` and `source` and are ordered by lane, device, account
+  (unknown last) and name.
+- **Re-test.** Only devices with `opsctl` rows get a `connections` command; a device with only `ops-pc` rows is
+  skipped with reason `personal agents: run ops-pc connections --report` (no listener would claim the command and
+  it would block the device's one active command).
+- **Storage.** Migration 0047 rebuilds `connections` with `account` and `source` (`opsctl` for every existing row)
+  and the new kind.
+- **Compatibility.** A body without `source` or `account` works as before; unknown keys are still 422. A hub before
+  v3.71 answers 422 to `source`, `account` and `personal_agent`, so it deploys before opsctl and ops-pc send them.
+- **D1 reads per day.** No new loop or read path. ops-pc adds at most one POST per Canvas or email run on their
+  existing timers plus one per manual `ops-pc connections --report`, each one D1 batch; re-test reads one more
+  EXISTS per target device.
+- **Client 0.29.0.** `ConnectionKind` gains `personal_agent`; types `ConnectionSource`; `ConnectionInput.account`;
+  `Connection.account` and `source`; `reportConnections(connections, commandId?, source?)`.

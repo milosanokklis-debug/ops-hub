@@ -83,4 +83,46 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     const [r] = await rows(d.id);
     for (const bad of ["abc9", "dXNlcjpw", "pw7"]) expect(r.last_error).not.toContain(bad);
   });
+
+  it("an ops-pc report replaces only its own rows; opsctl rows on the device stay, and the reverse", async () => {
+    const d = await makeDevice("personal");
+    const src = (device: string) => env.DB.prepare("SELECT name, kind, account, source FROM connections WHERE device_id = ? ORDER BY name").bind(device).all().then((r) => r.results);
+    await deviceCall(d, "POST", "/connections", { connections: [item({ name: "A", kind: "github", account: "l1" }), item({ name: "B" })] });
+    const pc = { name: "canvas:default", kind: "personal_agent", state: "connected", account: "school", checked_at: at };
+    expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [pc] })).status).toBe(200);
+    expect(await src(d.id)).toEqual([
+      { name: "A", kind: "github", account: "l1", source: "opsctl" },
+      { name: "B", kind: "claude_ai_connector", account: null, source: "opsctl" },
+      { name: "canvas:default", kind: "personal_agent", account: "school", source: "ops-pc" },
+    ]);
+    await deviceCall(d, "POST", "/connections", { source: "opsctl", connections: [item({ name: "A", kind: "github", account: "l1" })] });
+    expect((await src(d.id)).map((r) => r.name)).toEqual(["A", "canvas:default"]);
+    expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [] })).status).toBe(200);
+    expect((await src(d.id)).map((r) => r.name)).toEqual(["A"]);
+  });
+
+  it("an ops-pc report cannot overwrite an opsctl row of the same name; a bad source is refused", async () => {
+    const d = await makeDevice("personal");
+    await deviceCall(d, "POST", "/connections", { connections: [item({ name: "A", state: "connected" })] });
+    await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [item({ name: "A", state: "expired" })] });
+    expect(await env.DB.prepare("SELECT state, source FROM connections WHERE device_id = ?").bind(d.id).all().then((r) => r.results)).toEqual([{ state: "connected", source: "opsctl" }]);
+    expect((await deviceCall(d, "POST", "/connections", { source: "moon", connections: [] })).status).toBe(422);
+  });
+
+  it("refuses a personal_agent name that is not canvas:<label> or email:<label>", async () => {
+    const d = await makeDevice("personal");
+    const pa = (name: string) => ({ name, kind: "personal_agent", state: "connected", checked_at: at });
+    for (const bad of ["personal", "canvas:", "slides:x", "canvas:x; rm -rf ~", "email:a b"])
+      expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [pa(bad)] })).status, bad).toBe(422);
+    expect((await deviceCall(d, "POST", "/connections", { source: "ops-pc", connections: [pa("canvas:uni_2"), pa("email:School-1")] })).status).toBe(200);
+  });
+
+  it("stores account scrubbed", async () => {
+    const d = await makeDevice("work");
+    const tok = "ghp_" + "abc123DEF456ghi789";
+    expect((await deviceCall(d, "POST", "/connections", { connections: [item({ account: `me ${tok}` })] })).status).toBe(200);
+    const acc = String(await env.DB.prepare("SELECT account FROM connections WHERE device_id = ?").bind(d.id).first("account"));
+    expect(acc).toContain("[redacted]");
+    expect(acc).not.toContain("abc123");
+  });
 });
