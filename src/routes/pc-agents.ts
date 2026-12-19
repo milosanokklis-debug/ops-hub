@@ -8,6 +8,11 @@ const HISTORY_CAP = 50;
 /** A claimed run request the PC never reported is done after this; a pending one nobody claimed after a day. */
 export const RUN_CLAIMED_TIMEOUT_MS = 2 * 3600_000;
 export const RUN_PENDING_TIMEOUT_MS = 24 * 3600_000;
+/** A sign-in window closes itself after 10 min, so a login request is over much sooner than a run. */
+export const LOGIN_CLAIMED_TIMEOUT_MS = 20 * 60_000;
+export const LOGIN_PENDING_TIMEOUT_MS = 10 * 60_000;
+const LOGIN_NOT_PICKED_UP = JSON.stringify({ ok: false, note: "timed out: the PC did not pick it up; update ops-qol-agents or run the manual step" });
+const LOGIN_NOT_FINISHED = JSON.stringify({ ok: false, note: "timed out: nobody finished the sign-in" });
 
 interface VersionRow { device_id: string; agent: string; version: number; settings: string; schedule: string; paused: number; changed_by: string; changed_at: string; note: string | null }
 
@@ -121,11 +126,15 @@ async function listAgents(c: Ctx): Promise<Response> {
 
 // ---- Device routes: the caller's own rows only ----
 
-/** Times out stale run requests (five-minute tick). True when one changed. */
+/** Times out stale run and login requests (five-minute tick). True when one changed. */
 export async function sweepPcAgentRuns(db: D1Database, nowMs: number): Promise<boolean> {
-  const r = await db.prepare(`UPDATE pc_agent_run_requests SET state = 'done', finished_at = ?1, result = NULL
-    WHERE (state = 'claimed' AND claimed_at < ?2) OR (state = 'pending' AND created_at < ?3)`)
-    .bind(new Date(nowMs).toISOString(), new Date(nowMs - RUN_CLAIMED_TIMEOUT_MS).toISOString(), new Date(nowMs - RUN_PENDING_TIMEOUT_MS).toISOString())
+  const ago = (ms: number) => new Date(nowMs - ms).toISOString();
+  const r = await db.prepare(`UPDATE pc_agent_run_requests SET state = 'done', finished_at = ?1,
+      result = CASE WHEN action = 'run' THEN NULL WHEN state = 'pending' THEN ?6 ELSE ?7 END
+    WHERE (action = 'run' AND ((state = 'claimed' AND claimed_at < ?2) OR (state = 'pending' AND created_at < ?3)))
+       OR (action = 'login' AND ((state = 'claimed' AND claimed_at < ?4) OR (state = 'pending' AND created_at < ?5)))`)
+    .bind(new Date(nowMs).toISOString(), ago(RUN_CLAIMED_TIMEOUT_MS), ago(RUN_PENDING_TIMEOUT_MS),
+      ago(LOGIN_CLAIMED_TIMEOUT_MS), ago(LOGIN_PENDING_TIMEOUT_MS), LOGIN_NOT_PICKED_UP, LOGIN_NOT_FINISHED)
     .run();
   return r.meta.changes > 0;
 }
