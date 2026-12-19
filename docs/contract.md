@@ -2089,7 +2089,7 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   connectors and remote MCP servers of the same probe (only when that probe read the email), and the login for
   `github`. ops-pc sends the mailbox address for an email agent and the Canvas account label for a Canvas agent.
 - **Personal agents.** `kind` may be `personal_agent`: a personal agent of ops-pc-agents signed in per account
-  label, named `canvas:<label>` or `email:<label>`. Its fix step: Canvas "On <device>, as the lane user, run
+  label, named `canvas:<label>` or `email:<label>` (label: letters, digits, `-`, `_`, at most 32; else 422). Its fix step: Canvas "On <device>, as the lane user, run
   `ops-pc canvas login <label>` and sign in to Canvas in the window that opens."; email "On <device>, run `ops-pc
   email login <label>` and sign in as <account>.". The GitHub, Claude login, connector and MCP fix texts name the
   account when it is known.
