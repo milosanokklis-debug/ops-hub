@@ -82,9 +82,9 @@ describe("v3.73 device routes for PC timer agents", () => {
     expect((await deviceCall(a, "POST", "/pc-agents/runs/nope/result", { ok: true, note: "x" })).status).toBe(404);
   });
 
-  it("the minute tick sweeps a claimed request after 2 h and a pending one after 24 h to done with result null", async () => {
+  it("the five-minute tick sweeps a claimed request after 2 h and a pending one after 24 h to done with result null", async () => {
     const d = await seededDevice();
-    const now = Date.now();
+    const now = Math.floor(Date.now() / 300_000) * 300_000;
     const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
     const ins = (id: string, agent: string, state: string, created: string, claimed: string | null) =>
       env.DB.prepare("INSERT INTO pc_agent_run_requests (id, device_id, agent, state, created_by, created_at, claimed_at) VALUES (?, ?, ?, ?, 'person:o', ?, ?)")
@@ -92,9 +92,11 @@ describe("v3.73 device routes for PC timer agents", () => {
     await ins(`c-${d.id}`, "email", "claimed", at(3), at(2.5));
     await ins(`p-${d.id}`, "canvas", "pending", at(25), null);
     await ins(`f-${d.id}`, "scholarships", "claimed", at(1.5), at(1));
-    const loop = hubLoops(env, now, () => {}).find(([n]) => n === "pcagents")!;
-    await loop[1]();
+    const loop = (ms: number) => hubLoops(env, ms, () => {}).find(([n]) => n === "pcagents")![1]();
     const row = (id: string) => env.DB.prepare("SELECT state, result, finished_at FROM pc_agent_run_requests WHERE id = ?").bind(id).first<{ state: string; result: string | null; finished_at: string | null }>();
+    await loop(now + 60_000);
+    expect(await row(`c-${d.id}`)).toMatchObject({ state: "claimed" });
+    await loop(now);
     expect(await row(`c-${d.id}`)).toMatchObject({ state: "done", result: null });
     expect((await row(`c-${d.id}`))!.finished_at).not.toBeNull();
     expect(await row(`p-${d.id}`)).toMatchObject({ state: "done", result: null });
