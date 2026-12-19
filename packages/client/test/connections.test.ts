@@ -38,9 +38,11 @@ describe("connections (v3.66)", () => {
     const item = { name: "github:me", kind: "github" as const, state: "connected" as const, checked_at: "2026-12-16T10:00:00Z" };
     await c.reportConnections([item], "c1");
     await c.reportConnections([]);
+    await c.reportConnections([], undefined, "ops-pc");
     expect(seen).toEqual([
       { method: "POST", path: "/d/v1/connections", body: { connections: [item], command_id: "c1" } },
       { method: "POST", path: "/d/v1/connections", body: { connections: [] } },
+      { method: "POST", path: "/d/v1/connections", body: { connections: [], source: "ops-pc" } },
     ]);
   });
 });
