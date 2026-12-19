@@ -47,8 +47,22 @@ describe("PC timer agents (v3.73)", () => {
     expect((e as HubError).field).toBe("schedule.times[0]");
   });
 
-  it("the client package is version 0.31.0", () => {
+  it("the client package is version 0.32.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.31.0");
+    expect(pkg.version).toBe("0.32.0");
+  });
+});
+
+describe("Canvas sign-in from the site (v3.74)", () => {
+  it("canvasLogin posts the label; pcAgentRequest reads one request", async () => {
+    const { f, seen } = fakeFetch({ id: "r1", action: "login", label: "school2", state: "pending", result: null });
+    const c = personClient({ baseUrl: "https://hub.example", fetch: f });
+    const row = await c.canvasLogin("dev", "school2");
+    expect(row.action).toBe("login");
+    await c.pcAgentRequest("r 1");
+    expect(seen).toEqual([
+      { method: "POST", path: "/v1/pc-agents/dev/canvas/login", body: { label: "school2" } },
+      { method: "GET", path: "/v1/pc-agents/requests/r%201", body: undefined },
+    ]);
   });
 });
