@@ -38,12 +38,13 @@ async function add(c: Ctx): Promise<Response> {
   const id = crypto.randomUUID();
   const at = iso(c.now);
   const db = c.env.DB;
-  const [, , sel] = await db.batch([
-    db.prepare("INSERT INTO conversation_messages (id, conversation_id, role, text, data, at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, conv, role, text, dataText, at),
+  const [ins] = await db.batch([
+    db.prepare(`INSERT INTO conversation_messages (id, conversation_id, role, text, data, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${COLS}`).bind(id, conv, role, text, dataText, at),
     eventDirect(db, id, { at, actor: c.caller.actor, type: "conversation.message" }, { conversation_id: conv, role }),
-    db.prepare(`SELECT ${COLS} FROM conversation_messages WHERE id = ?`).bind(id),
   ]);
-  return json(toMessage((sel.results as Row[])[0]));
+  const row = (ins.results as Row[])[0];
+  if (!row) throw new Error(`message ${id} not returned by insert`);
+  return json(toMessage(row));
 }
 
 /** Conversations are personal: a work-lane device gets 403. */

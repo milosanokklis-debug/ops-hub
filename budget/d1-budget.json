@@ -181,6 +181,18 @@
       "note": "v3.73: ops-pc sync on the one ops-pc device posts its timers' state every 30 minutes (48 a day) and after each applied change (a few a day). One primary-key UPDATE of pc_agent_status per agent (3)."
     },
     {
+      "name": "POST /v1/pc-agents/seed-personal/canvas/login",
+      "runs_per_day": 5,
+      "max_rows_read": 4,
+      "note": "v3.75: the owner presses Sign in to Canvas a few times a week. The canvas settings seek, the insert through the one-active index (its unique check reads the index) and the active row read."
+    },
+    {
+      "name": "GET /v1/pc-agents/requests/seed-login",
+      "runs_per_day": 1000,
+      "max_rows_read": 1,
+      "note": "v3.75: the planner polls one request every 5 s only while a sign-in it started is pending or claimed and the tab is visible (at most about 240 reads per sign-in, a few sign-ins a day). One primary-key read."
+    },
+    {
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,
@@ -356,13 +368,13 @@
       "name": "GET /d/v1/console/pending (busy project consoles)",
       "runs_per_day": 300,
       "max_rows_read": 2,
-      "note": "v3.75: the extra row of a busy project console, counted as 300 more pending reads of 2 rows (600 rows a day). A project console is listed (partial index consoles_project_busy) only while an owner message waits or a turn is held: the fast polls around a few owner-message turns a day (about 150 polls each). Idle project consoles read no rows (lane terminals use consoles_lane_open)."
+      "note": "v3.76: the extra row of a busy project console, counted as 300 more pending reads of 2 rows (600 rows a day). A project console is listed (partial index consoles_project_busy) only while an owner message waits or a turn is held: the fast polls around a few owner-message turns a day (about 150 polls each). Idle project consoles read no rows (lane terminals use consoles_lane_open)."
     },
     {
       "name": "GET /v1/projects/{id}/console",
       "runs_per_day": 50,
       "max_rows_read": 2,
-      "note": "v3.75: once per project page open in the planner (not polled): the project by primary key and its console row by the unique consoles_project index."
+      "note": "v3.76: once per project page open in the planner (not polled): the project by primary key and its console row by the unique consoles_project index."
     },
     {
       "name": "GET /v1/consoles/work/messages?after=0",

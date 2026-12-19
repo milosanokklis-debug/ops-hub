@@ -495,7 +495,7 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
   });
 });
 
-describe("v3.75 workspace projects", () => {
+describe("v3.76 workspace projects", () => {
   const ready = (id: string, agent: string) =>
     env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', agent = ?, tier = 'sonnet', mode = 'light', handoff = 'h' WHERE id = ?").bind(agent, id).run();
 

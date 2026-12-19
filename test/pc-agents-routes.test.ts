@@ -122,3 +122,62 @@ describe("v3.73 owner routes for PC timer agents", () => {
     expect((await deviceCall(d, "POST", `/pc-agents/${d.id}/email/run`)).status).toBe(403);
   });
 });
+
+describe("v3.75 Canvas sign-in requests", () => {
+  async function canvasDevice(): Promise<TestDevice> {
+    const d = await seeded();
+    await env.DB.prepare(
+      "INSERT INTO pc_agent_settings (device_id, agent, version, settings, schedule, paused, changed_by, changed_at, note) VALUES (?, 'canvas', 1, '{}', '{\"days\":[],\"times\":[\"06:00\"]}', 0, 'device:x', '2026-12-01T00:00:00.000Z', 'defaults')",
+    ).bind(d.id).run();
+    return d;
+  }
+  const login = (d: TestDevice, body: unknown) => personCall("POST", `/pc-agents/${d.id}/canvas/login`, body);
+  interface Req { id: string; action: string; label: string | null; state: string; result: unknown }
+  const sync = async (d: TestDevice, q = "") => ((await (await deviceCall(d, "GET", `/pc-agents/sync${q}`)).json()) as { run_requests: Req[] }).run_requests;
+
+  it("the owner's login makes one pending login row; only a sync with ?login=1 claims it, with action and label", async () => {
+    const d = await canvasDevice();
+    const r = await login(d, { label: "school2" });
+    expect(r.status).toBe(200);
+    const row = (await r.json()) as Req;
+    expect(row).toMatchObject({ action: "login", label: "school2", state: "pending", agent: "canvas" });
+    expect(((await (await login(d, { label: "school2" })).json()) as Req).id).toBe(row.id);
+    expect(await sync(d)).toEqual([]);
+    const claimed = await sync(d, "?login=1");
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({ id: row.id, action: "login", label: "school2", state: "claimed" });
+    const read = await personCall("GET", `/pc-agents/requests/${row.id}`);
+    expect(await read.json()).toMatchObject({ id: row.id, state: "claimed", result: null });
+    await deviceCall(d, "POST", `/pc-agents/runs/${row.id}/result`, { ok: true, note: "signed in" });
+    expect(await (await personCall("GET", `/pc-agents/requests/${row.id}`)).json()).toMatchObject({ state: "done", result: { ok: true, note: "signed in" } });
+    expect((await personCall("GET", "/pc-agents/requests/nope")).status).toBe(404);
+  });
+
+  it("a sync with ?login=1 still claims run requests", async () => {
+    const d = await canvasDevice();
+    const run = (await (await personCall("POST", `/pc-agents/${d.id}/email/run`)).json()) as Req;
+    expect((await sync(d, "?login=1")).map((x) => [x.id, x.action])).toEqual([[run.id, "run"]]);
+  });
+
+  it("a bad label is 422, an unseeded canvas is 404, a device caller is 403", async () => {
+    const d = await canvasDevice();
+    for (const label of ["bad label!", "", "a".repeat(33), "-lead", "_lead", 5, undefined]) expect((await login(d, { label })).status).toBe(422);
+    expect((await login(d, { label: "ok", x: 1 })).status).toBe(422);
+    expect((await personCall("POST", `/pc-agents/${(await seeded()).id}/canvas/login`, { label: "school" })).status).toBe(404);
+    expect((await deviceCall(d, "POST", `/pc-agents/${d.id}/canvas/login`, { label: "school" })).status).toBe(403);
+    expect((await deviceCall(d, "GET", "/pc-agents/requests/x")).status).toBe(403);
+  });
+
+  it("an active canvas run or another label's login is 409 busy with the active row's action and label", async () => {
+    const d = await canvasDevice();
+    await personCall("POST", `/pc-agents/${d.id}/canvas/run`);
+    const busy = await login(d, { label: "school" });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ error: "busy", action: "run", label: null });
+    const e = await canvasDevice();
+    await login(e, { label: "school" });
+    const other = await login(e, { label: "school2" });
+    expect(other.status).toBe(409);
+    expect(await other.json()).toMatchObject({ error: "busy", action: "login", label: "school" });
+  });
+});

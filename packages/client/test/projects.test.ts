@@ -74,7 +74,7 @@ describe("v3.39 start sections", () => {
   });
 });
 
-describe("v3.75 project consoles and workspaces", () => {
+describe("v3.76 project consoles and workspaces", () => {
   it("the person client opens and reads a project's console; the turn reads its project and logs a note", async () => {
     const { f, seen } = fakeFetch();
     const c = personClient({ baseUrl: BASE, fetch: f });

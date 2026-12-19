@@ -50,12 +50,12 @@ export const openTerminals = async (db: D1Database, lane: string) =>
   (await db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE lane = ? AND closed_at IS NULL AND project_id IS NULL ORDER BY terminal`)
     .bind(lane).all<ConsoleRow & { last_seq: number }>()).results;
 
-/** v3.75: the read of a project's open console row with its last seq. */
+/** v3.76: the read of a project's open console row with its last seq. */
 export const projectConsoleStmt = (db: D1Database, projectId: string) =>
   db.prepare(`SELECT *, ${LAST_SEQ} AS last_seq FROM consoles WHERE project_id = ? AND closed_at IS NULL`).bind(projectId);
 
 /**
- * v3.75: opens a project's console on the lane's next terminal number (above every one, closed ones too), named after
+ * v3.76: opens a project's console on the lane's next terminal number (above every one, closed ones too), named after
  * the project; nothing when the project has one. `guard` (SQL, binds `gb`) must hold too.
  */
 export const openProjectConsole = (db: D1Database, lane: string, projectId: string, title: string, at: string, guard = "1", gb: unknown[] = []) =>

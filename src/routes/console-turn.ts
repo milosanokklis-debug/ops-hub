@@ -35,7 +35,7 @@ const pendingOf = (r: ConsoleRow, now: number) =>
 
 /**
  * One read for every open lane terminal; the top-level fields are terminal 1's (v3.16 listeners read only those).
- * v3.75: a project console is listed only while busy (an owner message waiting or a turn held).
+ * v3.76: a project console is listed only while busy (an owner message waiting or a turn held).
  */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
@@ -110,7 +110,7 @@ async function claim(c: Ctx): Promise<Response> {
   const got = (upd.results as { session_id: string | null }[])[0];
   // Lost a race with another claim or a stop: nothing was handed out.
   if (!got) return new Response(null, { status: 204 });
-  // v3.75: a project console's claim names its project, so a restarted listener runs the right agent.
+  // v3.76: a project console's claim names its project, so a restarted listener runs the right agent.
   const project = cur.project_id ? await db.prepare("SELECT title FROM projects WHERE id = ?").bind(cur.project_id).first<{ title: string }>() : null;
   return json({
     turn_id: turnId, terminal, token, expires_at: expires, kind, session_id: got.session_id, messages: msgs.map(shapeMessage),

@@ -103,6 +103,31 @@ describe("v3.73 device routes for PC timer agents", () => {
     expect(await row(`f-${d.id}`)).toMatchObject({ state: "claimed" });
   });
 
+  it("v3.75: the sweep times out a login after 10 min pending or 20 min claimed with a note; a run of the same age stays", async () => {
+    const d = await seededDevice();
+    const now = Math.floor(Date.now() / 300_000) * 300_000;
+    const at = (min: number) => new Date(now - min * 60_000).toISOString();
+    const ins = (id: string, agent: string, action: string, state: string, created: string, claimed: string | null) =>
+      env.DB.prepare("INSERT INTO pc_agent_run_requests (id, device_id, agent, action, label, state, created_by, created_at, claimed_at) VALUES (?, ?, ?, ?, ?, ?, 'person:o', ?, ?)")
+        .bind(id, d.id, agent, action, action === "login" ? "school2" : null, state, created, claimed).run();
+    await ins(`lp-${d.id}`, "canvas", "login", "pending", at(11), null);
+    await ins(`rp-${d.id}`, "email", "run", "pending", at(11), null);
+    const loop = (ms: number) => hubLoops(env, ms, () => {}).find(([n]) => n === "pcagents")![1]();
+    const row = (id: string) => env.DB.prepare("SELECT state, result FROM pc_agent_run_requests WHERE id = ?").bind(id).first<{ state: string; result: string | null }>();
+    await loop(now);
+    const lp = (await row(`lp-${d.id}`))!;
+    expect(lp.state).toBe("done");
+    expect(JSON.parse(lp.result!)).toEqual({ ok: false, note: expect.stringMatching(/^timed out: the PC did not pick it up/) });
+    expect(await row(`rp-${d.id}`)).toMatchObject({ state: "pending" });
+
+    await env.DB.prepare("DELETE FROM pc_agent_run_requests WHERE device_id = ?").bind(d.id).run();
+    await ins(`lc-${d.id}`, "canvas", "login", "claimed", at(25), at(21));
+    await ins(`ln-${d.id}`, "scholarships", "login", "claimed", at(25), at(19));
+    await loop(now);
+    expect(JSON.parse((await row(`lc-${d.id}`))!.result!)).toEqual({ ok: false, note: expect.stringMatching(/^timed out: nobody finished the sign-in/) });
+    expect(await row(`ln-${d.id}`)).toMatchObject({ state: "claimed" });
+  });
+
   it("a person cannot call the device routes", async () => {
     expect((await personCall("GET", "/pc-agents/sync")).status).toBe(404);
     expect((await personCall("POST", "/pc-agents/seed", SEED)).status).toBe(404);

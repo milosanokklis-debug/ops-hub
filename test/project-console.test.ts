@@ -12,7 +12,7 @@ beforeEach(async () => {
   await resetConsoles();
 });
 
-describe("project console terminals (v3.75)", () => {
+describe("project console terminals (v3.76)", () => {
   it("opens once per project above the lane terminals, outside the lane's list and cap", async () => {
     for (let i = 0; i < 2; i++) expect((await personCall("POST", "/consoles/hub/terminals", {})).status).toBe(201);
     const p: Project = await hubProject({ title: "A project with a rather long title that goes past forty" });
@@ -57,7 +57,7 @@ async function projectTurn(d: TestDevice, id: string): Promise<{ token: string; 
 let k = 0;
 const jobBody = (extra: Record<string, unknown> = {}) => ({ lane: "work", path: "-", title: "From the console", prompt: "Do it", idempotency_key: `pc-${++k}-${crypto.randomUUID()}`, ...extra });
 
-describe("project-scoped console turns (v3.75)", () => {
+describe("project-scoped console turns (v3.76)", () => {
   let w: TestDevice;
   beforeEach(async () => {
     w = await makeDevice("work");

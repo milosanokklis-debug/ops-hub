@@ -244,9 +244,9 @@ export function deviceClient(o: DeviceClientOptions) {
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
-        /** v3.75, project console turns only (a lane terminal's turn is 409 not_project_console). */
+        /** v3.76, project console turns only (a lane terminal's turn is 409 not_project_console). */
         project: () => t<ConsoleProject>("GET", "/console/project"),
-        /** v3.75: a note in the turn's project log, by console:<lane>. */
+        /** v3.76: a note in the turn's project log, by console:<lane>. */
         projectNote: (text: string) => t<Project>("POST", "/console/project/changes", { text }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
@@ -306,12 +306,15 @@ export function personClient(o: PersonClientOptions) {
       send<PcAgentVersion>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/revert`, b),
     /** v3.73: one pending run request per device and agent; a second call returns the active one. */
     runPcAgent: (device: string, agent: PcAgentName) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/run`, {}),
+    /** v3.75: asks the PC to open the Canvas sign-in window for `label`; 409 `busy` while another Canvas request is active. */
+    canvasLogin: (device: string, label: string) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/canvas/login`, { label }),
+    pcAgentRequest: (id: string) => send<PcAgentRunRequest>("GET", `/pc-agents/requests/${seg(id)}`),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
-    /** v3.75: the project's console (404 no_console before it is opened). */
+    /** v3.76: the project's console (404 no_console before it is opened). */
     getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
-    /** v3.75: opens the project's console once; then returns the open one. */
+    /** v3.76: opens the project's console once; then returns the open one. */
     openProjectConsole: (id: string) => send<Console>("POST", `/projects/${seg(id)}/console`, {}),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */

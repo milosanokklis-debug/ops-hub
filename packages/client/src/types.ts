@@ -426,7 +426,7 @@ export type ConsoleKind = "text" | "tool" | "status" | "error" | "event";
 export type TurnKind = "owner" | "event";
 export interface Console {
   lane: Lane; terminal: number; name: string; state: ConsoleState;
-  /** v3.75: the project of a project console; null on a lane terminal; absent from an older hub. */
+  /** v3.76: the project of a project console; null on a lane terminal; absent from an older hub. */
   project_id?: string | null; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
   pending: { owner: boolean; events: number };
   turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
@@ -438,11 +438,11 @@ export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "con
 export interface ConsoleMessagesQuery { terminal?: number; after?: number; before?: number; limit?: number }
 export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
 /** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
-/** v3.75: a busy project console (owner waiting or a turn held) is listed too, with its `project_id` (null on lane terminals). */
+/** v3.76: a busy project console (owner waiting or a turn held) is listed too, with its `project_id` (null on lane terminals). */
 export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[] }
 export interface ConsoleClaim {
   turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[];
-  /** v3.75: the project of a project console (null on lane terminals); absent from an older hub. */
+  /** v3.76: the project of a project console (null on lane terminals); absent from an older hub. */
   project_id?: string | null; project_title?: string | null;
 }
 /** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
@@ -451,7 +451,7 @@ export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; st
 export interface ConsoleStateInput { session_id?: string | null; status?: string | null }
 export interface ConsoleFinishInput { outcome: "done" | "error" | "stopped"; session_id?: string | null; detail?: string | null }
 
-/** v3.75: GET /console/project: the project console turn's project, its last 50 changes and its schedules. */
+/** v3.76: GET /console/project: the project console turn's project, its last 50 changes and its schedules. */
 export interface ConsoleProject extends Project { schedules: Record<string, unknown>[] }
 
 // v3.27 projects
@@ -459,9 +459,9 @@ export type ProjectState = "planning" | "active" | "paused" | "done" | "archived
 /** Derived from the section's job at read time; never stored. */
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
-/** v3.75: a coding project is planned in sections; a workspace has no repos and no plan, and opens active with its console. */
+/** v3.76: a coding project is planned in sections; a workspace has no repos and no plan, and opens active with its console. */
 export type ProjectKind = "coding" | "workspace";
-/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.75: `kind` defaults to coding; a workspace takes no repos. */
+/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
 export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane">;
@@ -479,7 +479,7 @@ export interface ProjectSection {
 }
 export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_key: string | null; job_id: string | null; text: string; actor: string; created_at: string }
 export interface Project {
-  id: string; lane: Lane; /** v3.75; absent from an older hub (coding) */ kind?: ProjectKind; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
+  id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
@@ -494,7 +494,7 @@ export interface Project {
   usage_manual: ProjectUsage;
 }
 export interface ProjectSummary {
-  id: string; lane: Lane; /** v3.75; absent from an older hub (coding) */ kind?: ProjectKind; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
   sections: { total: number } & Record<SectionState, number>;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
@@ -616,12 +616,15 @@ export interface PcAgentRunRequest {
   id: string;
   device_id: string;
   agent: PcAgentName;
+  /** v3.75: a timer run, or a Canvas sign-in for `label`. */
+  action: "run" | "login";
+  label: string | null;
   state: "pending" | "claimed" | "done";
   created_by: string;
   created_at: string;
   claimed_at: string | null;
   finished_at: string | null;
-  /** {ok, note} from the PC; null when it timed out. */
+  /** {ok, note} from the PC; null when a run timed out (a login that timed out says why). */
   result: { ok: boolean; note: string } | null;
 }
 

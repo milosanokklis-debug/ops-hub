@@ -26,7 +26,7 @@ export async function asConsole(c: Ctx): Promise<Ctx> {
   return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
 }
 
-/** v3.75: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */
+/** v3.76: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */
 export function inProject(c: Ctx, projectId: string | null): void {
   if (c.caller.projectId && projectId !== c.caller.projectId) throw new HttpError(403, "wrong_project", "this console acts only on its own project");
 }
