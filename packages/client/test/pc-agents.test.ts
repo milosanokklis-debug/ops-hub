@@ -47,8 +47,8 @@ describe("PC timer agents (v3.73)", () => {
     expect((e as HubError).field).toBe("schedule.times[0]");
   });
 
-  it("the client package is version 0.31.0", () => {
+  it("the client package is version 0.32.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.31.0");
+    expect(pkg.version).toBe("0.32.0");
   });
 });
