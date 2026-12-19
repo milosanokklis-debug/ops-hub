@@ -494,3 +494,61 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
     expect((await post(p.id, "/jobs", { title: "PM new", prompt: "fix", idempotency_key: "pm:new:1" })).status).toBe(201);
   });
 });
+
+describe("v3.76 PATCH /projects/:id label", () => {
+  const patch = (id: string, b: unknown) => personCall("PATCH", `/projects/${id}`, b);
+  const listRow = async (id: string) =>
+    ((await (await personCall("GET", "/projects?lane=work")).json()) as { id: string; label: string | null }[]).find((x) => x.id === id)!;
+
+  it("(a) a person sets a label: 200, shown by get and list, one change note logged", async () => {
+    const p = await newProject();
+    expect((await getProject(p.id) as Project & { label: string | null }).label).toBeNull();
+    expect((await listRow(p.id)).label).toBeNull();
+    const before = (await getProject(p.id)).changes.length;
+    const r = await patch(p.id, { label: "archived" });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { label: string }).label).toBe("archived");
+    const got = await getProject(p.id) as Project & { label: string | null; state: string };
+    expect(got).toMatchObject({ label: "archived", state: "planning" });
+    expect((await listRow(p.id)).label).toBe("archived");
+    expect(got.changes).toHaveLength(before + 1);
+    expect(got.changes.at(-1)).toMatchObject({ kind: "note", text: "label none -> archived" });
+  });
+
+  it("(b) null clears the label", async () => {
+    const p = await newProject();
+    await patch(p.id, { label: "done" });
+    const r = await patch(p.id, { label: null });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { label: string | null }).label).toBeNull();
+    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "note", text: "label done -> none" });
+  });
+
+  it("(c) a custom label is trimmed and lowercased", async () => {
+    const p = await newProject();
+    const r = await patch(p.id, { label: "  My Thing " });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { label: string }).label).toBe("my thing");
+  });
+
+  it("(d) a device gets 403 and the label is unchanged", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    expect((await deviceCall(w, "PATCH", `/projects/${p.id}`, { label: "done" })).status).toBe(403);
+    expect((await listRow(p.id)).label).toBeNull();
+  });
+
+  it("(e) a bad label, a missing label or an extra key is 422", async () => {
+    const p = await newProject();
+    for (const bad of [{ label: "x".repeat(25) }, { label: "nope!" }, { label: 5 }, { label: "" }, { label: " -x" }, {}, { label: "done", state: "done" }]) {
+      const r = await patch(p.id, bad);
+      expect(r.status, JSON.stringify(bad)).toBe(422);
+      expect(await errorOf(r)).toBe("bad_body");
+    }
+    expect((await patch(p.id, { label: "x".repeat(24) })).status).toBe(200);
+  });
+
+  it("(f) an unknown id is 404", async () => {
+    expect((await patch("nope", { label: "done" })).status).toBe(404);
+  });
+});

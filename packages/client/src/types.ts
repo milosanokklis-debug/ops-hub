@@ -469,6 +469,8 @@ export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_k
 export interface Project {
   id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
+  /** v3.76: the owner's own label, separate from `state` (absent from an older hub). */
+  label?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
@@ -484,6 +486,8 @@ export interface Project {
 export interface ProjectSummary {
   id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
   sections: { total: number } & Record<SectionState, number>;
+  /** v3.76: the owner's own label, separate from `state` (absent from an older hub). */
+  label?: string | null;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
   /** v3.37: the latest planning job's estimate (absent from an older hub). */

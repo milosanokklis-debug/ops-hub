@@ -73,3 +73,16 @@ describe("v3.39 start sections", () => {
     expect(seen.map(call)).toEqual([["POST /v1/projects/p1/sections/start", { keys: ["a", "b"] }]]);
   });
 });
+
+describe("v3.76 project label", () => {
+  it("setProjectLabel sends PATCH /projects/:id with only the label", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.setProjectLabel("p1", "done");
+    await c.setProjectLabel("p 2", null);
+    expect(seen.map(call)).toEqual([
+      ["PATCH /v1/projects/p1", { label: "done" }],
+      ["PATCH /v1/projects/p%202", { label: null }],
+    ]);
+  });
+});

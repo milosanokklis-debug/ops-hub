@@ -305,6 +305,8 @@ export function personClient(o: PersonClientOptions) {
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
+    /** v3.76: the owner's label (a preset or a short custom one), or null to clear it. */
+    setProjectLabel: (id: string, label: string | null) => send<Project>("PATCH", `/projects/${seg(id)}`, { label }),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */
     setDrive: (id: string, drive: Drive) => send<Job>("POST", `/jobs/${seg(id)}/drive`, { drive }),

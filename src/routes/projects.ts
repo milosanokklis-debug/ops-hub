@@ -14,7 +14,7 @@ import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, repos, idempotency_key, created_by, created_at, updated_at";
+const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
@@ -27,7 +27,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -134,7 +134,7 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    `SELECT id, lane, title, state, drive, doc_version, updated_at,
+    `SELECT id, lane, title, state, label, drive, doc_version, updated_at,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
      FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
@@ -293,6 +293,20 @@ async function setDrive(c: Ctx): Promise<Response> {
   if (c.caller.kind !== "person") throw forbidden("only a person changes a project's drive");
   const p = await head(c, c.params[0]);
   await write(c, p.id, "drive = ?", [drive], "1", [], "project.state", { kind: "scope", text: `drive ${p.drive} -> ${drive}` });
+  return json(await full(c.env.DB, await head(c, p.id)));
+}
+
+const LABEL = /^[a-z0-9][a-z0-9 -]{0,23}$/;
+
+/** PATCH /projects/:id (v3.76): only a person sets or clears the project's label, the owner's own tag beside its state. */
+async function patchProject(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["label"]);
+  const label = b.label === null ? null : str(b.label, "label")!.trim().toLowerCase();
+  if (label !== null && !LABEL.test(label)) throw badBody("label must be 1-24 of a-z, 0-9, space or -, starting with a letter or digit");
+  if (c.caller.kind !== "person") throw forbidden("only a person labels a project");
+  const p = await head(c, c.params[0]);
+  await write(c, p.id, "label = ?", [label], "1", [], "project.change", { kind: "note", text: `label ${p.label ?? "none"} -> ${label ?? "none"}` });
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
@@ -510,6 +524,7 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/project$/, bases: ["device", "person"], handler: proposeProject },
   { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: listProjects },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
+  { method: "PATCH", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: patchProject },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/state$/, bases: ["device", "person"], handler: setState },

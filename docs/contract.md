@@ -75,6 +75,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
+| New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0050; client 0.34.0 (`setProjectLabel`); see v3.76 | v3.76 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2195,3 +2196,21 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   23 rows; `POST /d/v1/pc-agents/status` about 60 a day (every 30 minutes and after a change), at most 3 rows; loop
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
+
+## Contract v3.76: project labels
+
+- **What.** A project carries `label`, the owner's own tag (`ongoing`, `paused`, `done`, `archived`, or a short custom
+  label), separate from the system `state`. Labels never change what a state allows, and any state or project kind
+  may carry one.
+- **Store.** Migration 0050 adds the nullable column `projects.label` (NULL = no label).
+- **Read.** `GET /projects` rows and `GET /projects/:id` carry `label` (string or null). No server-side label filter:
+  the site filters the list it already loads.
+- **Write (person; a device gets 403).** `PATCH /projects/:id` `{label: string | null}`, only that key. The label is
+  trimmed and lowercased and must then match `^[a-z0-9][a-z0-9 -]{0,23}$`; anything else, a missing `label` or an
+  extra key is 422 `bad_body`. `null` clears it. Logs one change (`kind: note`, text `label <old|none> -> <new|none>`)
+  and answers the full project; 404 for an unknown id.
+- **Order.** Hub before the site: an older hub answers `PATCH /projects/:id` with 404 and sends no `label` (the site
+  reads it as no label).
+- **D1 reads per day.** No new read path: the label rides on the existing `GET /projects` read. One write per owner
+  label change (a few a day).
+- **Client** 0.34.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.
