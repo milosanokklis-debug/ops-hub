@@ -506,7 +506,7 @@ describe("v3.75 workspace projects", () => {
     expect(await errorOf(await job("repo", { repo: "milosanokklis-debug/ops-hub" }))).toBe("bad_body");
     const a = (await (await job("a")).json()) as Job;
     const b = (await (await job("b")).json()) as Job;
-    expect(a).toMatchObject({ repo: "", project_id: ws.id, project_role: "change" });
+    expect(a).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
     await ready(a.id, "local-builder");
     await ready(b.id, "ops-builder");
     expect((await personCall("POST", `/jobs/${a.id}/approve`, {})).status).toBe(200);
@@ -528,6 +528,6 @@ describe("v3.75 workspace projects", () => {
     expect(await errorOf(await send({ repo: "o/main" }))).toBe("bad_body");
     const made = await send({});
     expect(made.status).toBe(201);
-    expect((await made.json()) as Job).toMatchObject({ repo: "", project_id: ws.id, project_role: "change" });
+    expect((await made.json()) as Job).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
   });
 });
