@@ -55,7 +55,7 @@ const SECRET_VALUE = /\bya29\.|\bgh[po]_|\bsk-|\bxox[a-z]?-|-----BEGIN|\beyJ[\w-
 const refuse = (field: string, why: string) => new HttpError(422, "bad_body", `${field} ${why}`, field);
 
 /** A secret-looking value is refused by its field name only: the value never reaches the error. */
-function text(v: unknown, field: string, max: number, empty: boolean): string {
+export function text(v: unknown, field: string, max: number, empty: boolean): string {
   if (typeof v !== "string" || (!empty && v.length === 0)) throw refuse(field, "must be a non-empty string");
   if (v.length > max) throw refuse(field, `is longer than ${max} characters`);
   if (SECRET_VALUE.test(v)) throw refuse(field, "looks like a credential; logins belong on the Connections tab, never in settings");

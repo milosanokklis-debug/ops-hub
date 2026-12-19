@@ -169,6 +169,12 @@
       "note": "3 listeners every 60 s"
     },
     {
+      "name": "GET /v1/pc-agents",
+      "runs_per_day": 120,
+      "max_rows_read": 40,
+      "note": "v3.72: the planner's timer agents page reads it on open and every 60 s while visible (2 visible hours a day). Per seeded agent (3 per ops-pc device, 2 devices): its status row, the newest version by primary key (MAX seek, then the row), the device, feed health and the active run request, each one index seek."
+    },
+    {
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
       "max_rows_read": 34593,

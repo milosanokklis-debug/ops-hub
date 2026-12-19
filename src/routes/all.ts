@@ -16,6 +16,7 @@ import { jobChatRoutes } from "./job-chat";
 import { jobRoutes } from "./jobs";
 import { kitFaultRoutes } from "./kit-faults";
 import { notificationRoutes } from "./notifications";
+import { pcAgentRoutes } from "./pc-agents";
 import { projectRoutes } from "./projects";
 import { proposalRoutes } from "./proposals";
 import { prRoutes } from "./prs";
@@ -28,5 +29,5 @@ import { usageWindowRoutes } from "./usage-windows";
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
   ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...connectionRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes,
-  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes,
+  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...pcAgentRoutes,
 ];

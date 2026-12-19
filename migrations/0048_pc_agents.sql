@@ -13,14 +13,15 @@ CREATE TABLE pc_agent_settings (
   PRIMARY KEY (device_id, agent, version)
 );
 
--- What the PC last applied and reported: one row per (device, agent).
+-- One row per (device, agent), made by the seed: what the PC last applied and reported (NULL until its first report).
+-- Reads start here, so they never scan the version history.
 CREATE TABLE pc_agent_status (
   device_id        TEXT NOT NULL REFERENCES devices (id),
   agent            TEXT NOT NULL,
   applied_version  INTEGER,
   next_run_at      TEXT,
   timer_state      TEXT,
-  reported_at      TEXT NOT NULL,
+  reported_at      TEXT,
   PRIMARY KEY (device_id, agent)
 );
 
