@@ -457,6 +457,17 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
     expect(got.jobs.every((j) => "last_activity_at" in j)).toBe(true);
   });
 
+  it("v3.74: GET /projects/:id jobs carry section_key (section jobs their key, change jobs null)", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const jid = await startSection(p.id, "a", "building");
+    const pm = ((await (await post(p.id, "/jobs", { title: "PM fix", prompt: "fix", idempotency_key: `pm:sk:${p.id}` })).json()) as Job).id;
+    await env.DB.prepare("UPDATE jobs SET state = 'ready' WHERE id = ?").bind(pm).run();
+    const got = (await getProject(p.id)) as Project;
+    expect(got.jobs.find((j) => j.id === jid)).toMatchObject({ section_key: "a", state: "building" });
+    expect(got.jobs.find((j) => j.id === pm)).toMatchObject({ section_key: null, project_role: "change", state: "ready" });
+  });
+
   it("a 4th pm: job in 24 h is 429 manager_limit; a replay is 200; a non-pm key is 201", async () => {
     const p = await newProject();
     const ids: string[] = [];
