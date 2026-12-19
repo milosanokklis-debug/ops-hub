@@ -138,6 +138,12 @@
       "note": "every minute, a write only when a loop changed rows"
     },
     {
+      "name": "loop:pcagents",
+      "runs_per_day": 1440,
+      "max_rows_read": 3,
+      "note": "v3.72: every minute, times out stale PC timer agent run requests through the (state, created_at) index; reads only pending and claimed requests (at most one per agent on the one ops-pc device)."
+    },
+    {
       "name": "loop:cron",
       "runs_per_day": 1440,
       "max_rows_read": 2,
@@ -163,6 +169,12 @@
       "note": "v3.64: once per work-lane qualify, QA Kevin review and done (a few a day), plus the listener's PLAN legacy merge at most hourly per infra-held job (24 a day each; 50 covers one such job) and never before its local checks pass (review at the PR head); one row per work-lane job with an infra estimate, through jobs_infra. shortcut: grows by every work-lane job kept; past about 500 such jobs, sum only open jobs plus a stored done total"
     },
     {
+      "name": "GET /d/v1/pc-agents/sync",
+      "runs_per_day": 1440,
+      "max_rows_read": 6,
+      "note": "v3.72: ops-pc-sync.timer every minute on the one ops-pc device (the personal PC: the timer feeds file personal-lane tasks; a second device doubles this). One primary-key seek per agent (3) and the claim UPDATE through the (state, created_at) index, which reads only pending requests (at most 3). Each feed run also reads its own agent (?agent=, 1 row, a few runs a day)."
+    },
+    {
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,
@@ -171,8 +183,8 @@
     {
       "name": "GET /v1/pc-agents",
       "runs_per_day": 120,
-      "max_rows_read": 40,
-      "note": "v3.72: the planner's timer agents page reads it on open and every 60 s while visible (2 visible hours a day). Per seeded agent (3 per ops-pc device, 2 devices): its status row, the newest version by primary key (MAX seek, then the row), the device, feed health and the active run request, each one index seek."
+      "max_rows_read": 20,
+      "note": "v3.72: the planner's timer agents page reads it on open and every 60 s while visible (2 visible hours a day). Per seeded agent (3 on the one ops-pc device): its status row, the newest version by primary key (MAX seek, then the row), the device, feed health and the active run request, each one index seek."
     },
     {
       "name": "GET /v1/jobs",

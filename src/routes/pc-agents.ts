@@ -1,10 +1,13 @@
-/** Contract v3.72: PC timer agents. Person routes edit, revert and run; device routes (step 3) sync and report. */
+/** Contract v3.72: PC timer agents. Person routes edit, revert and run; device routes sync, seed and report their own rows. */
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { isPcAgent, text, validateAgentBody } from "../pc-agents";
-import { badBody, int, onlyKeys } from "../validate";
+import { isPcAgent, PC_AGENTS, text, validateAgentBody } from "../pc-agents";
+import { badBody, bool, int, isoTime, onlyKeys } from "../validate";
 
 const HISTORY_CAP = 50;
+/** A claimed run request the PC never reported is done after this; a pending one nobody claimed after a day. */
+export const RUN_CLAIMED_TIMEOUT_MS = 2 * 3600_000;
+export const RUN_PENDING_TIMEOUT_MS = 24 * 3600_000;
 
 interface VersionRow { device_id: string; agent: string; version: number; settings: string; schedule: string; paused: number; changed_by: string; changed_at: string; note: string | null }
 
@@ -112,9 +115,95 @@ async function listAgents(c: Ctx): Promise<Response> {
   })));
 }
 
+// ---- Device routes: the caller's own rows only ----
+
+/** Times out stale run requests (minute tick). True when one changed. */
+export async function sweepPcAgentRuns(db: D1Database, nowMs: number): Promise<boolean> {
+  const r = await db.prepare(`UPDATE pc_agent_run_requests SET state = 'done', finished_at = ?1, result = NULL
+    WHERE (state = 'claimed' AND claimed_at < ?2) OR (state = 'pending' AND created_at < ?3)`)
+    .bind(new Date(nowMs).toISOString(), new Date(nowMs - RUN_CLAIMED_TIMEOUT_MS).toISOString(), new Date(nowMs - RUN_PENDING_TIMEOUT_MS).toISOString())
+    .run();
+  return r.meta.changes > 0;
+}
+
+const NEWEST = (n: number) => `SELECT * FROM (SELECT * FROM pc_agent_settings WHERE device_id = ?1 AND agent = ?${n} ORDER BY version DESC LIMIT 1)`;
+
+/** The current version of each agent (one primary-key seek each), then the pending run requests claimed in one UPDATE.
+ * `?agent=` reads one agent and claims nothing (a feed reading its settings at run start). */
+async function deviceSync(c: Ctx): Promise<Response> {
+  const dev = c.caller.deviceId!;
+  const one = c.url.searchParams.get("agent");
+  if (one !== null && !isPcAgent(one)) throw new HttpError(422, "bad_body", `agent must be one of ${PC_AGENTS.join(", ")}`, "agent");
+  const agents = one === null ? [...PC_AGENTS] : [one];
+  const { results } = await c.env.DB.prepare(agents.map((_, i) => NEWEST(i + 2)).join(" UNION ALL ")).bind(dev, ...agents).all<VersionRow>();
+  // The (state, created_at) index: an idle sync reads no request rows.
+  const claimed = one !== null ? [] : (await c.env.DB.prepare(
+    `UPDATE pc_agent_run_requests SET state = 'claimed', claimed_at = ?1
+     WHERE device_id = ?2 AND state = 'pending' RETURNING *`,
+  ).bind(new Date(c.now).toISOString(), dev).all()).results;
+  return json({ agents: results.map(toVersion), run_requests: claimed });
+}
+
+async function deviceSeed(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["agent", "settings", "schedule", "paused"]);
+  const v = validateAgentBody(b.agent, b.settings, b.schedule, b.paused);
+  const dev = c.caller.deviceId!;
+  const db = c.env.DB;
+  const [ins] = await db.batch([
+    db.prepare(`INSERT INTO pc_agent_settings (device_id, agent, version, settings, schedule, paused, changed_by, changed_at, note)
+      SELECT ?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, 'defaults' WHERE NOT EXISTS (SELECT 1 FROM pc_agent_settings WHERE device_id = ?1 AND agent = ?2) RETURNING *`)
+      .bind(dev, b.agent, JSON.stringify(v.settings), JSON.stringify(v.schedule), v.paused ? 1 : 0, c.caller.actor, new Date(c.now).toISOString()),
+    db.prepare("INSERT OR IGNORE INTO pc_agent_status (device_id, agent) VALUES (?, ?)").bind(dev, b.agent),
+  ]);
+  const row = (ins.results as VersionRow[])[0];
+  if (!row) throw new HttpError(409, "already_seeded", "this agent already has settings on the hub; read them with GET /pc-agents/sync");
+  return json(toVersion(row));
+}
+
+async function deviceStatus(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["agents"]);
+  if (!Array.isArray(b.agents) || b.agents.length > PC_AGENTS.length) throw badBody(`agents must be a list of at most ${PC_AGENTS.length}`);
+  const db = c.env.DB;
+  const at = new Date(c.now).toISOString();
+  const stmts = b.agents.map((x: unknown, i: number) => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) throw badBody(`agents[${i}] must be an object`);
+    const a = x as Record<string, unknown>;
+    onlyKeys(a, ["agent", "applied_version", "next_run_at", "timer_state"]);
+    if (!isPcAgent(a.agent)) throw new HttpError(422, "bad_body", `agents[${i}].agent must be one of ${PC_AGENTS.join(", ")}`, `agents[${i}].agent`);
+    const applied = a.applied_version === null ? null : int(a.applied_version, `agents[${i}].applied_version`, 1);
+    const next = a.next_run_at === null ? null : isoTime(a.next_run_at, `agents[${i}].next_run_at`);
+    if (typeof a.timer_state !== "string" || !/^[a-z-]{1,32}$/.test(a.timer_state)) throw badBody(`agents[${i}].timer_state must be 1 to 32 of a-z and -`);
+    return db.prepare("UPDATE pc_agent_status SET applied_version = ?, next_run_at = ?, timer_state = ?, reported_at = ? WHERE device_id = ? AND agent = ?")
+      .bind(applied, next, a.timer_state, at, c.caller.deviceId, a.agent);
+  });
+  const res = stmts.length ? await db.batch(stmts) : [];
+  return json({ ok: true, updated: res.reduce((n, r) => n + r.meta.changes, 0) });
+}
+
+async function deviceRunResult(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["ok", "note"]);
+  const result = JSON.stringify({ ok: bool(b.ok, "ok"), note: text(b.note, "note", 200, false) });
+  const [id] = c.params;
+  const db = c.env.DB;
+  const row = await db.prepare("UPDATE pc_agent_run_requests SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND state = 'claimed' RETURNING *")
+    .bind(new Date(c.now).toISOString(), result, id, c.caller.deviceId).first<{ result: string }>();
+  if (row) return json({ ...row, result: JSON.parse(row.result) });
+  const cur = await db.prepare("SELECT device_id, state FROM pc_agent_run_requests WHERE id = ?").bind(id).first<{ device_id: string; state: string }>();
+  if (!cur) throw notFound("no such run request");
+  if (cur.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's run request");
+  throw new HttpError(409, "bad_state", `run request is ${cur.state}`);
+}
+
 const BOTH = ["person", "device"] as const;
 
 export const pcAgentRoutes: Route[] = [
+  { method: "GET", pattern: /^\/pc-agents\/sync$/, bases: ["device"], handler: deviceSync },
+  { method: "POST", pattern: /^\/pc-agents\/seed$/, bases: ["device"], handler: deviceSeed },
+  { method: "POST", pattern: /^\/pc-agents\/status$/, bases: ["device"], handler: deviceStatus },
+  { method: "POST", pattern: /^\/pc-agents\/runs\/([^/]+)\/result$/, bases: ["device"], handler: deviceRunResult },
   { method: "GET", pattern: /^\/pc-agents$/, bases: [...BOTH], handler: listAgents },
   { method: "PUT", pattern: /^\/pc-agents\/([^/]+)\/([^/]+)$/, bases: [...BOTH], handler: putAgent },
   { method: "GET", pattern: /^\/pc-agents\/([^/]+)\/([^/]+)\/history$/, bases: [...BOTH], handler: history },
