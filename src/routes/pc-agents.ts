@@ -1,4 +1,4 @@
-/** Contract v3.72: PC timer agents. Person routes edit, revert and run; device routes sync, seed and report their own rows. */
+/** Contract v3.73: PC timer agents. Person routes edit, revert and run; device routes sync, seed and report their own rows. */
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { isPcAgent, PC_AGENTS, text, validateAgentBody } from "../pc-agents";

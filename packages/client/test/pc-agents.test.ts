@@ -16,7 +16,7 @@ function fakeFetch(reply: unknown = [], status = 200) {
   return { f, seen };
 }
 
-describe("PC timer agents (v3.72)", () => {
+describe("PC timer agents (v3.73)", () => {
   it("person calls use the contract paths and bodies", async () => {
     const { f, seen } = fakeFetch();
     const c = personClient({ baseUrl: "https://hub.example/", fetch: f });
@@ -47,8 +47,8 @@ describe("PC timer agents (v3.72)", () => {
     expect((e as HubError).field).toBe("schedule.times[0]");
   });
 
-  it("the client package is version 0.30.0", () => {
+  it("the client package is version 0.31.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.30.0");
+    expect(pkg.version).toBe("0.31.0");
   });
 });

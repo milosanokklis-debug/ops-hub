@@ -4,7 +4,7 @@ export class HttpError extends Error {
     readonly status: number,
     readonly error: string,
     readonly detail: string,
-    /** v3.72: the body field a 422 refuses (e.g. `schedule.times[0]`). */
+    /** v3.73: the body field a 422 refuses (e.g. `schedule.times[0]`). */
     readonly field?: string,
   ) {
     super(`${status} ${error}: ${detail}`);

@@ -19,7 +19,7 @@ async function seededDevice(): Promise<TestDevice> {
 
 const sync = async (d: TestDevice, q = "") => (await (await deviceCall(d, "GET", `/pc-agents/sync${q}`)).json()) as Sync;
 
-describe("v3.72 device routes for PC timer agents", () => {
+describe("v3.73 device routes for PC timer agents", () => {
   it("seed writes v1 by the device with the note defaults; a second seed gets 409; sync returns the current version", async () => {
     const d = await makeDevice("personal");
     expect((await sync(d)).agents).toEqual([]);

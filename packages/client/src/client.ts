@@ -15,7 +15,7 @@ import type {
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
 export class HubError extends Error {
-  /** v3.72: `field` names the body field a 422 refused, when the hub says. */
+  /** v3.73: `field` names the body field a 422 refused, when the hub says. */
   constructor(readonly status: number, readonly error: string, readonly detail: string, readonly field?: string) {
     super(`${status} ${error}: ${detail}`);
     this.name = "HubError";
@@ -115,7 +115,7 @@ function taskCalls(send: Send) {
     // v3.18 (a device always reads its own lane; asking for the other lane is 403)
     /** Each PC's last 5-hour and 7-day usage windows. */
     getUsageWindows: (q?: { lane?: Lane }) => send<DeviceUsage[]>("GET", withQuery("/usage/windows", q)),
-    /** Agent runs, newest first; running only with `running: true`. */
+    /** Agent runs, newest first; running only with `running: true`; one agent's only with `agent` (v3.72). */
     listRuns: (q?: RunFilter) => send<AgentRun[]>("GET", withQuery("/runs", q && { ...q, running: q.running === undefined ? undefined : q.running ? 1 : 0 })),
     /** Token and cost totals by role, job and repo for runs that ended in the last 1 or 7 days. */
     runSummary: (q: { lane?: Lane; days: 1 | 7 } | { lane?: Lane; since: string }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
@@ -290,17 +290,17 @@ export function personClient(o: PersonClientOptions) {
     testConnections: (t: { lane: Lane; device?: string }) => send<ConnectionTestResult>("POST", "/connections/test", t),
     /** v3.66: one "Ask me" warning notification with the fix step, once per connection state. */
     connectionHelpmee: (device: string, name: string) => send<{ ok: true; queued: boolean }>("POST", `/connections/${seg(device)}/${seg(name)}/helpmee`, {}),
-    /** v3.72: every PC timer agent (current version, status, feed health, active run request) per device. */
+    /** v3.73: every PC timer agent (current version, status, feed health, active run request) per device. */
     listPcAgents: () => send<PcAgent[]>("GET", "/pc-agents"),
-    /** v3.72: writes version base_version + 1; 409 version_conflict when base_version is not the newest. */
+    /** v3.73: writes version base_version + 1; 409 version_conflict when base_version is not the newest. */
     putPcAgent: (device: string, agent: PcAgentName, b: PcAgentPut) => send<PcAgentVersion>("PUT", `/pc-agents/${seg(device)}/${seg(agent)}`, b),
-    /** v3.72: newest first, at most 50. */
+    /** v3.73: newest first, at most 50. */
     pcAgentHistory: (device: string, agent: PcAgentName, q?: { limit?: number }) =>
       send<PcAgentVersion[]>("GET", withQuery(`/pc-agents/${seg(device)}/${seg(agent)}/history`, q)),
-    /** v3.72: a new version copied from `version`. */
+    /** v3.73: a new version copied from `version`. */
     revertPcAgent: (device: string, agent: PcAgentName, b: { version: number; base_version: number }) =>
       send<PcAgentVersion>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/revert`, b),
-    /** v3.72: one pending run request per device and agent; a second call returns the active one. */
+    /** v3.73: one pending run request per device and agent; a second call returns the active one. */
     runPcAgent: (device: string, agent: PcAgentName) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/run`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */

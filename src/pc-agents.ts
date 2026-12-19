@@ -1,4 +1,4 @@
-/** Contract v3.72: PC timer agents (ops-pc-agents canvas, email, scholarships): settings, schedule, pause. Never a secret. */
+/** Contract v3.73: PC timer agents (ops-pc-agents canvas, email, scholarships): settings, schedule, pause. Never a secret. */
 import { HttpError } from "./http";
 
 export const PC_AGENTS = ["canvas", "email", "scholarships"] as const;

@@ -1,4 +1,4 @@
--- Contract v3.72: PC timer agents (ops-pc-agents canvas, email, scholarships).
+-- Contract v3.73: PC timer agents (ops-pc-agents canvas, email, scholarships).
 -- Settings are immutable versions per (device, agent): an edit or a revert writes version n+1, never an UPDATE.
 CREATE TABLE pc_agent_settings (
   device_id   TEXT NOT NULL REFERENCES devices (id),

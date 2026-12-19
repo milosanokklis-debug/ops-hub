@@ -21,7 +21,7 @@ async function seeded(): Promise<TestDevice> {
 
 const put = (d: TestDevice, body: unknown) => personCall("PUT", `/pc-agents/${d.id}/email`, body);
 
-describe("v3.72 owner routes for PC timer agents", () => {
+describe("v3.73 owner routes for PC timer agents", () => {
   it("a PUT with the current base_version writes v2 with the person as changed_by; history lists it", async () => {
     const d = await seeded();
     const r = await put(d, { ...V1, schedule: { days: ["mon", "wed"], times: ["07:15"] }, base_version: 1, note: "later" });

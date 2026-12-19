@@ -141,7 +141,7 @@
       "name": "loop:pcagents",
       "runs_per_day": 1440,
       "max_rows_read": 3,
-      "note": "v3.72: every minute, times out stale PC timer agent run requests through the (state, created_at) index; reads only pending and claimed requests (at most one per agent on the one ops-pc device)."
+      "note": "v3.73: every minute, times out stale PC timer agent run requests through the (state, created_at) index; reads only pending and claimed requests (at most one per agent on the one ops-pc device)."
     },
     {
       "name": "loop:cron",
@@ -172,7 +172,7 @@
       "name": "GET /d/v1/pc-agents/sync",
       "runs_per_day": 1440,
       "max_rows_read": 6,
-      "note": "v3.72: ops-pc-sync.timer every minute on the one ops-pc device (the personal PC: the timer feeds file personal-lane tasks; a second device doubles this). One primary-key seek per agent (3) and the claim UPDATE through the (state, created_at) index, which reads only pending requests (at most 3). Each feed run also reads its own agent (?agent=, 1 row, a few runs a day)."
+      "note": "v3.73: ops-pc-sync.timer every minute on the one ops-pc device (the personal PC: the timer feeds file personal-lane tasks; a second device doubles this). One primary-key seek per agent (3) and the claim UPDATE through the (state, created_at) index, which reads only pending requests (at most 3). Each feed run also reads its own agent (?agent=, 1 row, a few runs a day)."
     },
     {
       "name": "POST /d/v1/heartbeat",
@@ -187,7 +187,7 @@
       "allow_scan": [
         "correlated:agent_runs"
       ],
-      "note": "v3.72: the planner's timer agents page reads it on open and every 60 s while visible (2 visible hours a day). Per seeded agent (3 on the one ops-pc device): its status row, the newest version by primary key (MAX seek, then the row), the device, feed health, the active run request and the newest qol:<agent> run (correlated:agent_runs, one (agent, started_at) index seek per agent, newest first), each one index seek."
+      "note": "v3.73: the planner's timer agents page reads it on open and every 60 s while visible (2 visible hours a day). Per seeded agent (3 on the one ops-pc device): its status row, the newest version by primary key (MAX seek, then the row), the device, feed health, the active run request and the newest qol:<agent> run (correlated:agent_runs, one (agent, started_at) index seek per agent, newest first), each one index seek."
     },
     {
       "name": "GET /v1/jobs",
@@ -241,6 +241,15 @@
       "runs_per_day": 480,
       "max_rows_read": 135,
       "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
+      "allow_scan": [
+        "correlated:heartbeats"
+      ]
+    },
+    {
+      "name": "GET /v1/runs?lane=hub&agent=ops-builder&limit=10",
+      "runs_per_day": 50,
+      "max_rows_read": 60,
+      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per listed run.",
       "allow_scan": [
         "correlated:heartbeats"
       ]

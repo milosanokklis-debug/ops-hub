@@ -98,9 +98,9 @@ describe("console calls (v3.16)", () => {
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
   });
 
-  it("AC-6.3 the client package is version 0.30.0", () => {
+  it("AC-6.3 the client package is version 0.31.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.30.0");
+    expect(pkg.version).toBe("0.31.0");
   });
 });
 
@@ -112,11 +112,12 @@ describe("v3.18 usage windows, runs and PR calls", () => {
     await c.getUsageWindows();
     await c.listRuns({ lane: "personal", running: true, limit: 10 });
     await c.listRuns({ since: "2026-11-30T00:00:00.000Z" });
+    await c.listRuns({ lane: "hub", agent: "agent-maker", limit: 10 });
     await c.runSummary({ lane: "work", days: 7 });
     await c.listPrs({ lane: "work", since: "2026-11-01T00:00:00.000Z" });
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
       "GET /v1/usage/windows?lane=work", "GET /v1/usage/windows", "GET /v1/runs?lane=personal&running=1&limit=10",
-      "GET /v1/runs?since=2026-11-30T00%3A00%3A00.000Z", "GET /v1/runs/summary?lane=work&days=7",
+      "GET /v1/runs?since=2026-11-30T00%3A00%3A00.000Z", "GET /v1/runs?lane=hub&agent=agent-maker&limit=10", "GET /v1/runs/summary?lane=work&days=7",
       "GET /v1/prs?lane=work&since=2026-11-01T00%3A00%3A00.000Z",
     ]);
   });
