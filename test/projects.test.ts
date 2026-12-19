@@ -522,6 +522,13 @@ describe("v3.75 workspace projects", () => {
     await ready(b.id, "ops-builder");
     expect((await personCall("POST", `/jobs/${a.id}/approve`, {})).status).toBe(200);
     expect(await errorOf(await personCall("POST", `/jobs/${b.id}/approve`, {}))).toBe("no_repo");
+
+    const d = await makeDevice("hub");
+    const claimed: string[] = [];
+    for (let r = await deviceCall(d, "POST", "/queue/claim", { stage: "approved" }); r.status === 200; r = await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })) {
+      claimed.push(((await r.json()) as Job).id);
+    }
+    expect(claimed).toContain(a.id);
   });
 
   it("a console turn on a workspace creates repo-less jobs; a repo is 422", async () => {
