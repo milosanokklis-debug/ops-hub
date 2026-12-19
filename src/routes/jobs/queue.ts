@@ -31,7 +31,7 @@ export async function claim(c: Ctx): Promise<Response> {
     : stage === "audit"
       ? "j.state = 'approved' AND j.auditor IS NOT NULL"
       : stage === "approved"
-        ? `j.state = 'approved' AND j.repo <> '' AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
+        ? `j.state = 'approved' AND (j.repo <> '' OR (j.agent = 'local-builder' AND j.project_id IN (SELECT id FROM projects WHERE kind = 'workspace'))) AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
         : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   // v3.31: a lane over its project usage cap skips counted project jobs; change jobs stay claimable.
   const skip = o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "";
@@ -139,7 +139,9 @@ export async function qualify(c: Ctx): Promise<Response> {
   let repo: string | null = null;
   let related: string | null = null;
   if (given !== null || b.related_repos !== undefined) {
-    const row = (await c.env.DB.prepare("SELECT lane, repo FROM jobs WHERE id = ?").bind(c.params[0]).first<{ lane: Lane; repo: string }>())!;
+    const row = (await c.env.DB.prepare("SELECT lane, repo, (SELECT kind FROM projects WHERE id = jobs.project_id) AS kind FROM jobs WHERE id = ?")
+      .bind(c.params[0]).first<{ lane: Lane; repo: string; kind: string | null }>())!;
+    if (row.kind === "workspace") throw badBody("a workspace job has no repo");
     if (given !== null && row.repo && row.repo.toLowerCase() !== given.toLowerCase()) throw badState("the job's main repo is set; name other repos in related_repos");
     if (!row.repo) repo = given;
     const main = repo ?? row.repo;

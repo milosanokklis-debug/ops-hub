@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, personCall } from "./helpers";
+import { call, deviceCall, deviceReq, makeDevice, personCall } from "./helpers";
 import { tick } from "./loop-helpers";
 import { body, newProject, sec, type Project } from "./project-helpers";
 
@@ -495,7 +495,7 @@ describe("v3.68 project manager: job activity and the pm: job cap", () => {
   });
 });
 
-describe("v3.76 POST /projects/:id/finish", () => {
+describe("v3.77 POST /projects/:id/finish", () => {
   const autoActive = async () => {
     const p = await newProject();
     expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
@@ -541,5 +541,91 @@ describe("v3.76 POST /projects/:id/finish", () => {
     expect(await errorOf(await finish(d, p.id, "proof"))).toBe("not_ready");
     expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
     expect((await finish(d, p.id, "proof")).status).toBe(200);
+  });
+});
+
+describe("v3.76 workspace projects", () => {
+  const ready = (id: string, agent: string) =>
+    env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', agent = ?, tier = 'sonnet', mode = 'light', handoff = 'h' WHERE id = ?").bind(agent, id).run();
+
+  it("opens active at once with a console and no plan job; its jobs take no repo; only local-builder is approved without one", async () => {
+    const r = await personCall("POST", "/projects", body({ lane: "hub", kind: "workspace", repos: undefined }));
+    expect(r.status).toBe(201);
+    const ws = (await r.json()) as Project & { kind: string };
+    expect(ws).toMatchObject({ kind: "workspace", state: "active", repos: [], jobs: [] });
+    expect(ws.changes).toEqual([expect.objectContaining({ kind: "scope", text: "workspace created" })]);
+    expect((await personCall("GET", `/projects/${ws.id}/console`)).status).toBe(200);
+    const listed = (await (await personCall("GET", "/projects?lane=hub")).json()) as { id: string; kind: string }[];
+    expect(listed.find((p) => p.id === ws.id)?.kind).toBe("workspace");
+    expect((await getProject((await newProject()).id) as Project & { kind: string }).kind).toBe("coding");
+
+    expect(await errorOf(await personCall("POST", "/projects", body({ kind: "workspace" })))).toBe("bad_body");
+    expect(await errorOf(await personCall("POST", "/projects", body({ kind: "other" })))).toBe("bad_body");
+
+    const job = (n: string, extra: Record<string, unknown> = {}) => personCall("POST", `/projects/${ws.id}/jobs`, { title: `Research ${n}`, prompt: "Find", idempotency_key: `ws-${n}-${crypto.randomUUID()}`, ...extra });
+    expect(await errorOf(await job("repo", { repo: "milosanokklis-debug/ops-hub" }))).toBe("bad_body");
+    const a = (await (await job("a")).json()) as Job;
+    const b = (await (await job("b")).json()) as Job;
+    expect(a).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
+    await ready(a.id, "local-builder");
+    await ready(b.id, "ops-builder");
+    expect((await personCall("POST", `/jobs/${a.id}/approve`, {})).status).toBe(200);
+    expect(await errorOf(await personCall("POST", `/jobs/${b.id}/approve`, {}))).toBe("no_repo");
+
+    const d = await makeDevice("hub");
+    const claimed: string[] = [];
+    for (let r = await deviceCall(d, "POST", "/queue/claim", { stage: "approved" }); r.status === 200; r = await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })) {
+      claimed.push(((await r.json()) as Job).id);
+    }
+    expect(claimed).toContain(a.id);
+  });
+
+  it("the Qualifier cannot give a workspace job a repo (422), and approve refuses a workspace job with a repo", async () => {
+    const ws = (await (await personCall("POST", "/projects", body({ lane: "hub", kind: "workspace", repos: undefined }))).json()) as Project;
+    const job = async () => (await (await personCall("POST", `/projects/${ws.id}/jobs`, { title: "Q", prompt: "Find", idempotency_key: `wq-${crypto.randomUUID()}` })).json()) as Job;
+    const d = await makeDevice("hub");
+    const claim = async (id: string) => {
+      await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE lane = 'hub' AND state = 'qualifying' AND id <> ?").bind(id).run();
+      await env.DB.prepare("UPDATE jobs SET state = 'qualifying', flow = 'v3', claimed_by = NULL WHERE id = ?").bind(id).run();
+      expect((await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" })).status).toBe(200);
+    };
+    const q = { handoff: "# H", brief: "B", agent: "local-builder", tier: "sonnet", mode: "light", reasoning: "R" };
+    const a = await job();
+    await claim(a.id);
+    for (const over of [{ repo: "milosanokklis-debug/ops-hub" }, { repo: "milosanokklis-debug/ops-hub", related_repos: ["milosanokklis-debug/ops-controller"] }]) {
+      const r = await deviceCall(d, "POST", `/queue/${a.id}/qualify`, { ...q, ...over });
+      expect(r.status).toBe(422);
+      expect(await r.text()).toContain("a workspace job has no repo");
+    }
+    expect(((await (await personCall("GET", `/jobs/${a.id}`)).json()) as Job).repo).toBeNull();
+    const ok = await deviceCall(d, "POST", `/queue/${a.id}/qualify`, q);
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect(((await ok.json()) as Job).repo).toBeNull();
+
+    for (const agent of ["local-builder", "ops-builder"]) {
+      const b = await job();
+      await env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', agent = ?, tier = 'sonnet', mode = 'light', handoff = 'h', repo = 'milosanokklis-debug/ops-hub' WHERE id = ?").bind(agent, b.id).run();
+      const r = await personCall("POST", `/jobs/${b.id}/approve`, {});
+      expect(r.status).toBe(409);
+      expect(await r.text()).toContain("a workspace job runs on local-builder with no repo");
+    }
+  });
+
+  it("a console turn on a workspace creates repo-less jobs; a repo is 422", async () => {
+    const w = await makeDevice("work");
+    const ws = (await (await personCall("POST", "/projects", body({ kind: "workspace", repos: [] }))).json()) as Project;
+    const { terminal } = (await (await personCall("GET", `/projects/${ws.id}/console`)).json()) as { terminal: number };
+    await personCall("POST", `/consoles/work/messages?terminal=${terminal}`, { text: "go" });
+    const claim = await deviceCall(w, "POST", "/console/claim", { terminal });
+    const token = ((await claim.json()) as { token: string }).token;
+    const send = async (extra: Record<string, unknown>) => {
+      const req = await deviceReq(w, "POST", "/console/jobs", { lane: "work", path: "-", title: "Look up", prompt: "x", idempotency_key: `wsc-${crypto.randomUUID()}`, ...extra });
+      req.headers.set("X-Console-Token", token);
+      return call(req);
+    };
+    expect(await errorOf(await send({ repo: "o/main" }))).toBe("bad_body");
+    const made = await send({});
+    expect(made.status).toBe(201);
+    expect((await made.json()) as Job).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
   });
 });

@@ -192,7 +192,7 @@ function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStateme
 type StepProject = { id: string; lane: string; title: string; drive: string; verify_requested_at: string | null };
 
 /**
- * One project's step. v3.76: an AUTO project whose sections are all done or skipped stays active: the first time, it
+ * One project's step. v3.77: an AUTO project whose sections are all done or skipped stays active: the first time, it
  * sets verify_requested_at and waits for the manager's POST /projects/:id/finish.
  */
 export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], at: string): D1PreparedStatement[] {

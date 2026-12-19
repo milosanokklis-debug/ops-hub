@@ -10,7 +10,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
-  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
+  ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -141,7 +141,7 @@ function taskCalls(send: Send) {
     /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.68: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
-    /** v3.76: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
+    /** v3.77: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
     finishProject: (id: string, proof: string) => send<Project>("POST", `/projects/${seg(id)}/finish`, { proof }),
   };
 }
@@ -246,6 +246,10 @@ export function deviceClient(o: DeviceClientOptions) {
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
+        /** v3.76, project console turns only (a lane terminal's turn is 409 not_project_console). */
+        project: () => t<ConsoleProject>("GET", "/console/project"),
+        /** v3.76: a note in the turn's project log, by console:<lane>. */
+        projectNote: (text: string) => t<Project>("POST", "/console/project/changes", { text }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
         archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
@@ -310,6 +314,10 @@ export function personClient(o: PersonClientOptions) {
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
+    /** v3.76: the project's console (404 no_console before it is opened). */
+    getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
+    /** v3.76: opens the project's console once; then returns the open one. */
+    openProjectConsole: (id: string) => send<Console>("POST", `/projects/${seg(id)}/console`, {}),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */
     setDrive: (id: string, drive: Drive) => send<Job>("POST", `/jobs/${seg(id)}/drive`, { drive }),

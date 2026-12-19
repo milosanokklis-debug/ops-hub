@@ -6,7 +6,7 @@ import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
 import { consoleTurn } from "./console-helpers";
-import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
+import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
 interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
@@ -91,7 +91,7 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
-/** v3.76: an AUTO work project at the done gate (a plan job, three sections with done jobs), seeded uncounted just
+/** v3.77: an AUTO work project at the done gate (a plan job, three sections with done jobs), seeded uncounted just
  * before its finish request; its entry comes last so no earlier entry reads it. */
 async function seedAutoProject(id: string): Promise<void> {
   const at = new Date(NOW).toISOString();
@@ -118,6 +118,12 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/v1/projects/{id}/console") {
+    const r = await personCall("POST", "/projects", { lane: "work", title: "Budget", proposal: "p", repos: [], idempotency_key: `budget-${crypto.randomUUID()}` });
+    const id = ((await r.json()) as { id: string }).id;
+    await personCall("POST", `/projects/${id}/console`, {});
+    return personReq(method, `/projects/${id}/console`);
+  }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -137,7 +143,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     hub = await makeDevice("hub");
   });
 
-  it("v3.76: the manager's POST /projects/:id/finish has a budget entry", () => {
+  it("v3.77: the manager's POST /projects/:id/finish has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
   });
 

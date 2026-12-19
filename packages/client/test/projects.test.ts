@@ -75,7 +75,7 @@ describe("v3.39 start sections", () => {
   });
 });
 
-describe("v3.76 the done gate", () => {
+describe("v3.77 the done gate", () => {
   it("step 2: finishProject POSTs the proof to /projects/:id/finish; Project carries verify_requested_at and verified_at", async () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch();
@@ -84,5 +84,25 @@ describe("v3.76 the done gate", () => {
     expect(seen.map(call)).toEqual([["POST /d/v1/projects/p%201/finish", { proof: "all green" }]]);
     const gate: Pick<Project, "verify_requested_at" | "verified_at"> & Pick<ProjectSummary, "verify_requested_at" | "verified_at"> = { verify_requested_at: null, verified_at: "2026-12-19T00:00:00.000Z" };
     expect(gate.verified_at).toBe("2026-12-19T00:00:00.000Z");
+  });
+});
+
+describe("v3.76 project consoles and workspaces", () => {
+  it("the person client opens and reads a project's console; the turn reads its project and logs a note", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.createProject({ lane: "hub", kind: "workspace", title: "W", proposal: "Research", idempotency_key: "w" });
+    await c.getProjectConsole("p 1");
+    await c.openProjectConsole("p1");
+    const d = deviceClient({ baseUrl: BASE, deviceId: "d1", privateKey: (await generateDeviceKeys()).privateKey, fetch: f }).consoleTurn("tok");
+    await d.project();
+    await d.projectNote("found it");
+    expect(seen.map(call)).toEqual([
+      ["POST /v1/projects", { lane: "hub", kind: "workspace", title: "W", proposal: "Research", idempotency_key: "w" }],
+      ["GET /v1/projects/p%201/console", undefined],
+      ["POST /v1/projects/p1/console", {}],
+      ["GET /d/v1/console/project", undefined],
+      ["POST /d/v1/console/project/changes", { text: "found it" }],
+    ]);
   });
 });
