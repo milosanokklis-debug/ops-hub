@@ -40,13 +40,15 @@ export async function addProof(c: Ctx): Promise<Response> {
 
   const id = c.params[0];
   const head = await jobHead(c, id);
-  if (head.state !== "building" && head.state !== "review") throw badState("only a building or review job takes a proof");
+  // A Qualifier question is answered while the job is needs_answers: its answer proof is taken then too (v3.79).
+  const states = kind === "answer" ? ["building", "review", "needs_answers"] : ["building", "review"];
+  if (!states.includes(head.state)) throw badState("only a building or review job takes a proof (and a needs_answers job an answer proof)");
   const db = c.env.DB;
   const proof = { id: crypto.randomUUID(), job_id: id, step, kind, repo, sha, command, exit_code: exit, excerpt, link, actor: c.caller.actor, created_at: iso(c.now) };
   const [ins] = await db.batch([
     db.prepare(
       `INSERT INTO job_proofs (${COLS}) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
-       WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2 AND state IN ('building', 'review') AND proof_count < ${MAX_PROOFS}) RETURNING id`,
+       WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ?2 AND state IN (${states.map((x) => `'${x}'`).join(", ")}) AND proof_count < ${MAX_PROOFS}) RETURNING id`,
     ).bind(...Object.values(proof)),
     db.prepare("UPDATE jobs SET proof_count = proof_count + 1, last_activity_at = ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM job_proofs WHERE id = ?3)").bind(proof.created_at, id, proof.id),
   ]);
