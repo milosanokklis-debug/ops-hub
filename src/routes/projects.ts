@@ -6,7 +6,7 @@ import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
@@ -48,16 +48,18 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 
 /** GET /projects/:id: the project with its sections, jobs and change log. */
 async function full(db: D1Database, p: ProjectRow) {
-  const sections = await loadSections(db, [p.id]);
-  const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
-  const { results: changes } = await db.prepare(
-    "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
-  ).bind(p.id).all();
-  const { results: use } = await db.prepare(
-    `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
+  const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }] = await db.batch([
+    sectionsQuery(db, [p.id]),
+    db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
+    db.prepare(
+      "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
+    ).bind(p.id),
+    db.prepare(
+      `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
      FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
-  ).bind(p.id).all<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>();
+    ).bind(p.id),
+  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string }>, D1Result, D1Result<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>];
+  const states = sectionStates(sections);
   const usage = (manual: number) => {
     const { manual: _m, ...u } = use.find((x) => x.manual === manual) ?? { manual, runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 };
     return u;

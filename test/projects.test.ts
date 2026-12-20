@@ -1,8 +1,9 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { call, deviceCall, deviceReq, makeDevice, personCall } from "./helpers";
 import { tick } from "./loop-helpers";
 import { body, newProject, sec, type Project } from "./project-helpers";
+import { loadSections, sectionsQuery } from "../src/projects";
 
 interface Job { id: string; state: string; drive: string; project_id: string; project_role: string; repo: string; related_repos: string[]; title: string; prompt: string }
 
@@ -627,5 +628,33 @@ describe("v3.76 workspace projects", () => {
     const made = await send({});
     expect(made.status).toBe(201);
     expect((await made.json()) as Job).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
+  });
+});
+
+describe("GET /projects/:id reads in one round trip", () => {
+  it("sectionsQuery returns the rows loadSections does", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"])]);
+    const { results } = await sectionsQuery(env.DB, [p.id]).all();
+    expect(results).toHaveLength(2);
+    expect(results).toEqual(await loadSections(env.DB, [p.id]));
+  });
+
+  it("returns sections, jobs, changes and usage from a single db.batch", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a"), sec("b", ["a"])]);
+    const jid = await startSection(p.id, "a", "done");
+    const d = await makeDevice("work");
+    await env.DB.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, cost_usd, input_tokens, output_tokens, updated_at) VALUES (?, 'work', 'r1', 'builder', ?, '2026-12-01T00:00:00.000Z', 1.5, 10, 20, '2026-12-01T00:00:00.000Z')").bind(d.id, jid).run();
+    const batch = vi.spyOn(env.DB, "batch");
+    const got = await getProject(p.id);
+    const calls = batch.mock.calls.length;
+    batch.mockRestore();
+    expect(calls).toBe(1);
+    expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "done"], ["b", "ready"]]);
+    expect(got.jobs.map((j) => j.id)).toContain(jid);
+    expect(got.changes).toEqual(expect.any(Array));
+    expect(got.usage).toEqual({ runs: 1, cost_usd: 1.5, input_tokens: 10, output_tokens: 20 });
+    expect(got.usage_manual).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
   });
 });

@@ -15,13 +15,18 @@ export interface SectionRow {
   job_state: string | null; job_title: string | null; job_pr_url: string | null; job_pr_urls: string | null;
 }
 
-/** Sections of the given projects with their job's read state, in position order. */
-export async function loadSections(db: D1Database, projectIds: string[]): Promise<SectionRow[]> {
-  const { results } = await db.prepare(
+/** The statement behind loadSections, for callers that batch it. */
+export function sectionsQuery(db: D1Database, projectIds: string[]): D1PreparedStatement {
+  return db.prepare(
     `SELECT s.*, (SELECT ${READ_STATE} FROM jobs WHERE id = s.job_id) AS job_state, j.title AS job_title, j.pr_url AS job_pr_url, j.pr_urls AS job_pr_urls
      FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id
      WHERE s.project_id IN (SELECT value FROM json_each(?)) ORDER BY s.project_id, s.position`,
-  ).bind(JSON.stringify(projectIds)).all<SectionRow>();
+  ).bind(JSON.stringify(projectIds));
+}
+
+/** Sections of the given projects with their job's read state, in position order. */
+export async function loadSections(db: D1Database, projectIds: string[]): Promise<SectionRow[]> {
+  const { results } = await sectionsQuery(db, projectIds).all<SectionRow>();
   return results;
 }
 
