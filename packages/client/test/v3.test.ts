@@ -117,7 +117,7 @@ describe("contract v3 calls", () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch();
     const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
-    await c.claim({ stage: "approved", exclude_repos: ["o/busy"] });
-    expect(bodyOf(seen[0])).toEqual({ stage: "approved", exclude_repos: ["o/busy"] });
+    await c.claim({ stage: "approved", exclude_repos: ["o/full"] });
+    expect(bodyOf(seen[0])).toEqual({ stage: "approved", exclude_repos: ["o/full"] });
   });
 });
