@@ -83,6 +83,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
 | POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
 | POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.82 | v3.82 |
+| POST /queue/claim | Optional `agent` (a known agent name, else 422): claims only that agent's oldest job of the stage. Without it unchanged; a hub before it ignores the field. Client 0.39.0; see v3.83 | v3.83 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2413,3 +2414,16 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   proofs once more per `opsctl job qa` PASS (at most 301 rows, a few a day).
 - **Client 0.38.0.** `ClaimProofItem`, `ClaimProofKind`; `FindingInput.proof` (required); `Finding.proof`; the
   `JobProofKind` union gains the claim kinds.
+
+## Contract v3.83: claim one agent's jobs
+
+`POST /d/v1/queue/claim` takes an optional `agent`: one of the known agent names (`GET /agents`); anything else,
+including a non-string, is 422 `bad_body`. With it the claim takes the oldest job of the stage whose `agent` is that
+name, in the same atomic statement; without it the claim is unchanged. opsctl sends `{stage: "approved", agent:
+"local-builder"}` while its repo build slots are full, so a local-builder (no repo, no worktree) still starts. A hub
+before v3.83 ignores the field and returns the oldest job, which opsctl then holds as before.
+
+- **Order.** Hub first, then opsctl.
+- **D1 reads per day.** No new loop or query: at most one more claim per listener tick (60 s), and only while a PC's
+  build slots are full and an approved local-builder is in the job list it already read.
+- **Client 0.39.0.** `claim({stage, exclude_projects?, agent?})`.
