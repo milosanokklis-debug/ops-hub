@@ -94,6 +94,7 @@ async function emailHit(c: Ctx, lane: string, expires: string): Promise<void> {
   const r = await sendEmail(c.env, (await loadSettings(db)).email_to, `Claude usage limit reached: lane ${lane}`, body, c.now);
   const type = r === "sent" ? "email.sent" : r.startsWith("skipped") ? "email.skipped" : "email.failed";
   await eventDirect(db, `usage:${lane}`, { at, actor: "hub", type }, { result: r }).run();
+  // Budget: only on a failed send: 1 write per failed hit email, none when sends succeed.
   if (type === "email.failed") await db.prepare("UPDATE usage_state SET hit_emailed_at = NULL WHERE lane = ? AND hit_emailed_at = ?").bind(lane, at).run();
 }
 
