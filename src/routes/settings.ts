@@ -75,7 +75,7 @@ async function putUsage(c: Ctx): Promise<Response> {
   return json({ lane, state, set_at: setAt, expires_at: expires });
 }
 
-/** The first hit of a lane's near_limit period emails the owner; the conditional update makes it once. */
+/** The first hit of a lane's near_limit period emails the owner; the conditional update makes it once; a failed send releases the claim so the next hit retries. */
 async function emailHit(c: Ctx, lane: string, expires: string): Promise<void> {
   const db = c.env.DB;
   const at = iso(c.now);
@@ -94,6 +94,7 @@ async function emailHit(c: Ctx, lane: string, expires: string): Promise<void> {
   const r = await sendEmail(c.env, (await loadSettings(db)).email_to, `Claude usage limit reached: lane ${lane}`, body, c.now);
   const type = r === "sent" ? "email.sent" : r.startsWith("skipped") ? "email.skipped" : "email.failed";
   await eventDirect(db, `usage:${lane}`, { at, actor: "hub", type }, { result: r }).run();
+  if (type === "email.failed") await db.prepare("UPDATE usage_state SET hit_emailed_at = NULL WHERE lane = ? AND hit_emailed_at = ?").bind(lane, at).run();
 }
 
 async function getUsage(c: Ctx): Promise<Response> {

@@ -52,13 +52,14 @@ describe("v3.28 usage limit email", () => {
       sent.push({ to: m.to as string, raw: String(m["EmailMessage::raw"] ?? m.raw) });
     } } as unknown as SendEmail;
     const d = await makeDevice("personal");
+    const before = (await emailEvents("personal")).length;
     const body = { state: "near_limit", ttl_min: 60, hit: true };
     expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
     expect(sent).toHaveLength(0);
     expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
     expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
     expect(sent).toHaveLength(1);
-    expect(await emailEvents("personal")).toEqual(["email.failed", "email.sent"]);
+    expect((await emailEvents("personal")).slice(before)).toEqual(["email.failed", "email.sent"]);
   });
 
   it("AC-2.3 hit needs near_limit; no email_to is skipped and logged, never an error", async () => {
