@@ -1,7 +1,7 @@
 /** v3.42: the auditor scheduler (minute loop): sweep commands for lane-sweep, audit jobs for the other auditors. */
 import { newToken } from "../events";
 import { assertHubRepos } from "../hub-repos";
-import { approvedJobInsert, AUDIT_REPOS, type AuditorRow, BLOCKED_REASON, CADENCE_MS } from "../routes/auditors";
+import { approvedJobInsert, AUDIT_REPOS, type AuditorRow, BLOCKED_REASON, CADENCE_MS, FINISHED } from "../routes/auditors";
 import { iso } from "../time";
 
 const HUB = "service:hub";
@@ -16,6 +16,8 @@ const BACKOFF_DISK_GB = 5;
 /** Runs each enabled, due auditor; one blocked records its reason as last_skip_reason (written only when it changes). */
 export async function auditorsLoop(db: D1Database, nowMs: number): Promise<boolean> {
   const now = iso(nowMs);
+  await db.prepare(`UPDATE improvement_agents SET current_target = NULL, updated_at = ? WHERE current_target IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.auditor = improvement_agents.key AND j.state NOT IN ${FINISHED})`).bind(now).run();
   const { results } = await db.prepare(`SELECT a.*, ${BLOCKED_REASON} AS reason FROM improvement_agents a WHERE a.enabled = 1 AND a.next_run_at <= ?
     ORDER BY a.key = 'lane-sweep' DESC, a.key`).bind(now).all<AuditorRow & { reason: string | null }>();
   const skipped = results.filter((a) => a.reason !== null && a.reason !== a.last_skip_reason);
