@@ -104,6 +104,29 @@ describe("v3.18 GET /runs", () => {
     expect(running.some((r) => r.run_key === "done" && r.device_id === alive.id)).toBe(false);
   });
 
+  it("AC-1 an open run whose job is done or cancelled is not running, even on a device with a fresh heartbeat", async () => {
+    const w = await makeDevice("work");
+    const ids = { done: await job("work"), cancelled: await job("work"), building: await job("work") };
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(ids.done).run();
+    await env.DB.prepare("UPDATE jobs SET state = 'failed', note = 'cancelled by owner' WHERE id = ?").bind(ids.cancelled).run();
+    for (const [k, id] of Object.entries(ids)) await post(w, { run_key: k, role: "auditor", agent: "agent-improver", job_id: id, started_at: ago(120) });
+    await post(w, { run_key: "nojob", role: "auditor", agent: "agent-improver", started_at: ago(120) });
+    expect((await deviceCall(w, "POST", "/heartbeat", { running_jobs: 1, disk_free_gb: 10 })).status).toBe(200);
+    for (const q of ["/runs?lane=work&running=1&limit=500", "/runs?lane=work&agent=agent-improver&limit=500"]) {
+      const rows = (await (await personCall("GET", q)).json()) as { run_key: string; device_id: string; running: boolean; outcome: string | null }[];
+      const pick = (k: string) => rows.find((r) => r.device_id === w.id && r.run_key === k);
+      expect(pick("building"), q).toMatchObject({ running: true, outcome: null });
+      expect(pick("nojob"), q).toMatchObject({ running: true, outcome: null });
+      if (q.includes("running=1")) {
+        expect(pick("done"), q).toBeUndefined();
+        expect(pick("cancelled"), q).toBeUndefined();
+      } else {
+        expect(pick("done"), q).toMatchObject({ running: false, outcome: "unknown" });
+        expect(pick("cancelled"), q).toMatchObject({ running: false, outcome: "unknown" });
+      }
+    }
+  });
+
   it("since filters by started_at, newest first", async () => {
     const w = await makeDevice("work");
     await post(w, { run_key: "old", role: "builder", started_at: ago(600) });
