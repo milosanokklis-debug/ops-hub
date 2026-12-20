@@ -55,6 +55,9 @@ export async function create(c: Ctx): Promise<Response> {
   ]);
   const { wtoken, ...row } = (sel.results as (JobRow & { wtoken: string })[])[0];
   if (c.caller.lane && row.lane !== c.caller.lane) throw wrongLane();
+  if (wtoken !== token && row.project_id !== (c.caller.projectId ?? null)) {
+    throw new HttpError(409, "idempotency_conflict", "this idempotency_key belongs to a job in another project or outside any project");
+  }
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
