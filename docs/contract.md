@@ -79,7 +79,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
 | GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
-| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.37.0. Hub and opsctl in one release; see v3.79 | v3.79 |
+| GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
+| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.37.0. Hub and opsctl in one release; see v3.80 | v3.80 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -941,13 +942,17 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
     and `device_id` and `lane` from the caller.
 - `UNIQUE(device_id, run_key)`: the start post and the end post are one row. A later post fills in the fields it
   carries and never clears one, so a retried start post cannot reopen an ended run. Returns the run (AgentRun).
-- Rows are kept 30 days (the timer prunes by `started_at`).
+- Rows are kept 30 days (the timer prunes by `started_at`). v3.79: the same hourly timer ends every open run that is
+  not running (its job finished, or its row and device heartbeat are over 10 minutes old) with `ended_at` = now and
+  `outcome: "unknown"`; a late end post still sets its own `ended_at` and `outcome`.
 
 `GET /runs?lane=&since=&running=1&agent=&limit=` (device, person). Runs, newest `started_at` first, with `device_name`,
 `job_title` and `running`. `since` filters on `started_at`; `limit` 1..500 (default 50). v3.72: `agent` keeps only
 that agent's runs (a malformed name is 422).
 - An open run (`ended_at` null) is `running` while its row or its device's last heartbeat is under 10 minutes old.
   A stale open run is not running and reads `outcome: "unknown"` (a run killed while the listener was down).
+  v3.79: an open run whose job is `done`, `failed` (cancelled too), or `dead` is not running either, whatever the
+  heartbeat; a run with no job keeps the heartbeat rule alone.
 - `running=1` returns only running runs.
 
 `GET /runs/summary?lane=&days=1|7` (device, person; days default 1). Sums for runs that **ended** in the last 1 or 7
@@ -1486,7 +1491,8 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
 - **GET /admin/auditors** → `{kill_switch, auditors: [{key, enabled, cadence, targets, last_run_at, next_run_at,
   current_target, running_job_id, selftest: {state: passed|failed|null, at, details}, stats: {fix_jobs_started,
   fix_jobs_merged, cost_usd, fix_cost_usd, findings_open}}]}` ordered by key. `running_job_id`: a job with
-  `jobs.auditor` = the key whose state is not `done`, `dead` or `failed`. Stats: `fix_jobs_started` = the auditor's
+  `jobs.auditor` = the key whose state is not `done`, `dead` or `failed` (a cancel is `failed`). v3.79: `current_target`
+  is null while `running_job_id` is null, and the auditor loop clears a stored target once its auditor has no open job. Stats: `fix_jobs_started` = the auditor's
   findings with a fix job, `fix_jobs_merged` = those whose job is `done`, `cost_usd` = the sum of `usage_daily.cost_usd`
   where agent = the key (all kept days), `fix_cost_usd` = the sum of `agent_runs.cost_usd` of the fix jobs,
   `findings_open` = findings in state `open`.
@@ -2335,7 +2341,24 @@ tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) 
   `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
 - **Client** 0.36.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
 
-## Contract v3.79: proof-first for every agent
+## Contract v3.79: running only while the run is open
+
+The owner saw agent-improver "running" for days with every agent-improver job done or cancelled. An `agent_runs` row
+that never got its end post stayed open, and its device kept heartbeating, so GET /runs called it running.
+
+- **GET /runs.** `running` also needs the run's job (when it has one) to be in a state other than `done`, `failed` or
+  `dead`. Cancelled jobs are stored `failed`, so they are covered. Such a run reads `running: false, outcome:
+  "unknown"`, and `running=1` leaves it out. Runs with no job keep the heartbeat rule alone.
+- **Prune.** The hourly `runs` timer ends every open run that is not running with `ended_at` = now and `outcome:
+  "unknown"`. A late end post still wins (`ended_at` and `outcome` are filled from the post).
+- **GET /admin/auditors.** `current_target` is null while `running_job_id` is null. The auditor loop sets a stored
+  `current_target` to NULL once its auditor has no open job.
+- **Shape.** No field added or removed; no client change. A planner that reads `running` and `current_target` needs no
+  change, but the Auditors card no longer shows a target without an open run.
+- **D1 reads per day.** GET /runs: none extra (the job is already joined). Prune: the open runs through
+  `agent_runs_lane_ended`, one jobs primary-key lookup and one `heartbeats_device_at` search each, 24 runs a day. Auditor
+  loop: the 5 auditor rows plus one `jobs_auditor` probe per auditor with a target set, 288 runs a day (about +1440 rows).
+## Contract v3.80: proof-first for every agent
 
 Every agent that judges or changes work backs its verdict, finding, answer or fix with a small claim proof. opsctl
 parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a finding without one.
@@ -2345,7 +2368,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
 - **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
   JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
-  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.79 has `proof:
+  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.80 has `proof:
   null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
   again stores the new proof on it (200); an open finding that has a proof keeps it.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
@@ -2356,7 +2379,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   every other kind still needs `building` or `review`. opsctl stores one when QA Kevin records a verdict, a Builder records the critical gate,
   BigBossSteven answers with a claim, or Devops pushes a fix; `qa.check` and `gate.check` hold a verdict that has no
   record at its sha. The `qa: ...` and `gate: ...` progress entries are unchanged.
-- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.79 gets 422 `proof_required` on POST
+- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.80 gets 422 `proof_required` on POST
   /admin/findings until it updates. Then the planner.
 - **D1 reads per day.** POST /admin/findings and the fix route read one more column of the row they already read; no
   new loop, poll or query. Each verdict, answer or fix writes one more proof row (a few a day). opsctl reads the job's
