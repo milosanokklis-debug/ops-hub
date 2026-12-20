@@ -92,7 +92,7 @@ describe("contract v3 calls", () => {
     expect(seen.map(line)).toEqual(["GET /d/v1/jobs/j%201"]);
   });
 
-  it("v3.63 getJob returns handoff_at; the client is 0.38.0", async () => {
+  it("v3.63 getJob returns handoff_at; the client is 0.39.0", async () => {
     const keys = await generateDeviceKeys();
     const at = "2026-12-12T10:00:00.000Z";
     const f = (async () => Response.json({ id: "j1", handoff: "# H", handoff_at: at })) as typeof fetch;
@@ -101,6 +101,15 @@ describe("contract v3 calls", () => {
     const got: string | null | undefined = job.handoff_at;
     expect(got).toBe(at);
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.38.0");
+    expect(pkg.version).toBe("0.39.0");
+  });
+
+  it("v3.83 claim sends an optional agent", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await c.claim({ stage: "approved", agent: "local-builder" });
+    expect(seen.map(line)).toEqual(["POST /d/v1/queue/claim"]);
+    expect(bodyOf(seen[0])).toEqual({ stage: "approved", agent: "local-builder" });
   });
 });
