@@ -84,6 +84,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
 | POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.82 | v3.82 |
 | POST /queue/claim | Optional `agent` (a known agent name, else 422): claims only that agent's oldest job of the stage. Without it unchanged; a hub before it ignores the field. Client 0.39.0; see v3.83 | v3.83 |
+| POST /queue/claim | Optional `exclude_repos` (0 to 20 owner/name, else 422): the claim skips jobs whose repo or a related repo is one of them (case-insensitive). Without it, or empty, unchanged; a hub before it ignores the field. Client 0.40.0; see v3.84 | v3.84 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2427,3 +2428,18 @@ before v3.83 ignores the field and returns the oldest job, which opsctl then hol
 - **D1 reads per day.** No new loop or query: at most one more claim per listener tick (60 s), and only while a PC's
   build slots are full and an approved local-builder is in the job list it already read.
 - **Client 0.39.0.** `claim({stage, exclude_projects?, agent?})`.
+
+## Contract v3.84: claim around full repos
+
+`POST /d/v1/queue/claim` takes an optional `exclude_repos`: 0 to 20 `owner/name` (see `repoName`); anything else is
+422 `bad_body`. The claim then takes the oldest job of the stage whose repo and related repos are none of them
+(compared case-insensitively), in the same atomic statement; without it, or with an empty list, the claim is
+unchanged. opsctl sends the repos at its `max_builds_per_repo` with every approved claim. Before, the hub returned
+the oldest approved job even when it was on such a repo: the PC held it, its held queue filled up, claims stopped, and
+a newer job on a repo with room waited for hours with a build slot free (kit fault
+`listener-approved-job-lease-lost-unclaimed`). A hub before v3.84 ignores the field and behaves as before.
+
+- **Order.** Hub first, then opsctl.
+- **D1 reads per day.** No new loop or query: the same one claim per stage per listener tick reads the same
+  candidate rows; the filter only drops some of them.
+- **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.

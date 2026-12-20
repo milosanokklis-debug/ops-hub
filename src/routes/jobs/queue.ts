@@ -4,7 +4,7 @@ import { assertHubRepos } from "../../hub-repos";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../../validate";
+import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
 import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
@@ -17,6 +17,7 @@ export async function claim(c: Ctx): Promise<Response> {
   const stage = o.stage === undefined ? null : oneOf(o.stage, "stage", STAGES);
   if (o.exclude_projects !== undefined && typeof o.exclude_projects !== "boolean") throw badBody("exclude_projects must be true or false");
   const agent = o.agent === undefined ? null : oneOf(o.agent, "agent", AGENTS);
+  const excluded = JSON.stringify(o.exclude_repos === undefined ? [] : repoList(o.exclude_repos, 20, 0).map((r) => r.toLowerCase()));
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
@@ -36,15 +37,16 @@ export async function claim(c: Ctx): Promise<Response> {
         : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   // v3.31: a lane over its project usage cap skips counted project jobs; change jobs stay claimable.
   const skip = o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "";
+  const repos = `(?9 = '[]' OR NOT EXISTS (SELECT 1 FROM json_each(json_insert(COALESCE(j.related_repos, '[]'), '$[#]', j.repo)) r WHERE lower(r.value) IN (SELECT value FROM json_each(?9))))`;
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
       `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3,
          chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 END
-       WHERE id = (SELECT id FROM jobs j WHERE ${pick}${skip} AND j.lane = ?5 AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.created_at, j.id LIMIT 1)
+       WHERE id = (SELECT id FROM jobs j WHERE ${pick}${skip} AND ${repos} AND j.lane = ?5 AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
-    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent),
+    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent, excluded),
     eventFor(db, "jobs", token, meta(c, "job.claimed"), JOB_DATA),
   ]);
   const got = (upd.results as { id: string }[])[0];
