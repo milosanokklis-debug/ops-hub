@@ -105,6 +105,15 @@ async function seedAutoProject(id: string): Promise<void> {
   ]);
 }
 
+/** v3.84: approved jobs on a busy repo (excluded) older than one on a free repo, seeded uncounted just before the
+ * claim, so the claim's exclude_repos filter has rows to pass over. */
+async function seedClaimQueue(): Promise<void> {
+  const at = (i: number) => new Date(NOW - 3_600_000 + i * 1000).toISOString();
+  await env.DB.batch([1, 2, 3, 4, 5, 6].map((i) => env.DB.prepare(`INSERT INTO jobs (id, lane, repo, related_repos, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff, agent, tier, mode, branch)
+    VALUES (?1, 'work', ?2, ?3, '.', 'Claim', 'p', ?1, 'approved', ?4, ?4, 'v3', '# handoff', 'ops-builder', 'sonnet', 'light', ?1)`)
+    .bind(`claim-${i}`, i < 6 ? "o/busy" : "o/free", i === 5 ? '["o/free"]' : null, at(i))));
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -123,6 +132,10 @@ async function requestFor(name: string): Promise<Request> {
     const id = ((await r.json()) as { id: string }).id;
     await personCall("POST", `/projects/${id}/console`, {});
     return personReq(method, `/projects/${id}/console`);
+  }
+  if (path === "/d/v1/queue/claim") {
+    await seedClaimQueue();
+    return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: ["o/busy"] });
   }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
@@ -146,6 +159,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.77: the manager's POST /projects/:id/finish has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
+  });
+
+  it("v3.84: the listener's POST /queue/claim has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/queue/claim");
   });
 
   it("every tick loop has a budget entry", () => {
