@@ -316,3 +316,12 @@ describe("console terminals on the device routes (v3.59)", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("v3.80 concierge messages in the claim", () => {
+  it("the claim hands the device the owner body with via concierge unchanged", async () => {
+    await personCall("POST", "/consoles/work/messages", { text: "hi", via: "concierge" });
+    await owner("work", "plain");
+    const c = await claim(w);
+    expect(c?.messages.map((m) => m.body)).toEqual([{ text: "hi", via: "concierge" }, { text: "plain" }]);
+  });
+});

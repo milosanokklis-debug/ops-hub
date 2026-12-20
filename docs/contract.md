@@ -80,6 +80,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 | GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
+| POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2357,3 +2358,16 @@ that never got its end post stayed open, and its device kept heartbeating, so GE
 - **D1 reads per day.** GET /runs: none extra (the job is already joined). Prune: the open runs through
   `agent_runs_lane_ended`, one jobs primary-key lookup and one `heartbeats_device_at` search each, 24 runs a day. Auditor
   loop: the 5 auditor rows plus one `jobs_auditor` probe per auditor with a target set, 288 runs a day (about +1440 rows).
+
+## Contract v3.80: concierge messages
+
+- **POST /consoles/:lane/messages** `{text, via?}` (person). `via` is optional and only takes `"concierge"`; any other
+  value is 422 `bad_body`. The owner message body is stored as `{text, via: "concierge"}`, and as `{text}` when `via`
+  is absent, exactly as before. No migration: `body` is JSON.
+- **Reads.** GET /consoles/:lane/messages and the device claim (POST /console/claim) return the body unchanged, so a
+  console turn sees which owner messages came through the planner's Concierge and answers those in a short spoken
+  style. It stays an owner message (an instruction); `via` changes only the reply style.
+- **Order.** Hub before planner. An older hub answers 422 to a body with `via`; a device on an older controller
+  ignores the field.
+- **D1 reads per day.** None added: the same insert, one more key in its JSON.
+- **Client 0.37.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.

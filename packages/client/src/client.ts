@@ -338,8 +338,9 @@ export function personClient(o: PersonClientOptions) {
     getConsole: (lane: Lane, terminal?: number) => send<Console>("GET", withQuery(`/consoles/${lane}`, { terminal })),
     /** after: read forward from a seq; before: read back in history; default the latest 200, oldest first. */
     consoleMessages: (lane: Lane, q?: ConsoleMessagesQuery) => send<ConsoleMessage[]>("GET", withQuery(`/consoles/${lane}/messages`, q as Query)),
-    postConsoleMessage: (lane: Lane, text: string, terminal?: number) =>
-      send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text }),
+    /** v3.80: `via: "concierge"` marks a message sent through the concierge (short spoken replies). */
+    postConsoleMessage: (lane: Lane, text: string, terminal?: number, opts: { via?: "concierge" } = {}) =>
+      send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text, ...opts }),
     stopConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/stop`, { terminal }), {}),
     resetConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/reset`, { terminal }), {}),
     /** v3.59: the lane's open terminals, terminal 1 first. */
