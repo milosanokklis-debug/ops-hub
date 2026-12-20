@@ -83,8 +83,12 @@
     {
       "name": "loop:runs",
       "runs_per_day": 24,
-      "max_rows_read": 2,
-      "note": "hourly"
+      "max_rows_read": 8,
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one heartbeats_device_at search per open run (measured 5 + 50%). allow_scan: those two correlated lookups are index searches, once per open run (the open runs only, not the table).",
+      "allow_scan": [
+        "correlated:jobs",
+        "correlated:heartbeats"
+      ]
     },
     {
       "name": "loop:prune",

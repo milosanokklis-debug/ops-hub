@@ -146,9 +146,17 @@ async function summary(c: Ctx): Promise<Response> {
   return json({ lane, days, since, totals: totals.results[0], projects: projects.results[0], by_role: byRole.results, by_job: byJob.results, by_repo: byRepo.results });
 }
 
-/** Timer: runs older than 30 days go. */
+/** Timer: runs older than 30 days go; an open run that is not running any more (job finished, device quiet) ends as unknown. */
 export async function pruneRuns(db: D1Database, nowMs: number): Promise<void> {
-  await db.prepare("DELETE FROM agent_runs WHERE started_at < ?").bind(iso(nowMs - RUN_KEEP_MS)).run();
+  await db.batch([
+    db.prepare("DELETE FROM agent_runs WHERE started_at < ?").bind(iso(nowMs - RUN_KEEP_MS)),
+    db.prepare(
+      `UPDATE agent_runs SET ended_at = ?1, outcome = 'unknown', updated_at = ?1
+       WHERE lane IN ('personal', 'work', 'hub') AND ended_at IS NULL
+         AND (EXISTS (SELECT 1 FROM jobs j WHERE j.id = agent_runs.job_id AND j.state IN ${FINISHED})
+           OR max(updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = agent_runs.device_id), '')) <= ?2)`,
+    ).bind(iso(nowMs), iso(nowMs - RUN_STALE_MS)),
+  ]);
 }
 
 export const runRoutes: Route[] = [
