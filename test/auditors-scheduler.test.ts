@@ -69,6 +69,7 @@ describe("auditor scheduler (v3.42)", () => {
       .toEqual({ repo: "milosanokklis-debug/ops-controller", related_repos: "[]", agent: "agent-improver" });
     const r = await personCall("POST", "/admin/findings", {
       auditor: "agent-improver", target: "agents/ops-builder.md", kind: "enhance", fingerprint: "agent-improver:ops-builder:enhance", summary: "add a recency rule",
+      proof: [{ kind: "ref", ref: "agents/ops-builder.md:40-44", excerpt: "no recency rule" }],
     });
     expect(r.status).toBe(201);
     expect(await r.json()).toMatchObject({ auditor: "agent-improver", kind: "enhance" });

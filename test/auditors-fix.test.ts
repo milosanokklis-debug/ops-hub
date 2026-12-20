@@ -4,9 +4,10 @@ import { countRows, deviceCall, makeDevice, personCall } from "./helpers";
 
 const db = env.DB;
 let n = 0;
+const PROOF = [{ kind: "cmd", command: "opsctl stats", exit: 0, excerpt: "cost_usd 4.10" }];
 
 async function finding(): Promise<string> {
-  const r = await personCall("POST", "/admin/findings", { auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: `fp-${++n}`, summary: "s" });
+  const r = await personCall("POST", "/admin/findings", { auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: `fp-${++n}`, summary: "s", proof: PROOF });
   return ((await r.json()) as { id: string }).id;
 }
 const fix = (extra: Record<string, unknown> = {}) => ({
@@ -109,7 +110,7 @@ describe("fix jobs (v3.42)", () => {
   it("approval owner: a rejected or cancelled handoff frees its finding to be filed again", async () => {
     for (const end of ["reject", "cancel"] as const) {
       const fp = `fp-free-${end}`;
-      const f1 = await personCall("POST", "/admin/findings", { auditor: "agent-improver", target: "agent:ops-builder", kind: "cost", fingerprint: fp, summary: "s" });
+      const f1 = await personCall("POST", "/admin/findings", { auditor: "agent-improver", target: "agent:ops-builder", kind: "cost", fingerprint: fp, summary: "s", proof: PROOF });
       const id = ((await f1.json()) as { id: string }).id;
       const r = await personCall("POST", `/admin/findings/${id}/fix`, fix({ approval: "owner" }));
       const jobId = ((await r.json()) as { job: { id: string } }).job.id;
@@ -117,5 +118,18 @@ describe("fix jobs (v3.42)", () => {
       expect((await personCall("POST", `/jobs/${jobId}/${end}`, end === "reject" ? { note: "not worth it" } : {})).status).toBe(200);
       expect((await personCall("POST", `/admin/findings/${id}/fix`, fix({ approval: "owner" }))).status).toBe(201);
     }
+  });
+});
+
+describe("fix jobs need a proven finding (v3.79)", () => {
+  it("answers 409 finding_unproven for a finding stored without a proof, and writes nothing", async () => {
+    const id = `old-${++n}`;
+    const at = "2026-12-01T10:00:00.000Z";
+    await db.prepare(`INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, created_by, created_at, updated_at)
+      VALUES (?1, 'agent-audit', 'agent:ops-builder', 'cost', ?1, 's', 'person', ?2, ?2)`).bind(id, at).run();
+    const r = await personCall("POST", `/admin/findings/${id}/fix`, fix());
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: string }).error).toBe("finding_unproven");
+    expect(await countRows("jobs", "substr(idempotency_key, 1, length(?1)) = ?1", `finding:${id}:fix:`)).toBe(0);
   });
 });

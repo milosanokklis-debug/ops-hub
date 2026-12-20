@@ -8,8 +8,9 @@ const at = "2026-12-01T10:00:00.000Z";
 const PR = "https://github.com/milosanokklis-debug/ops-hub/pull/9";
 let n = 0;
 
+const PROOF = [{ kind: "cmd", command: "opsctl stats --agent ops-builder", exit: 0, excerpt: "cost_usd 4.10" }];
 const body = (fp: string, extra: Record<string, unknown> = {}) => ({
-  auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: fp, summary: "ops-builder spends too much", ...extra,
+  auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: fp, summary: "ops-builder spends too much", proof: PROOF, ...extra,
 });
 const post = (b: unknown) => personCall("POST", "/admin/findings", b);
 
@@ -89,5 +90,39 @@ describe("findings (v3.42)", () => {
     expect((await deviceCall(p, "POST", "/admin/target-notes", { auditor: "hub-audit", target: "t", text: "x" })).status).toBe(403);
     const hub = await makeDevice("hub");
     expect((await consoleCall(hub, "POST", "/admin/findings", body("fp-c"), await consoleTurn(hub))).status).toBe(403);
+  });
+});
+
+describe("findings carry a proof (v3.79)", () => {
+  const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
+
+  it("answers 422 proof_required without a proof and proof_too_large over 4000 characters", async () => {
+    const { proof: _, ...bare } = body("fp-noproof");
+    const r = await post(bare);
+    expect(r.status).toBe(422);
+    expect(await errorOf(r)).toBe("proof_required");
+    expect(await errorOf(await post(body("fp-noproof", { proof: null })))).toBe("proof_required");
+    const big = await post(body("fp-big", { proof: [{ kind: "ref", ref: "a.py:1", excerpt: "x".repeat(4100) }] }));
+    expect(big.status).toBe(422);
+    expect(await errorOf(big)).toBe("proof_too_large");
+    for (const proof of [[], [{ kind: "vibes" }], "it works", Array.from({ length: 11 }, () => ({ kind: "link", url: "https://x.io" }))]) {
+      expect((await post(body("fp-bad", { proof }))).status, JSON.stringify(proof)).toBe(422);
+    }
+    expect(await countRows("findings", "fingerprint IN ('fp-noproof', 'fp-big', 'fp-bad')")).toBe(0);
+  });
+
+  it("stores a valid proof (201) and GET /admin/findings returns it parsed", async () => {
+    const r = await post(body("fp-proven", { target: "agent:proven" }));
+    expect(r.status).toBe(201);
+    expect(await r.json()).toMatchObject({ proof: PROOF });
+    const list = (await (await personCall("GET", "/admin/findings?target=agent%3Aproven")).json()) as { findings: { proof: unknown }[] };
+    expect(list.findings.map((f) => f.proof)).toEqual([PROOF]);
+  });
+
+  it("lists an old row stored without a proof with proof: null", async () => {
+    await db.prepare(`INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, created_by, created_at, updated_at)
+      VALUES ('old-unproven', 'agent-audit', 'agent:old', 'cost', 'fp-old-unproven', 's', 'person', ?1, ?1)`).bind(at).run();
+    const list = (await (await personCall("GET", "/admin/findings?target=agent%3Aold")).json()) as { findings: { id: string; proof: unknown }[] };
+    expect(list.findings).toEqual([expect.objectContaining({ id: "old-unproven", proof: null })]);
   });
 });

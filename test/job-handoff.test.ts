@@ -63,7 +63,7 @@ describe("job handoff_at", () => {
   });
 
   it("a fix job created with a handoff carries handoff_at", async () => {
-    const f = await personCall("POST", "/admin/findings", { auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: `ho-fp-${crypto.randomUUID()}`, summary: "s" });
+    const f = await personCall("POST", "/admin/findings", { auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: `ho-fp-${crypto.randomUUID()}`, summary: "s", proof: [{ kind: "ref", ref: "agents/ops-builder.md:12" }] });
     const finding = ((await f.json()) as { id: string }).id;
     const r = await personCall("POST", `/admin/findings/${finding}/fix`, {
       repo: "milosanokklis-debug/ops-controller", title: "Fix", prompt: "p", handoff: "# Handoff\nDo X.", brief: "b", agent: "ops-builder", tier: "sonnet", mode: "light",
