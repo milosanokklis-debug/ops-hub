@@ -228,3 +228,21 @@ describe("run_now refuses an auditor that cannot start", () => {
     await reset("agent-audit");
   });
 });
+
+describe("running_job_id and current_target follow the open job", () => {
+  const db = env.DB;
+  const job = (id: string, state: string, note: string | null = null) => db.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, note, created_at, updated_at, flow, auditor)
+    VALUES (?1, 'hub', 'milosanokklis-debug/ops-controller', '.', 't', 'p', ?1, ?2, ?3, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', 'v3', 'agent-improver')`)
+    .bind(id, state, note).run();
+
+  it("AC-3a with every agent-improver job done or cancelled, running_job_id and current_target are null; with one building, both show", async () => {
+    await db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL").run();
+    await db.prepare("UPDATE improvement_agents SET current_target = 'agents/qa-kevin.md' WHERE key = 'agent-improver'").run();
+    await job("imp-done", "done");
+    await job("imp-cancelled", "failed", "cancelled by owner");
+    expect(await one("agent-improver")).toMatchObject({ running_job_id: null, current_target: null });
+    await job("imp-open", "building");
+    expect(await one("agent-improver")).toMatchObject({ running_job_id: "imp-open", current_target: "agents/qa-kevin.md" });
+    await db.batch([db.prepare("DELETE FROM jobs WHERE auditor IS NOT NULL"), db.prepare("UPDATE improvement_agents SET current_target = NULL")]);
+  });
+});

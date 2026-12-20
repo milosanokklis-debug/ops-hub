@@ -13,8 +13,8 @@ const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improve
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
 export type Cadence = keyof typeof CADENCE_MS;
 const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
-/** A job of an auditor is running while its state is not one of these. */
-const FINISHED = "('done', 'dead', 'failed')";
+/** A job (an auditor's, or a run's) is running while its state is not one of these; a cancel is stored as failed. */
+export const FINISHED = "('done', 'dead', 'failed')";
 const KILL_SWITCH = "auditors_kill_switch";
 /** The repos each audit job works on: the first is the job's repo, the rest are related. */
 export const AUDIT_REPOS: Record<string, string[]> = {
@@ -124,7 +124,7 @@ async function auditorList(db: D1Database) {
     kill_switch: (kill.results as { value: string }[])[0]?.value === "1",
     auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
-      current_target: a.current_target, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
+      current_target: runningBy.has(a.key) ? a.current_target : null, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
       stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open,
         sweep: a.key === "lane-sweep" ? sweep : null },
