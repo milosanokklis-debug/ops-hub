@@ -64,7 +64,7 @@ export async function applyProgress(
       await requestReplan(env, waitUntil, taskId, "partly", who.actor, nowMs);
     } catch (e) {
       // The answer is committed; a lost replan.requested must not make the caller retry it.
-      console.error(`replan request failed for task ${taskId}`, e);
+      console.error("replan request failed for task", taskId, e);
     }
   }
   return { task: toTask(row), applied: true };

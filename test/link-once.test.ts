@@ -24,6 +24,7 @@ describe("one-tap link burn", () => {
     }
     const n = async (sql: string) => (await env.DB.prepare(sql).bind(t.id).first<{ n: number }>())!.n;
     expect(await n("SELECT count(*) n FROM events WHERE type = 'task.progress' AND subject_id = ?")).toBe(1);
+    expect(await n("SELECT count(*) n FROM progress WHERE task_id = ?")).toBe(1);
   });
 
   it("a failing cleanup DELETE does not hide the original 404", async () => {
