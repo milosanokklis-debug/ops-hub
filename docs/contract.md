@@ -2345,7 +2345,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
 - **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
   JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
-  link) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.79 has `proof:
+  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.79 has `proof:
   null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
   again stores the new proof on it (200); an open finding that has a proof keeps it.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A

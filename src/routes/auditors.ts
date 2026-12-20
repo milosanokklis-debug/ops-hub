@@ -335,15 +335,26 @@ async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
 interface FindingRow { id: string; metric: string | null; fix_job_id: string | null; proof?: string | null }
 const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric), proof: parse(r.proof ?? null) });
 const PROOF_MAX = 4000;
-const PROOF_ITEMS = ["cmd", "ref", "metric", "link"];
+const text = (v: unknown) => typeof v === "string";
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const PROOF_ITEMS: Record<string, (i: Record<string, unknown>) => boolean> = {
+  cmd: (i) => text(i.command) && Number.isInteger(i.exit),
+  ref: (i) => text(i.ref),
+  metric: (i) => text(i.name) && num(i.before) && (i.after === undefined || num(i.after)),
+  link: (i) => text(i.url),
+};
 
 /** v3.79: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
 function proofBody(v: unknown): string {
   if (v === undefined || v === null) throw new HttpError(422, "proof_required", "a finding needs proof: 1 to 10 items of kind cmd, ref, metric or link", "proof");
   const s = JSON.stringify(v);
   if (s.length > PROOF_MAX) throw new HttpError(422, "proof_too_large", `proof is ${s.length} characters, at most ${PROOF_MAX}`, "proof");
-  const item = (i: unknown) => typeof i === "object" && i !== null && !Array.isArray(i) && PROOF_ITEMS.includes((i as { kind?: string }).kind ?? "");
-  if (!Array.isArray(v) || v.length < 1 || v.length > 10 || !v.every(item)) throw badBody("proof must be a list of 1 to 10 items, each of kind cmd, ref, metric or link");
+  const item = (i: unknown) => {
+    if (typeof i !== "object" || i === null || Array.isArray(i)) return false;
+    const r = i as Record<string, unknown>;
+    return Object.hasOwn(PROOF_ITEMS, String(r.kind)) && PROOF_ITEMS[String(r.kind)](r) && (r.excerpt === undefined || text(r.excerpt));
+  };
+  if (!Array.isArray(v) || v.length < 1 || v.length > 10 || !v.every(item)) throw badBody("proof must be a list of 1 to 10 items: cmd (command, exit), ref (ref), metric (name, before, after?) or link (url), excerpt text");
   return s;
 }
 
