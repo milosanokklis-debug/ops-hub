@@ -2396,6 +2396,8 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.82 has `proof:
   null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
   again stores the new proof on it (200); an open finding that has a proof keeps it.
+- The after-fix check's `revert` finding carries a proof: a `metric` item (baseline before, measured value after) and
+  a `link` to the fix PR when it has one.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
   `dry_run` for an unknown finding id is unchanged.
 - **Job proofs** (v3.78) also take kind `qa`, `review`, `answer` or `fix`, with step `qa`, `review`, `fix` or

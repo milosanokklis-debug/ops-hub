@@ -64,10 +64,11 @@ async function check(db: D1Database, f: Candidate, nowMs: number): Promise<void>
   ];
   if (verdict === "worse") {
     const summary = `Revert fix job ${f.job_id}${f.pr_url ? ` (PR ${f.pr_url})` : ""}: ${m.name} went from baseline ${f.baseline} to ${r!.value} over ${RUNS} runs`;
+    const proof = [{ kind: "metric", name: m.name, before: f.baseline, after: r!.value }, ...(f.pr_url ? [{ kind: "link", url: f.pr_url }] : [])];
     stmts.push(db.prepare(
-      `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, revert_of, created_by, created_at, updated_at)
-       SELECT ?1, ?2, ?3, 'revert', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10 WHERE NOT EXISTS (SELECT 1 FROM findings WHERE fingerprint = ?4)`,
-    ).bind(crypto.randomUUID(), f.auditor, f.target, `revert:${f.id}`, summary, f.metric, f.baseline, f.id, HUB, at));
+      `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, revert_of, proof, created_by, created_at, updated_at)
+       SELECT ?1, ?2, ?3, 'revert', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11 WHERE NOT EXISTS (SELECT 1 FROM findings WHERE fingerprint = ?4)`,
+    ).bind(crypto.randomUUID(), f.auditor, f.target, `revert:${f.id}`, summary, f.metric, f.baseline, f.id, JSON.stringify(proof), HUB, at));
   }
   await db.batch(stmts);
 }
