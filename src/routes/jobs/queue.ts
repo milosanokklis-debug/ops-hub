@@ -16,7 +16,6 @@ export async function claim(c: Ctx): Promise<Response> {
   const o = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
   const stage = o.stage === undefined ? null : oneOf(o.stage, "stage", STAGES);
   if (o.exclude_projects !== undefined && typeof o.exclude_projects !== "boolean") throw badBody("exclude_projects must be true or false");
-  // v3.83: an optional agent claims only that agent's jobs (a PC with full build slots still starts local-builders).
   const agent = o.agent === undefined ? null : oneOf(o.agent, "agent", AGENTS);
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
