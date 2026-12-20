@@ -125,4 +125,14 @@ describe("findings carry a proof (v3.79)", () => {
     const list = (await (await personCall("GET", "/admin/findings?target=agent%3Aold")).json()) as { findings: { id: string; proof: unknown }[] };
     expect(list.findings).toEqual([expect.objectContaining({ id: "old-unproven", proof: null })]);
   });
+
+  it("filing an old unproven open finding again with a proof stores the proof on it", async () => {
+    await db.prepare(`INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, created_by, created_at, updated_at)
+      VALUES ('old-refiled', 'agent-audit', 'agent:old2', 'cost', 'fp-old-refiled', 's', 'person', ?1, ?1)`).bind(at).run();
+    const r = await post(body("fp-old-refiled"));
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ id: "old-refiled", proof: PROOF });
+    const again = await post(body("fp-old-refiled", { proof: [{ kind: "link", url: "https://x.io" }] }));
+    expect(await again.json()).toMatchObject({ id: "old-refiled", proof: PROOF });
+  });
 });
