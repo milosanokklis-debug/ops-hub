@@ -87,7 +87,7 @@ describe("schedule sync", () => {
     const byId = Object.fromEntries(g.blocks.map((x) => [x.id, x]));
     expect(byId["full-7"].task_ids).toEqual(["t7", "t'x"]);
     expect(byId["full-7"].checked_at).toBe(iso(base));
-    expect(byId["full-3"]).toMatchObject({ lane: "work", job_id: "job-3", task_ids: [] });
+    expect(byId["full-3"]).toMatchObject({ lane: "work", job_id: "job-3", task_ids: ["t3", "t'x"] });
     expect(byId["full-4"]).toMatchObject({ lane: "personal", job_id: null });
     expect(byId["full-5"]).toMatchObject({ lane: "personal", job_id: null });
   });
