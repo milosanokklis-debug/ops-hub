@@ -9,8 +9,6 @@ import { claim, complete, progress, qualify, raiseMode, renew, report } from "./
 import { ask, answer } from "./jobs/questions";
 import { reschedule } from "./jobs/schedule";
 
-export { LEASE_MS, MAX_ATTEMPTS, JOB_DATA, FLAG_KINDS, STATES, setFlag, clearFlag, badState, forbidden, CLOSED_ANSWER, closeQuestions, oneJob, jobHead } from "./jobs/shared";
-
 export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
