@@ -55,6 +55,7 @@ export async function reschedule(c: Ctx): Promise<Response> {
   if (s.after_job_id === id) throw badBody("a job cannot wait on itself");
   const db = c.env.DB;
   if (s.after_job_id) {
+    // budget: one read per reschedule with after (a person action, a few a day), at most 101 rows by primary key (depth <= 100); no loop or poll.
     // shortcut: read-then-write, so two reschedules at once can still close a cycle; upgrade if that ever happens.
     const loop = await db.prepare(
       `WITH RECURSIVE chain(id, depth) AS (
