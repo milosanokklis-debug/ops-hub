@@ -100,6 +100,7 @@ describe("scheduled jobs: create, list, reschedule (step 2)", () => {
     const a2 = await mk(after(b2.id));
     const r3 = await personCall("PATCH", `/jobs/${c.id}/schedule`, after(a2.id));
     expect([r3.status, await err(r3)]).toEqual([422, "bad_body"]);
+    expect(((await (await personCall("GET", `/jobs/${c.id}`)).json()) as Job).scheduled).toBeNull();
   });
 
   it("still reschedules after a held job when that makes a plain chain", async () => {
