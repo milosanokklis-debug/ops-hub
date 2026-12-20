@@ -154,8 +154,16 @@ export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
 /** v3.78: the kinds of a job proof. */
-export type JobProofKind = "test-red" | "test-green" | "lint" | "typecheck" | "ci" | "commit" | "screenshot" | "command" | "file" | "simplicity" | "rerun";
-/** v3.78: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa". The hub cuts command to 500 and excerpt to its last 2000 characters. */
+export type JobProofKind = "test-red" | "test-green" | "lint" | "typecheck" | "ci" | "commit" | "screenshot" | "command" | "file" | "simplicity" | "rerun" | ClaimProofKind;
+/** v3.82: a verdict's, answer's or fix's proof record; its excerpt is the JSON of its ClaimProofItem list (at most 4000 characters). */
+export type ClaimProofKind = "qa" | "review" | "answer" | "fix";
+/** v3.82: one item of a claim proof (findings, verdicts, answers, fixes). */
+export type ClaimProofItem =
+  | { kind: "cmd"; command: string; exit: number; excerpt?: string }
+  | { kind: "ref"; ref: string; excerpt?: string }
+  | { kind: "metric"; name: string; before: number; after?: number }
+  | { kind: "link"; url: string };
+/** v3.78: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa" (v3.82 also "review", "fix", "answer:<question id>"). The hub cuts command to 500 and excerpt to its last 2000 characters (4000 for a ClaimProofKind). */
 export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
 export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
@@ -546,12 +554,14 @@ export interface AuditorPatch { enabled?: boolean; cadence?: Cadence; run_now?: 
 export interface SelftestInput { passed: boolean; details?: Record<string, unknown> }
 export type FindingMetricName = "cost_usd" | "num_turns" | "duration_ms" | "tokens" | "failure_rate";
 export interface FindingMetric { name: FindingMetricName; agent?: string; repo?: string; role?: string }
-export interface FindingInput { auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric?: FindingMetric | null; baseline?: number | null }
+export interface FindingInput { auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric?: FindingMetric | null; baseline?: number | null; /** v3.82: required, 1 to 10 items, at most 4000 characters */ proof: ClaimProofItem[] }
 export interface Finding {
   id: string; auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric: FindingMetric | null; baseline: number | null;
   state: "open" | "fixing" | "fixed" | "closed"; fix_job_id: string | null; revert_of: string | null;
   after_fix: "improved" | "no_change" | "worse" | null; after_fix_value: number | null; after_fix_note: "insufficient_runs" | null; after_fix_at: string | null;
   created_by: string; created_at: string; updated_at: string;
+  /** v3.82: null for a finding stored before proofs were required (unproven) */
+  proof?: ClaimProofItem[] | null;
 }
 export interface FindingNote { id: number; finding_id: string; text: string; actor: string; created_at: string }
 export interface TargetNote { id: number; auditor: AuditorKey; target: string; text: string; actor: string; created_at: string }

@@ -107,3 +107,30 @@ describe("job proofs (v3.78)", () => {
     expect((await add(work, "nope", { step: "1", kind: "lint", exit_code: 0 })).status).toBe(404);
   });
 });
+
+describe("claim proof records (v3.82)", () => {
+  it("accepts kinds qa, review, answer and fix with steps qa, review, answer:<question id> and fix, excerpt up to 4000", async () => {
+    const id = await job("review");
+    const items = JSON.stringify([{ kind: "ref", ref: "a.py:1", excerpt: "e".repeat(3000) }]);
+    const steps: [string, string][] = [["qa", "qa"], ["review", "review"], ["answer", "answer:0f8e4c2a-1b2c-4d5e-8f90-123456789abc"], ["fix", "fix"]];
+    for (const [kind, step] of steps) expect((await add(work, id, { step, kind, sha: SHA, excerpt: items })).status, kind).toBe(201);
+    const got = await list(id);
+    expect(got.map((p) => [p.kind, p.step])).toEqual(steps);
+    expect(got[0].excerpt).toBe(items);
+  });
+
+  it("a needs_answers job takes an answer proof (a Qualifier question) and no other kind", async () => {
+    const id = await job("needs_answers");
+    expect((await add(work, id, { step: "answer:q1", kind: "answer", excerpt: "[]" })).status).toBe(201);
+    const r = await add(work, id, { step: "1", kind: "lint", exit_code: 0 });
+    expect(r.status).toBe(409);
+    expect(await errorOf(r)).toBe("bad_state");
+  });
+
+  it("keeps the 2000-character excerpt cap for the other kinds and refuses an unknown step", async () => {
+    const id = await job();
+    expect((await add(work, id, { step: "answer:", kind: "answer" })).status).toBe(422);
+    expect((await add(work, id, { step: "1", kind: "command", excerpt: "c".repeat(3000) })).status).toBe(201);
+    expect((await list(id))[0].excerpt).toHaveLength(2000);
+  });
+});
