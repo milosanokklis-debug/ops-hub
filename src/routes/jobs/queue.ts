@@ -17,7 +17,7 @@ export async function claim(c: Ctx): Promise<Response> {
   const stage = o.stage === undefined ? null : oneOf(o.stage, "stage", STAGES);
   if (o.exclude_projects !== undefined && typeof o.exclude_projects !== "boolean") throw badBody("exclude_projects must be true or false");
   const agent = o.agent === undefined ? null : oneOf(o.agent, "agent", AGENTS);
-  const excluded = JSON.stringify(o.exclude_repos === undefined ? [] : repoList(o.exclude_repos, 20, 0).map((r) => r.toLowerCase()));
+  const excluded = JSON.stringify(o.exclude_repos === undefined ? [] : repoList(o.exclude_repos, 60, 0).map((r) => r.toLowerCase()));
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
