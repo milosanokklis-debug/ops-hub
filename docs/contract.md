@@ -2439,7 +2439,9 @@ free repo still starts instead of waiting behind every older job on a busy one. 
 opsctl notices that once (the claimed job is on an excluded repo) and stops sending it.
 
 - **Order.** Hub first, then opsctl.
-- **D1 reads per day.** No new loop or query: at most one more claim per listener tick (60 s), and only while a PC's
-  held queue is full, a build slot is open and an approved job on a free repo is in the job list it already read.
-  The filter reads no rows (json_each over the body and the candidate row's column).
+- **D1 reads per day.** No new loop, query or claim call: `exclude_repos` goes on the claim a listener already makes
+  (at most one per 60 s tick, only while an approved job waits: 3 listeners x 1440 = 4320 a day). The budget entry
+  `POST /d/v1/queue/claim` measures 53 rows read without the filter and 79 with 5 approved jobs skipped (about +5 per
+  skipped job); bound 100. ci_headroom 0.73 -> 0.82 approved by BigBossSteven (hub job 13917710, question 2e55791f);
+  the claim already ran at this rate before v3.84 and had no budget entry; projection ~4.05M of the 5M D1 limit.
 - **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
