@@ -34,7 +34,7 @@ async function postKitFault(c: Ctx): Promise<Response> {
   const repo = repoName(b.repo, "repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const fingerprint = reqStr(b.fingerprint, "fingerprint", 200).toLowerCase();
-  const title = reqStr(b.title, "title", 200);
+  const title = reqStr(b.title, "title", 200).replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ");
   const evidence = reqStr(b.evidence, "evidence", 20_000);
   const fix = reqStr(b.fix_wanted, "fix_wanted", 5000);
   const source = reqStr(b.source_job_id, "source_job_id", 200);
