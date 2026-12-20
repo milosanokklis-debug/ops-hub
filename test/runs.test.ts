@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { tick } from "./loop-helpers";
+import { pruneRuns } from "../src/routes/runs";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
@@ -125,6 +126,19 @@ describe("v3.18 GET /runs", () => {
         expect(pick("cancelled"), q).toMatchObject({ running: false, outcome: "unknown" });
       }
     }
+  });
+
+  it("AC-2 a late end post still sets ended_at and outcome on a run the prune closed", async () => {
+    const w = await makeDevice("work");
+    const jid = await job("work");
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(jid).run();
+    const start = { run_key: "late", role: "builder", job_id: jid, started_at: ago(30) };
+    await post(w, start);
+    await pruneRuns(env.DB, Date.now());
+    const pruned = await env.DB.prepare("SELECT ended_at, outcome FROM agent_runs WHERE device_id = ? AND run_key = 'late'").bind(w.id).first();
+    expect(pruned).toMatchObject({ ended_at: expect.any(String), outcome: "unknown" });
+    const finalEnd = end({ ended_at: ago(2) });
+    expect(await (await post(w, { ...start, ...finalEnd })).json()).toMatchObject({ ended_at: finalEnd.ended_at, outcome: "done", running: false });
   });
 
   it("since filters by started_at, newest first", async () => {
