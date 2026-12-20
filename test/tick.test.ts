@@ -5,7 +5,7 @@ import { tick } from "./loop-helpers";
 // The first query each heavy loop sends (vi.mock does not reach the Worker's modules in this pool).
 const HEAVY = {
   ops: "SELECT d.id, d.name, h.at FROM devices d",
-  projects: "SELECT id, lane, title, drive FROM projects WHERE state = 'active'",
+  projects: "SELECT id, lane, title, drive, verify_requested_at FROM projects WHERE state = 'active'",
   auditors: "FROM improvement_agents a WHERE a.enabled = 1 AND a.next_run_at <= ?",
   afterfix: "WHERE j.state = 'done' AND f.after_fix IS NULL",
 };

@@ -141,6 +141,8 @@ function taskCalls(send: Send) {
     /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.68: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
+    /** v3.77: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
+    finishProject: (id: string, proof: string) => send<Project>("POST", `/projects/${seg(id)}/finish`, { proof }),
   };
 }
 

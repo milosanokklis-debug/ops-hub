@@ -91,6 +91,20 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
+/** v3.77: an AUTO work project at the done gate (a plan job, three sections with done jobs), seeded uncounted just
+ * before its finish request; its entry comes last so no earlier entry reads it. */
+async function seedAutoProject(id: string): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at)
+      VALUES (?1, 'work', 'Auto', 'p', 'auto', 'active', '["o/repo1"]', ?1, 'seed', ?2, ?2, ?2)`).bind(id, at),
+    ...[1, 2, 3, 4].map((i) => env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff, project_id, project_role)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Auto', 'p', ?1, 'done', ?2, ?2, 'v3', '# handoff', ?3, ?4)`).bind(`${id}-${i}`, at, id, i === 4 ? "plan" : "section")),
+    ...[1, 2, 3].map((i) => env.DB.prepare(`INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, tries, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, 'S', 's', 'o/repo1', ?5, 1, ?6, ?6)`).bind(`${id}-s${i}`, id, `s${i}`, i, `${id}-${i}`, at)),
+  ]);
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -112,6 +126,10 @@ async function requestFor(name: string): Promise<Request> {
   }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
+  if (path.endsWith("/finish")) {
+    await seedAutoProject(path.split("/")[4]);
+    return deviceReq(work, method, path.slice(5), { proof: "PRs merged, CI green, criteria met" });
+  }
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
@@ -123,6 +141,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     await seedBudgetDb(env.DB, NOW, b.seed);
     work = await makeDevice("work");
     hub = await makeDevice("hub");
+  });
+
+  it("v3.77: the manager's POST /projects/:id/finish has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
   });
 
   it("every tick loop has a budget entry", () => {
