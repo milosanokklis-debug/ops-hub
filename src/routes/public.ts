@@ -58,7 +58,11 @@ async function oneTap(c: PublicCtx, token: string): Promise<Response> {
     return await applyLink(c, p, minutes);
   } catch (e) {
     // A failed apply does not burn the link: the owner can tap again.
-    await db.prepare("DELETE FROM link_uses WHERE token_hash = ?").bind(hash).run();
+    try {
+      await db.prepare("DELETE FROM link_uses WHERE token_hash = ?").bind(hash).run();
+    } catch (d) {
+      console.error("link_uses cleanup failed", d);
+    }
     throw e;
   }
 }

@@ -45,6 +45,23 @@ describe("v3.28 usage limit email", () => {
     expect(sent).toHaveLength(3);
   });
 
+  it("a failed send is retried on the next hit in the same period", async () => {
+    let calls = 0;
+    const flaky = { send: async (m: Record<string, unknown>) => {
+      if (++calls === 1) throw new Error("boom");
+      sent.push({ to: m.to as string, raw: String(m["EmailMessage::raw"] ?? m.raw) });
+    } } as unknown as SendEmail;
+    const d = await makeDevice("personal");
+    const before = (await emailEvents("personal")).length;
+    const body = { state: "near_limit", ttl_min: 60, hit: true };
+    expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
+    expect(sent).toHaveLength(0);
+    expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
+    expect((await put(d, body, { ...over, MAIL: flaky })).status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect((await emailEvents("personal")).slice(before)).toEqual(["email.failed", "email.sent"]);
+  });
+
   it("AC-2.3 hit needs near_limit; no email_to is skipped and logged, never an error", async () => {
     const d = await makeDevice("work");
     expect((await put(d, { state: "ok", hit: true })).status).toBe(422);

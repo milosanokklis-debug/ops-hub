@@ -1,4 +1,4 @@
--- Contract v3.81: proof-first for every agent. A finding carries its proof (JSON items, at most 4000 characters);
+-- Contract v3.82: proof-first for every agent. A finding carries its proof (JSON items, at most 4000 characters);
 -- rows stored before this have NULL and read as unproven. job_proofs also takes the claim kinds qa, review, answer
 -- and fix (a verdict's, an answer's or a fix's proof): SQLite cannot widen a CHECK, so the table is rebuilt.
 ALTER TABLE findings ADD COLUMN proof TEXT;

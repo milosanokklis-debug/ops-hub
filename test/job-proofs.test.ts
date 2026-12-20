@@ -108,7 +108,7 @@ describe("job proofs (v3.78)", () => {
   });
 });
 
-describe("claim proof records (v3.81)", () => {
+describe("claim proof records (v3.82)", () => {
   it("accepts kinds qa, review, answer and fix with steps qa, review, answer:<question id> and fix, excerpt up to 4000", async () => {
     const id = await job("review");
     const items = JSON.stringify([{ kind: "ref", ref: "a.py:1", excerpt: "e".repeat(3000) }]);

@@ -344,7 +344,7 @@ const PROOF_ITEMS: Record<string, (i: Record<string, unknown>) => boolean> = {
   link: (i) => text(i.url),
 };
 
-/** v3.81: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
+/** v3.82: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
 function proofBody(v: unknown): string {
   if (v === undefined || v === null) throw new HttpError(422, "proof_required", "a finding needs proof: 1 to 10 items of kind cmd, ref, metric or link", "proof");
   const s = JSON.stringify(v);
@@ -474,7 +474,7 @@ async function postFix(c: Ctx): Promise<Response> {
   const [id] = c.params;
   const f = await db.prepare(`SELECT f.id, f.fix_job_id, f.proof, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
   if (!f && !dry) throw notFound("no such finding");
-  if (f && f.proof === null) throw new HttpError(409, "finding_unproven", `finding ${id} has no proof (stored before v3.81): file it again with a proof`);
+  if (f && f.proof === null) throw new HttpError(409, "finding_unproven", `finding ${id} has no proof (stored before v3.82): file it again with a proof`);
   await assertHubRepos(db, "hub", [repo, ...related]);
   if (f?.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
   const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();

@@ -121,7 +121,7 @@ describe("fix jobs (v3.42)", () => {
   });
 });
 
-describe("fix jobs need a proven finding (v3.81)", () => {
+describe("fix jobs need a proven finding (v3.82)", () => {
   it("answers 409 finding_unproven for a finding stored without a proof, and writes nothing", async () => {
     const id = `old-${++n}`;
     const at = "2026-12-01T10:00:00.000Z";

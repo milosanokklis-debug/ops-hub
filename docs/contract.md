@@ -81,7 +81,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 | GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
 | POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
-| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.81 | v3.81 |
+| POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
+| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.82 | v3.82 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -149,7 +150,7 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 | lane | string | personal or work |
 | kind | string | homework, email, application or personal |
 | title | string | |
-| url | string or null | Link back to the source |
+| url | string or null | Link back to the source: an absolute http or https URL, or null (v3.81) |
 | due_at | string or null | ISO 8601, UTC |
 | estimate_min | integer or null | Minutes of work remaining |
 | status | string | open, in_progress, done or dropped |
@@ -927,8 +928,8 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
 `PUT /usage/windows` (device). What this PC's Claude account reports now.
 - Body `{windows: {five_hour?: Window, seven_day?: Window}, source: "stream"|"statusline", observed_at: ISO}`,
   Window = `{pct: number 0..1000 | null, resets_at: Unix seconds | null, status: string(<=32) | null}`.
-- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing.
-  Returns the stored row (DeviceUsage).
+- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing. An `observed_at` later than the hub's now is stored as the hub's now
+  (still 200), so a PC whose clock runs ahead cannot freeze its row. Returns the stored row (DeviceUsage).
 
 `GET /usage/windows?lane=` (device, person). `[{device_id, device_name, lane, windows, source, observed_at, updated_at}]`.
 
@@ -2374,7 +2375,15 @@ that never got its end post stayed open, and its device kept heartbeating, so GE
   ignores the field.
 - **D1 reads per day.** None added: the same insert, one more key in its JSON.
 - **Client 0.37.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.
-## Contract v3.81: proof-first for every agent
+
+## Contract v3.81: task urls are http(s) only (2026-12-20)
+
+- **POST /tasks/upsert.** `url` stays optional, nullable and at most 2000 characters, and must now parse as an absolute
+  URL with scheme `http:` or `https:`. Anything else is 422 `bad_body` and no task row is written, so a `javascript:`
+  or `data:` link taken from source text never reaches a client that renders it as a link.
+- **Shape.** No field added or removed; rows already stored are unchanged; no client change.
+- **D1 reads per day.** None added: the check runs before any query.
+## Contract v3.82: proof-first for every agent
 
 Every agent that judges or changes work backs its verdict, finding, answer or fix with a small claim proof. opsctl
 parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a finding without one.
@@ -2384,7 +2393,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
 - **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
   JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
-  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.81 has `proof:
+  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.82 has `proof:
   null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
   again stores the new proof on it (200); an open finding that has a proof keeps it.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
@@ -2395,7 +2404,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   every other kind still needs `building` or `review`. opsctl stores one when QA Kevin records a verdict, a Builder records the critical gate,
   BigBossSteven answers with a claim, or Devops pushes a fix; `qa.check` and `gate.check` hold a verdict that has no
   record at its sha. The `qa: ...` and `gate: ...` progress entries are unchanged.
-- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.81 gets 422 `proof_required` on POST
+- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.82 gets 422 `proof_required` on POST
   /admin/findings until it updates. Then the planner.
 - **D1 reads per day.** POST /admin/findings and the fix route read one more column of the row they already read; no
   new loop, poll or query. Each verdict, answer or fix writes one more proof row (a few a day). opsctl reads the job's

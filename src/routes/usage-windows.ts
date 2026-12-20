@@ -28,14 +28,16 @@ async function putWindows(c: Ctx): Promise<Response> {
   onlyKeys(raw, [...WINDOWS]);
   const windows = Object.fromEntries(WINDOWS.filter((k) => raw[k] !== undefined).map((k) => [k, window(raw[k], k)]));
   const source = oneOf(b.source, "source", ["stream", "statusline"] as const);
-  const observed = isoTime(b.observed_at, "observed_at");
+  const now = iso(c.now);
+  const claimed = isoTime(b.observed_at, "observed_at");
+  const observed = claimed > now ? now : claimed;
   // Latest wins: a reading older than the stored one changes nothing.
   await c.env.DB.prepare(
     `INSERT INTO device_usage (device_id, lane, windows, source, observed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (device_id) DO UPDATE SET lane = excluded.lane, windows = excluded.windows, source = excluded.source,
        observed_at = excluded.observed_at, updated_at = excluded.updated_at
      WHERE excluded.observed_at >= device_usage.observed_at`,
-  ).bind(c.caller.deviceId, c.caller.lane, JSON.stringify(windows), source, observed, iso(c.now)).run();
+  ).bind(c.caller.deviceId, c.caller.lane, JSON.stringify(windows), source, observed, now).run();
   return json((await rows(c.env.DB, null, c.caller.deviceId!))[0]);
 }
 

@@ -168,3 +168,32 @@ describe("events type filter", () => {
     expect(s.every((e) => e.type === "settings.changed")).toBe(true);
   });
 });
+
+describe("upsert url scheme", () => {
+  it("AC-1 a non-http(s) url is 422 bad_body and stores no task", async () => {
+    const d = await makeDevice("personal");
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "not a url", "mailto:a@b.example"]) {
+      const body = task({ url });
+      const r = await deviceCall(d, "POST", "/tasks/upsert", body);
+      expect(r.status).toBe(422);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_body");
+      expect(await countRows("tasks", "source_id = ?", body.source_id)).toBe(0);
+    }
+  });
+
+  it("AC-1 http and https urls are stored; null or no url still works", async () => {
+    const d = await makeDevice("personal");
+    for (const url of ["https://canvas.example/a", "http://x.example/"]) {
+      const r = await deviceCall(d, "POST", "/tasks/upsert", task({ url }));
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as { url: string }).url).toBe(url);
+    }
+    const noUrl: Record<string, unknown> = task();
+    delete noUrl.url;
+    for (const body of [task({ url: null }), noUrl]) {
+      const r = await deviceCall(d, "POST", "/tasks/upsert", body);
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as { url: string | null }).url).toBeNull();
+    }
+  });
+});
