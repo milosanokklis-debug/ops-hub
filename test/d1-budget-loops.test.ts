@@ -130,6 +130,7 @@ async function requestFor(name: string): Promise<Request> {
     await seedAutoProject(path.split("/")[4]);
     return deviceReq(work, method, path.slice(5), { proof: "PRs merged, CI green, criteria met" });
   }
+  if (path.endsWith("/proofs") && method === "POST") return deviceReq(work, method, path.slice(5), { step: "1", kind: "lint", exit_code: 0 });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();

@@ -257,7 +257,7 @@ describe("person routes make one D1 call", () => {
   });
 });
 
-describe("v3.78 concierge messages", () => {
+describe("v3.80 concierge messages", () => {
   it("stores via concierge on the owner message and returns it on read; without via the body is {text}; another via is 422", async () => {
     const r = await personCall("POST", "/consoles/work/messages", { text: "hi", via: "concierge" });
     expect(r.status).toBe(201);

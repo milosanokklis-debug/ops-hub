@@ -317,7 +317,7 @@ describe("console terminals on the device routes (v3.59)", () => {
   });
 });
 
-describe("v3.78 concierge messages in the claim", () => {
+describe("v3.80 concierge messages in the claim", () => {
   it("the claim hands the device the owner body with via concierge unchanged", async () => {
     await personCall("POST", "/consoles/work/messages", { text: "hi", via: "concierge" });
     await owner("work", "plain");

@@ -98,9 +98,9 @@ describe("console calls (v3.16)", () => {
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
   });
 
-  it("AC-6.3 the client package is version 0.36.0", () => {
+  it("AC-6.3 the client package is version 0.37.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.36.0");
+    expect(pkg.version).toBe("0.37.0");
   });
 });
 
@@ -167,7 +167,7 @@ describe("console terminals (v3.59)", () => {
 });
 
 
-describe("concierge messages (v3.78)", () => {
+describe("concierge messages (v3.80)", () => {
   it("postConsoleMessage sends via concierge only when given", async () => {
     const { f, seen } = fakeFetch();
     const c = personClient({ baseUrl: "https://hub.example", fetch: f });
