@@ -442,6 +442,12 @@
       "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows of its own; measured 8 in the full budget run, after the POST /d/v1/updates entry stored one), about 800 rows a day."
     },
     {
+      "name": "POST /d/v1/queue/claim",
+      "runs_per_day": 300,
+      "max_rows_read": 99,
+      "note": "v3.85: a listener claims only while its job list shows an unclaimed job of the stage it can take (opsctl skips the claim with exclude_repos while every listed approved job is on an excluded repo): about 50 jobs a day, one qualifying and one approved claim each, counted 3x for races and empty claims (300). Measured the worst case: exclude_repos of 60 repos and every approved job of the lane (20 seeded) on them, so the LIMIT 1 walks all of them: 95 rows (device auth and usage check about 14, then about 4 per approved candidate through jobs_lane_state_created). The exclude filter is written before the branch check so a skipped job never runs the per-repo NOT EXISTS (8485 rows on this seed otherwise). The seeded backlog is created just before this request, so only the finish entry runs after it. About 30k rows a day."
+    },
+    {
       "name": "POST /d/v1/projects/seed-auto/finish",
       "runs_per_day": 2,
       "max_rows_read": 90,
