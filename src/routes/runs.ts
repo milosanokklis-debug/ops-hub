@@ -121,7 +121,7 @@ async function getRuns(c: Ctx): Promise<Response> {
 const SUMS = `count(*) AS runs, COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens,
   COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens, COALESCE(sum(cache_write_tokens), 0) AS cache_write_tokens,
   COALESCE(sum(cost_usd), 0) AS cost_usd, COALESCE(sum(num_turns), 0) AS num_turns`;
-const ORDER = "cost_usd DESC, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens DESC";
+const ORDER = "cost_usd DESC, sum(COALESCE(input_tokens, 0)) + sum(COALESCE(output_tokens, 0)) + sum(COALESCE(cache_read_tokens, 0)) + sum(COALESCE(cache_write_tokens, 0)) DESC";
 
 async function summary(c: Ctx): Promise<Response> {
   const q = c.url.searchParams;
@@ -129,7 +129,7 @@ async function summary(c: Ctx): Promise<Response> {
   const given = q.get("since");
   if (given !== null && q.has("days")) throw badBody("give days or since, not both");
   const days = given === null ? Number(oneOf(q.get("days") ?? "1", "days", ["1", "7"] as const)) : null;
-  const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given, "since");
+  const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given.replace(" ", "+"), "since");
   if (Date.parse(since) < c.now - RUN_KEEP_MS) throw badBody("since must be within the last 30 days");
   const lane = readLane(c);
   const db = c.env.DB;

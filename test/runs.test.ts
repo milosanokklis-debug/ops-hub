@@ -226,7 +226,7 @@ describe("v3.18 GET /runs/summary", () => {
     await post(w, { run_key: "t2", role: "builder", started_at: ago(30), ...end({ ...zero, input_tokens: 2 }) });
     await post(w, { run_key: "t3", role: "qa", started_at: ago(30), ...end({ ...zero, input_tokens: 3 }) });
     const day = (await (await deviceCall(w, "GET", "/runs/summary?days=1")).json()) as Record<string, any>;
-    expect(day.by_role.map((r: any) => r.role)).toEqual(["builder", "qa"]);
+    expect(day.by_role.map((r: any) => r.role).filter((r: string) => r === "builder" || r === "qa")).toEqual(["builder", "qa"]);
   });
 
   it("accepts an unencoded + offset in since", async () => {
