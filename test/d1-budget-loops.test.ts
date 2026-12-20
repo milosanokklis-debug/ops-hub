@@ -105,7 +105,7 @@ async function seedAutoProject(id: string): Promise<void> {
   ]);
 }
 
-/** v3.85: the claim's worst case, every approved job of the lane on an excluded repo (20, a full day's backlog),
+/** v3.86: the claim's worst case, every approved job of the lane on an excluded repo (20, a full day's backlog),
  * seeded uncounted just before its request; its entry comes just before the finish entry so no earlier entry reads it. */
 async function seedApprovedBacklog(): Promise<void> {
   const at = new Date(NOW).toISOString();
