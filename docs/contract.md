@@ -81,6 +81,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 | GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
 | POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
+| POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -148,7 +149,7 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 | lane | string | personal or work |
 | kind | string | homework, email, application or personal |
 | title | string | |
-| url | string or null | Link back to the source |
+| url | string or null | Link back to the source: an absolute http or https URL, or null (v3.81) |
 | due_at | string or null | ISO 8601, UTC |
 | estimate_min | integer or null | Minutes of work remaining |
 | status | string | open, in_progress, done or dropped |
@@ -2373,3 +2374,11 @@ that never got its end post stayed open, and its device kept heartbeating, so GE
   ignores the field.
 - **D1 reads per day.** None added: the same insert, one more key in its JSON.
 - **Client 0.37.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.
+
+## Contract v3.81: task urls are http(s) only (2026-12-20)
+
+- **POST /tasks/upsert.** `url` stays optional, nullable and at most 2000 characters, and must now parse as an absolute
+  URL with scheme `http:` or `https:`. Anything else is 422 `bad_body` and no task row is written, so a `javascript:`
+  or `data:` link taken from source text never reaches a client that renders it as a link.
+- **Shape.** No field added or removed; rows already stored are unchanged; no client change.
+- **D1 reads per day.** None added: the check runs before any query.
