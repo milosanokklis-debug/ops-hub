@@ -113,7 +113,7 @@ describe("contract v3 calls", () => {
     expect(bodyOf(seen[0])).toEqual({ stage: "approved", agent: "local-builder" });
   });
 
-  it("v3.84 claim sends optional exclude_repos", async () => {
+  it("v3.85 claim sends optional exclude_repos", async () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch();
     const c = deviceClient({ baseUrl: BASE, deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });

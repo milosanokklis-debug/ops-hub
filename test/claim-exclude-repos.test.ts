@@ -4,7 +4,7 @@ import { deviceCall, makeDevice } from "./helpers";
 
 interface Job { id: string }
 
-describe("v3.84 claim with exclude_repos", () => {
+describe("v3.85 claim with exclude_repos", () => {
   let n = 0;
   async function approved(repo: string, related: string[] = [], state = "approved") {
     const id = crypto.randomUUID();
