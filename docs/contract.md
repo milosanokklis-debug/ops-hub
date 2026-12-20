@@ -77,7 +77,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
 | New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
 | GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
-| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0051; client 0.35.0; see v3.77 | v3.77 |
+| GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
+| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2232,6 +2233,7 @@ the PC saves the session as before.
   /pc-agents/requests/:id` polled every 5 s by the planner only while its own sign-in is pending or claimed and the tab
   is visible (at most about 240 per sign-in), 1 row. `budget/d1-budget.json` lists them.
 - **Client** 0.33.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.
+
 ## Contract v3.76: project consoles and workspaces
 
 - **What.** A project console is a console terminal tied to one project (`consoles.project_id`, at most one per
@@ -2278,7 +2280,31 @@ the PC saves the session as before.
 - **Client** 0.34.0: `getProjectConsole`, `openProjectConsole`, `ProjectInput.kind`, `Project.kind`,
   `ProjectSummary.kind`, `Console.project_id`, and on a console turn `project()` and `projectNote(text)`.
 
-## Contract v3.77: job proofs
+## Contract v3.77: the AUTO project done gate
+
+- **Projects loop.** An active AUTO project whose sections are all done or skipped no longer goes `done`. The first
+  loop that sees it sets `verify_requested_at` and logs one `scope` change by `service:hub`: "all sections finished;
+  waiting for the manager's final verification". The project stays `active` until the finish route. A PLAN project
+  still goes `done` as before.
+- **POST /projects/:id/finish** `{proof}` (device or person; `proof` 1 to 4000 characters). Sets `state='done'` and
+  `verified_at`, logs a `scope` change `manager: verified: <proof>`, and answers the project. 409 `not_ready` unless the
+  project is `active` and AUTO, has sections, every section is done or skipped, and no non-plan job of the project is
+  open (state other than done, failed or dead). It does not need `verify_requested_at`.
+- **Fields.** `verify_requested_at` and `verified_at` (ISO time or null) on GET /projects/:id and on GET /projects
+  rows. Migration 0051.
+- **GET /projects/:id `jobs[]`** also carry `auto_retries` (the v3.48 count of the hub's retries of a dead AUTO job;
+  0 for others), so the controller keys a new death of the same job apart.
+- **Order.** Hub before devices. A device on an older hub gets 404 from finish (opsctl exits 1 with the hub error),
+  and an older hub never sets `verify_requested_at`, so the controller's manager never starts a verify run there. An
+  AUTO project already active with every section finished when this ships is held at its next loop run and goes
+  through the verify run once.
+- **D1 reads per day.** The loop reads one more column of the rows it already reads. The finish route succeeds once per AUTO
+  project and opsctl refuses it on a red verify: budgeted at 2 runs a day, `max_rows_read` 90 (measured 70 rows on a
+  3-section project with 4 jobs, mostly `full()`'s reply), about 180 rows a day. Its guard's subqueries are indexed
+  searches for the one project (jobs by primary key, `jobs_project`), allowed as `correlated:jobs`.
+- **Client 0.35.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
+  and `verified_at`.
+## Contract v3.78: job proofs
 
 A proof is a Builder's machine-checkable evidence for one handoff step: the command it ran, its exit code, the output
 tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) records them and holds the merge and
@@ -2306,4 +2332,4 @@ tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) 
   the listener's merge path (at most hourly per held job) and the planner's job page (on open and when
   `last_activity_at` changes, never while the tab is hidden): about 45k rows a day typically, 450k at worst.
   `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
-- **Client** 0.35.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
+- **Client** 0.36.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.

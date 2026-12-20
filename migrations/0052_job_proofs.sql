@@ -1,4 +1,4 @@
--- Contract v3.77: job proofs. A Builder's machine-checkable evidence per handoff step; opsctl gates the merge on them.
+-- Contract v3.78: job proofs. A Builder's machine-checkable evidence per handoff step; opsctl gates the merge on them.
 CREATE TABLE job_proofs (
   id         TEXT PRIMARY KEY,
   job_id     TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,

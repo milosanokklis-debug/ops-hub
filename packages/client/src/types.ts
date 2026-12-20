@@ -153,9 +153,9 @@ export type Agent = "ops-builder" | "ui-builder" | "local-builder" | "ui-forge" 
 export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
-/** v3.77: the kinds of a job proof. */
+/** v3.78: the kinds of a job proof. */
 export type JobProofKind = "test-red" | "test-green" | "lint" | "typecheck" | "ci" | "commit" | "screenshot" | "command" | "file" | "simplicity" | "rerun";
-/** v3.77: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa". The hub cuts command to 500 and excerpt to its last 2000 characters. */
+/** v3.78: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa". The hub cuts command to 500 and excerpt to its last 2000 characters. */
 export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
 export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
@@ -486,11 +486,15 @@ export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_k
 export interface Project {
   id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
+  /** v3.77: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
-  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null })[];
+  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
@@ -500,6 +504,10 @@ export interface Project {
 }
 export interface ProjectSummary {
   id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  /** v3.77: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: { total: number } & Record<SectionState, number>;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;

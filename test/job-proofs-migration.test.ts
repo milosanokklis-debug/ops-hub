@@ -5,10 +5,10 @@ const all = env.TEST_MIGRATIONS;
 const db = env.MIG_DB;
 const at = "2026-12-19T10:00:00.000Z";
 
-describe("migration 0051 (job proofs, v3.77)", () => {
+describe("migration 0052 (job proofs, v3.78)", () => {
   it("adds job_proofs with its (job_id, created_at) index; kinds are checked; a deleted job takes its proofs", async () => {
-    expect(all.map((m) => m.name)).toContain("0051_job_proofs.sql");
-    await applyD1Migrations(db, all.filter((m) => m.name < "0051"));
+    expect(all.map((m) => m.name)).toContain("0052_job_proofs.sql");
+    await applyD1Migrations(db, all.filter((m) => m.name < "0052"));
     await db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
        VALUES ('pf-old', 'work', 'o/r', '.', 't', 'p', 'k-pf-old', 'building', 0, ?1, ?1, 'v3')`,

@@ -141,6 +141,8 @@ function taskCalls(send: Send) {
     /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.68: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
+    /** v3.77: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
+    finishProject: (id: string, proof: string) => send<Project>("POST", `/projects/${seg(id)}/finish`, { proof }),
   };
 }
 
@@ -187,9 +189,9 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     /** v3.64: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
     putInfraReview: (id: string, r: InfraReviewInput) => send<Job>("PUT", `/jobs/${seg(id)}/infra-review`, r),
-    /** v3.77: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
+    /** v3.78: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
     addJobProof: (id: string, p: JobProofInput) => send<JobProof>("POST", `/jobs/${seg(id)}/proofs`, p),
-    /** v3.77: the job's proofs, oldest first. */
+    /** v3.78: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
@@ -329,7 +331,7 @@ export function personClient(o: PersonClientOptions) {
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     /** v3.64: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
-    /** v3.77: the job's proofs, oldest first. */
+    /** v3.78: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     // v3.16 lane console (a person drives both lanes)
     // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.
