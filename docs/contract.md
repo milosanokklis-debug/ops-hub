@@ -2454,6 +2454,10 @@ a newer job on a repo with room waited for hours with a build slot free (kit fau
 `listener-approved-job-lease-lost-unclaimed`). A hub before v3.85 ignores the field and behaves as before.
 
 - **Order.** Hub first, then opsctl.
-- **D1 reads per day.** No new loop or query: the same one claim per stage per listener tick reads the same
-  candidate rows; the filter only drops some of them.
+- **D1 reads per day.** No new loop or query. With the filter the claim walks past the skipped approved jobs, so it
+  reads more rows in the case it exists for: measured 95 rows with 60 repos excluded and the lane's whole approved
+  backlog (20) on them, against 14 without a match (the filter is evaluated before the per-repo branch check, which
+  would read 8485 on the budget seed). opsctl sends it only while a listed approved job is on a repo it does not skip,
+  so it is no per-poll claim. Budget entry `POST /d/v1/queue/claim`: 300 claims a day x 99 rows, about 30k rows a
+  day. A `related_repos` value that is not JSON counts as none (it cannot fail the claim).
 - **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
