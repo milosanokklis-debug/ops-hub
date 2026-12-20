@@ -1749,7 +1749,9 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **New job.** Otherwise it answers 201 `{sighting: false, job}`: a hub-lane v3 job in `qualifying` (never approved),
   AUTO drive, path `.`, `created_by` the device, idempotency key `kit-fault:<fingerprint>:<n>` (n counts the jobs filed
   for that fingerprint), a `job.created` event, and a prompt holding the lane, device, source job, fingerprint, the
-  evidence and the fix wanted. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
+  evidence and the fix wanted. The evidence and `fix_wanted` sit in `<<<data:evidence:<nonce>>>` and
+  `<<<data:fix_wanted:<nonce>>>` blocks closed by `<<<end:<nonce>>>` (a random nonce per block; `<<<data:` and `<<<end:` inside
+  the text become `< < <data:` and `< < <end:`), and newlines in `title` become spaces. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
   at the same instant: one files, the other is 409 `bad_state` (retry: it becomes a sighting).
 - **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
