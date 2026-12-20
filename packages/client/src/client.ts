@@ -174,7 +174,7 @@ export function deviceClient(o: DeviceClientOptions) {
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
-    claim: (q?: { stage: ClaimStage; exclude_projects?: boolean; agent?: Agent }) => send<Job | null>("POST", "/queue/claim", q),
+    claim: (q?: { stage: ClaimStage; exclude_projects?: boolean; agent?: Agent; exclude_repos?: string[] }) => send<Job | null>("POST", "/queue/claim", q),
     /** v3.65: the hub-improver audit job this device runs proposes its one hub project (key `hub-improver:<job id>`). */
     proposeProject: (id: string, p: ProposeProjectInput) => send<Project>("POST", `/queue/${seg(id)}/project`, p),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),

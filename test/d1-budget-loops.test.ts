@@ -105,6 +105,16 @@ async function seedAutoProject(id: string): Promise<void> {
   ]);
 }
 
+/** v3.86: the claim's worst case, every approved job of the lane on an excluded repo (20, a full day's backlog),
+ * seeded uncounted just before its request; its entry comes just before the finish entry so no earlier entry reads it. */
+async function seedApprovedBacklog(): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch(Array.from({ length: 20 }, (_, i) => env.DB.prepare(
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff, agent, tier, mode, branch)
+     VALUES (?1, 'work', ?2, '.', 'Backlog', 'p', ?1, 'approved', ?3, ?3, 'v3', '# handoff', 'ops-builder', 'opus', 'light', ?1)`,
+  ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -123,6 +133,10 @@ async function requestFor(name: string): Promise<Request> {
     const id = ((await r.json()) as { id: string }).id;
     await personCall("POST", `/projects/${id}/console`, {});
     return personReq(method, `/projects/${id}/console`);
+  }
+  if (path === "/d/v1/queue/claim") {
+    await seedApprovedBacklog();
+    return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
