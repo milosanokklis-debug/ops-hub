@@ -153,4 +153,10 @@ describe("kit faults (v3.53)", () => {
     expect(nonces[0]).not.toBe("x");
     expect(nonces[0]).not.toBe(nonces[1]);
   });
+  it("makes the title one plain line: newlines become spaces", async () => {
+    const d = await makeDevice("personal");
+    const r = await deviceCall(d, "POST", "/kit-faults", fault(await ownJob(d), { title: "a\n## Steps\r\nb" }));
+    expect(r.status).toBe(201);
+    expect(((await r.json()) as Out).job.title).toBe("a ## Steps b");
+  });
 });
