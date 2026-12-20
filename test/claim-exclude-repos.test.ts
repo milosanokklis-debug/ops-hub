@@ -27,11 +27,17 @@ describe("v3.84 claim with exclude_repos", () => {
     const free = await approved("o/other");
     expect(await claim(w, { stage: "approved", exclude_repos: "o/full" })).toBe(422);
     expect(await claim(w, { stage: "approved", exclude_repos: ["not a repo"] })).toBe(422);
-    expect(await claim(w, { stage: "approved", exclude_repos: Array.from({ length: 21 }, (_, i) => `o/r${i}`) })).toBe(422);
+    expect(await claim(w, { stage: "approved", exclude_repos: Array.from({ length: 61 }, (_, i) => `o/r${i}`) })).toBe(422);
     expect(await claim(w, { stage: "approved", exclude_repos: ["o/FULL"] })).toBe(free);
     expect(await claim(w, { stage: "approved", exclude_repos: ["o/full"] })).toBe(204);
     expect(await claim(w, { stage: "approved", exclude_repos: [] })).toBe(full);
     expect(await claim(w, { stage: "approved" })).toBe(related);
+  });
+
+  it("takes up to 60 repos (10 builds of 6 repos)", async () => {
+    const w = await makeDevice("work");
+    const job = await approved("o/sixty");
+    expect(await claim(w, { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/r${i}`) })).toBe(job);
   });
 
   it("never hands out a job another device holds", async () => {
