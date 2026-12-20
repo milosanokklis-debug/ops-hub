@@ -364,9 +364,13 @@ async function postFinding(c: Ctx): Promise<Response> {
   };
   const held = await db.prepare(`SELECT f.id, f.fix_job_id FROM findings f WHERE f.fingerprint = ? AND ${FIX_HELD} LIMIT 1`).bind(f.fingerprint).first<FindingRow>();
   if (held) throw duplicate(`finding ${held.id} already has fix job ${held.fix_job_id}`);
-  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
-  if (open) return json(findingOf(open));
   const now = iso(c.now);
+  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
+  if (open && open.proof == null) {
+    const proven = await db.prepare("UPDATE findings SET proof = ?, updated_at = ? WHERE id = ? AND proof IS NULL RETURNING *").bind(f.proof, now, open.id).first<FindingRow>();
+    return json(findingOf(proven ?? open));
+  }
+  if (open) return json(findingOf(open));
   const row = await db.prepare(
     `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, proof, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,

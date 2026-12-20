@@ -2346,7 +2346,8 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
 - **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
   JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
   link) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.79 has `proof:
-  null` and reads as unproven. Old rows are never refused or deleted.
+  null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
+  again stores the new proof on it (200); an open finding that has a proof keeps it.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
   `dry_run` for an unknown finding id is unchanged.
 - **Job proofs** (v3.78) also take kind `qa`, `review`, `answer` or `fix`, with step `qa`, `review`, `fix` or
