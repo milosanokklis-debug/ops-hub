@@ -1,6 +1,6 @@
 /** GitHub webhook (contract v2.10): verify, store once per delivery, process in the timer. */
 import { HttpError, json } from "./http";
-import { closeQuestions, JOB_DATA } from "./routes/jobs";
+import { closeQuestions, JOB_DATA } from "./routes/jobs/shared";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
 

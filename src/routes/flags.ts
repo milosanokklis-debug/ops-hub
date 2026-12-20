@@ -2,7 +2,7 @@ import { iso } from "../time";
 import { json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, reqStr } from "../validate";
-import { badState, clearFlag, FLAG_KINDS, forbidden, jobHead, oneJob, setFlag } from "./jobs";
+import { badState, clearFlag, FLAG_KINDS, forbidden, jobHead, oneJob, setFlag } from "./jobs/shared";
 
 /** Contract v3.6: flags on v3 jobs. Lane rules come from jobHead; a flag write is not job activity (v3.7). */
 async function v3Job(c: Ctx, id: string) {

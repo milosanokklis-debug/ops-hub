@@ -9,7 +9,7 @@ import { badBody, int, onlyKeys, oneOf, repoName, str } from "../../validate";
 import { badState, forbidden, jobHead } from "./shared";
 
 export const PROOF_KINDS = ["test-red", "test-green", "lint", "typecheck", "ci", "commit", "screenshot", "command", "file", "simplicity", "rerun", "qa", "review", "answer", "fix"] as const;
-/** v3.80: a verdict's, answer's or fix's proof; its excerpt holds the claim proof's items (at most 4000 characters). */
+/** v3.81: a verdict's, answer's or fix's proof; its excerpt holds the claim proof's items (at most 4000 characters). */
 const CLAIM_KINDS: readonly string[] = ["qa", "review", "answer", "fix"];
 const CLAIM_EXCERPT_MAX = 4000;
 export const MAX_PROOFS = 300;
@@ -40,7 +40,7 @@ export async function addProof(c: Ctx): Promise<Response> {
 
   const id = c.params[0];
   const head = await jobHead(c, id);
-  // A Qualifier question is answered while the job is needs_answers: its answer proof is taken then too (v3.80).
+  // A Qualifier question is answered while the job is needs_answers: its answer proof is taken then too (v3.81).
   const states = kind === "answer" ? ["building", "review", "needs_answers"] : ["building", "review"];
   if (!states.includes(head.state)) throw badState("only a building or review job takes a proof (and a needs_answers job an answer proof)");
   const db = c.env.DB;

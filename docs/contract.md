@@ -80,7 +80,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 | GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
-| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.37.0. Hub and opsctl in one release; see v3.80 | v3.80 |
+| POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
+| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.81 | v3.81 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2358,7 +2359,20 @@ that never got its end post stayed open, and its device kept heartbeating, so GE
 - **D1 reads per day.** GET /runs: none extra (the job is already joined). Prune: the open runs through
   `agent_runs_lane_ended`, one jobs primary-key lookup and one `heartbeats_device_at` search each, 24 runs a day. Auditor
   loop: the 5 auditor rows plus one `jobs_auditor` probe per auditor with a target set, 288 runs a day (about +1440 rows).
-## Contract v3.80: proof-first for every agent
+
+## Contract v3.80: concierge messages
+
+- **POST /consoles/:lane/messages** `{text, via?}` (person). `via` is optional and only takes `"concierge"`; any other
+  value is 422 `bad_body`. The owner message body is stored as `{text, via: "concierge"}`, and as `{text}` when `via`
+  is absent, exactly as before. No migration: `body` is JSON.
+- **Reads.** GET /consoles/:lane/messages and the device claim (POST /console/claim) return the body unchanged, so a
+  console turn sees which owner messages came through the planner's Concierge and answers those in a short spoken
+  style. It stays an owner message (an instruction); `via` changes only the reply style.
+- **Order.** Hub before planner. An older hub answers 422 to a body with `via`; a device on an older controller
+  ignores the field.
+- **D1 reads per day.** None added: the same insert, one more key in its JSON.
+- **Client 0.37.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.
+## Contract v3.81: proof-first for every agent
 
 Every agent that judges or changes work backs its verdict, finding, answer or fix with a small claim proof. opsctl
 parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a finding without one.
@@ -2368,7 +2382,7 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
 - **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
   JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
-  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.80 has `proof:
+  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.81 has `proof:
   null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
   again stores the new proof on it (200); an open finding that has a proof keeps it.
 - **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
@@ -2379,10 +2393,10 @@ parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a findin
   every other kind still needs `building` or `review`. opsctl stores one when QA Kevin records a verdict, a Builder records the critical gate,
   BigBossSteven answers with a claim, or Devops pushes a fix; `qa.check` and `gate.check` hold a verdict that has no
   record at its sha. The `qa: ...` and `gate: ...` progress entries are unchanged.
-- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.80 gets 422 `proof_required` on POST
+- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.81 gets 422 `proof_required` on POST
   /admin/findings until it updates. Then the planner.
 - **D1 reads per day.** POST /admin/findings and the fix route read one more column of the row they already read; no
   new loop, poll or query. Each verdict, answer or fix writes one more proof row (a few a day). opsctl reads the job's
   proofs once more per `opsctl job qa` PASS (at most 301 rows, a few a day).
-- **Client 0.37.0.** `ClaimProofItem`, `ClaimProofKind`; `FindingInput.proof` (required); `Finding.proof`; the
+- **Client 0.38.0.** `ClaimProofItem`, `ClaimProofKind`; `FindingInput.proof` (required); `Finding.proof`; the
   `JobProofKind` union gains the claim kinds.

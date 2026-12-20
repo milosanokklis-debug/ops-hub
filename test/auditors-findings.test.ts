@@ -93,7 +93,7 @@ describe("findings (v3.42)", () => {
   });
 });
 
-describe("findings carry a proof (v3.80)", () => {
+describe("findings carry a proof (v3.81)", () => {
   const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
 
   it("answers 422 proof_required without a proof and proof_too_large over 4000 characters", async () => {

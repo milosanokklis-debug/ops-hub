@@ -5,7 +5,7 @@ const all = env.TEST_MIGRATIONS;
 const db = env.MIG_DB;
 const at = "2026-12-20T10:00:00.000Z";
 
-describe("migration 0053 (findings proof, claim proof kinds, v3.80)", () => {
+describe("migration 0053 (findings proof, claim proof kinds, v3.81)", () => {
   it("adds findings.proof (old rows NULL) and lets job_proofs take qa, review, answer and fix, keeping old proofs", async () => {
     expect(all.map((m) => m.name)).toContain("0053_findings_proof.sql");
     await applyD1Migrations(db, all.filter((m) => m.name < "0053"));
