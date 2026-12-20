@@ -78,6 +78,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
 | GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
 | GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
+| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2303,3 +2304,32 @@ the PC saves the session as before.
   searches for the one project (jobs by primary key, `jobs_project`), allowed as `correlated:jobs`.
 - **Client 0.35.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
   and `verified_at`.
+## Contract v3.78: job proofs
+
+A proof is a Builder's machine-checkable evidence for one handoff step: the command it ran, its exit code, the output
+tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) records them and holds the merge and
+`done` until every step has one at the PR head; the hub only stores capped records and checks their shape.
+
+- **Record.** `{id, job_id, step, kind, repo, sha, command, exit_code, excerpt, link, actor, created_at}`. `step` is
+  `1`..`999` (a handoff step), `done:1`..`done:999` (a Done-when item in order), `simplicity` or `qa` (QA Kevin's or
+  the verifier's re-runs). `kind` is one of `test-red`, `test-green`, `lint`, `typecheck`, `ci`, `commit`,
+  `screenshot`, `command`, `file`, `simplicity`, `rerun`. `repo` is `owner/name` or null, `sha` a full commit sha or
+  null (local work), `exit_code` an integer (-255 and up) or null, `link` an http(s) URL or an absolute path of at
+  most 500 characters or null. `actor` is the caller's actor.
+- **Caps.** `command` is cut to its first 500 characters and `excerpt` to its last 2000 (the output tail). A job takes
+  at most 300 proofs: the 301st is 409 `proof_cap`. Proofs carry no bytes: screenshots and files are links or paths.
+  opsctl redacts secrets from the command and excerpt before it posts; it never sends an environment dump.
+- **POST /jobs/:id/proofs** (a device of the job's lane, not the console; a person or another lane's device gets 403)
+  while the job is `building` or `review` (else 409 `bad_state`). Unknown fields, a bad step, kind, sha, repo or link
+  are 422 `bad_body`. Answers 201 with the record and moves the job's `last_activity_at`, so the planner refetches.
+- **GET /jobs/:id/proofs** (devices of the job's lane and the person) answers `{proofs: [...]}` oldest first, at
+  most 300. 404 for an unknown job.
+- **Lifetime.** Proofs live as long as their job (`ON DELETE CASCADE`).
+- **Order.** Hub first, then opsctl, then the planner. opsctl treats a 404 on GET /jobs/:id/proofs as "hub too old"
+  and holds the merge; it never passes silently.
+- **D1 reads per day.** POST: the job head and the job's `proof_count` (a counter on the job row, not in the job
+  shape; the cap reads it instead of counting proofs), at most 10 rows with auth; about 30 a job, 50 jobs a day. GET: at most 301 rows through `job_proofs_job`, from `opsctl job qa-request`, `done`,
+  the listener's merge path (at most hourly per held job) and the planner's job page (on open and when
+  `last_activity_at` changes, never while the tab is hidden): about 45k rows a day typically, 450k at worst.
+  `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
+- **Client** 0.36.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
