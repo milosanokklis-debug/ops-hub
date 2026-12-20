@@ -12,6 +12,15 @@ export function str(v: unknown, name: string, o: { optional?: boolean; nullable?
   return v;
 }
 
+/** An absolute http or https URL (at most `max` chars), or null when null or absent. */
+export function httpUrl(v: unknown, name: string, max: number): string | null {
+  const s = str(v, name, { nullable: true, optional: true, max });
+  if (s == null) return null;
+  const protocol = URL.parse(s)?.protocol;
+  if (protocol !== "http:" && protocol !== "https:") throw badBody(`${name} must be an absolute http or https URL`);
+  return s;
+}
+
 export function reqStr(v: unknown, name: string, max?: number): string {
   return str(v, name, { max }) as string;
 }

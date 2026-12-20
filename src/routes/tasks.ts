@@ -2,7 +2,7 @@ import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { requestReplan } from "../replan";
-import { badBody, bool, int, isoTime, LANES, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { badBody, bool, httpUrl, int, isoTime, LANES, oneOf, onlyKeys, reqStr } from "../validate";
 
 const REPLAN_DUE_MS = 72 * 3_600_000;
 
@@ -40,7 +40,7 @@ function parseTask(b: Record<string, unknown>) {
     lane: oneOf(b.lane, "lane", LANES),
     kind: oneOf(b.kind, "kind", KINDS),
     title: reqStr(b.title, "title", 1000),
-    url: str(b.url, "url", { nullable: true, optional: true, max: 2000 }) ?? null,
+    url: httpUrl(b.url, "url", 2000),
     due_at: nullable(b.due_at, (v) => isoTime(v, "due_at")),
     estimate_min: nullable(b.estimate_min, (v) => int(v, "estimate_min")),
     status: oneOf(b.status, "status", STATUSES),
