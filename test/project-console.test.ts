@@ -140,3 +140,75 @@ describe("project-scoped console turns (v3.76)", () => {
     expect((await consoleCall(w, "POST", "/console/project/changes", { text: "x" }, lt)).status).toBe(409);
   });
 });
+
+describe("7deb91f6: a project console's create is always linked to its project", () => {
+  let w: TestDevice;
+  beforeEach(async () => {
+    w = await makeDevice("work");
+  });
+  const row = (id: string) => env.DB.prepare("SELECT project_id, project_role, title FROM jobs WHERE id = ?").bind(id).first<{ project_id: string | null; project_role: string | null; title: string }>();
+  type Job = { id: string; project_id: string | null; project_role: string | null };
+
+  it("links the job on every turn, also a second turn after a reset", async () => {
+    const p = await newProject();
+    const first = await projectTurn(w, p.id);
+    const a = await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main" }), first.token);
+    expect(a.status).toBe(201);
+    const ja = (await a.json()) as Job;
+    expect(ja).toMatchObject({ project_id: p.id, project_role: "change" });
+    expect(await row(ja.id)).toMatchObject({ project_id: p.id, project_role: "change" });
+    expect((await consoleCall(w, "POST", "/console/finish", { outcome: "done" }, first.token)).status).toBe(200);
+    expect((await personCall("POST", `/consoles/work/reset?terminal=${first.terminal}`, {})).status).toBe(200);
+
+    const second = await projectTurn(w, p.id);
+    expect(second.terminal).toBe(first.terminal);
+    const b = await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main" }), second.token);
+    expect(b.status).toBe(201);
+    const jb = (await b.json()) as Job;
+    expect(await row(jb.id)).toMatchObject({ project_id: p.id, project_role: "change" });
+  });
+
+  it("answers 409 idempotency_conflict when the key belongs to a job outside the project, and changes nothing", async () => {
+    const p = await newProject();
+    const body = jobBody({ repo: "o/main" });
+    const lane = await consoleCall(w, "POST", "/console/jobs", body, await consoleTurn(w));
+    expect(lane.status).toBe(201);
+    const laneJob = (await lane.json()) as Job;
+    expect(laneJob.project_id).toBeNull();
+    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>();
+
+    const { token } = await projectTurn(w, p.id);
+    const r = await consoleCall(w, "POST", "/console/jobs", { ...body, title: "From the project" }, token);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { error: string }).error).toBe("idempotency_conflict");
+    expect(await row(laneJob.id)).toEqual({ project_id: null, project_role: null, title: body.title });
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM jobs WHERE idempotency_key = ?").bind(body.idempotency_key).first<{ n: number }>())?.n).toBe(1);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>()).toEqual(before);
+  });
+
+  it("a device or lane-console retry with the same key still gets the existing row", async () => {
+    const body = jobBody({ repo: "o/main" });
+    const t = await consoleTurn(w);
+    const a = await consoleCall(w, "POST", "/console/jobs", body, t);
+    expect(a.status).toBe(201);
+    const again = await consoleCall(w, "POST", "/console/jobs", body, t);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as Job).id).toBe(((await a.json()) as Job).id);
+
+    const dbody = { ...jobBody({ repo: "o/main" }), flow: "v3" };
+    const d1 = await consoleCall(w, "POST", "/jobs", dbody);
+    expect(d1.status).toBe(201);
+    const d2 = await consoleCall(w, "POST", "/jobs", dbody);
+    expect(d2.status).toBe(200);
+    expect(((await d2.json()) as Job).id).toBe(((await d1.json()) as Job).id);
+  });
+
+  it("still refuses project_id and project_role in the create body", async () => {
+    const p = await newProject();
+    const { token } = await projectTurn(w, p.id);
+    for (const k of ["project_id", "project_role"]) {
+      const r = await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main", [k]: "x" }), token);
+      expect(r.status).toBe(422);
+    }
+  });
+});

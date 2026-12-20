@@ -105,7 +105,7 @@ async function seedAutoProject(id: string): Promise<void> {
   ]);
 }
 
-/** v3.84: approved jobs on a busy repo (excluded) older than one on a free repo, seeded uncounted just before the
+/** v3.86: approved jobs on a busy repo (excluded) older than one on a free repo, seeded uncounted just before the
  * claim, so the claim's exclude_repos filter has rows to pass over. */
 async function seedClaimQueue(): Promise<void> {
   const at = (i: number) => new Date(NOW - 3_600_000 + i * 1000).toISOString();
@@ -161,7 +161,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
   });
 
-  it("v3.84: the listener's POST /queue/claim has a budget entry", () => {
+  it("v3.86: the listener's POST /queue/claim has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/queue/claim");
   });
 

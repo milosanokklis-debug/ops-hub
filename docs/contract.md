@@ -84,7 +84,9 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
 | POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.82 | v3.82 |
 | POST /queue/claim | Optional `agent` (a known agent name, else 422): claims only that agent's oldest job of the stage. Without it unchanged; a hub before it ignores the field. Client 0.39.0; see v3.83 | v3.83 |
-| POST /queue/claim | Optional `exclude_repos` (an array of at most 20 owner/name, else 422): skips jobs whose repo or a related repo is one of them (case-insensitive). Without it unchanged; a hub before it ignores the field. Client 0.40.0; see v3.84 | v3.84 |
+| POST /jobs, POST /console/jobs | A create whose `idempotency_key` matches an existing job in another project, or outside any project when the caller is a project console turn (and the reverse), is 409 `idempotency_conflict` and changes nothing. A retry from the same project or the same lane still returns the existing row (200). No client change; see v3.84 | v3.84 |
+| POST /jobs/:id/flags/helpmee/clear | A device may clear a `helpmee` flag that a later job state change made stale (a job event after the flag's `flag.set` carries another state than the job had when it was set); a live one is still 403. A person's clear is unchanged. No client change; see v3.85 | v3.85 |
+| POST /queue/claim | Optional `exclude_repos` (an array of at most 20 owner/name, else 422): skips jobs whose repo or a related repo is one of them (case-insensitive). Without it unchanged; a hub before it ignores the field. Client 0.40.0; see v3.86 | v3.86 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -631,7 +633,7 @@ Claude usage limit, v3.28). A job has at most one active
 | POST /jobs/:id/flags/:kind/clear | Both | none | Clears the active flag. None active: 200, nothing changes. Returns the Job |
 
 - A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
-  devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE).
+  devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE), unless the flag is stale (v3.85).
 - Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
 - An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
 - `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
@@ -837,7 +839,7 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/renew | yes | {} | Moves `expires_at` to 30 min from now, but never past 6 h after the claim. 200 `{expires_at, state, stop}` |
 | GET /console/jobs?flag=&state=&fields=&limit=&cursor= | yes | | As GET /jobs (v3.6, v3.15): only the console's lane |
 | GET /console/jobs/:id | yes | | As GET /jobs/:id; another lane's job is 403 `wrong_lane` |
-| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane (another lane: 403 `wrong_lane`); `created_by` is `console:<lane>` |
+| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane (another lane: 403 `wrong_lane`); `created_by` is `console:<lane>`; a project console turn's job has `project_id` and `project_role: "change"`, and a key held by a job outside that project is 409 `idempotency_conflict` (v3.84) |
 | POST /console/jobs/:id/submit | yes | {} | As POST /jobs/:id/submit |
 | POST /console/jobs/:id/approve | yes | {note?} | Approves an `awaiting_approval` job of the lane, whoever created it; no Setting needed |
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
@@ -2429,13 +2431,38 @@ before v3.83 ignores the field and returns the oldest job, which opsctl then hol
   build slots are full and an approved local-builder is in the job list it already read.
 - **Client 0.39.0.** `claim({stage, exclude_projects?, agent?})`.
 
-## Contract v3.84: claim around busy repos
+## Contract v3.84: an idempotent create stays in its project
+
+The create route (`POST /jobs`, `POST /console/jobs`) inserts with `ON CONFLICT (idempotency_key) DO NOTHING` and
+returns the row that holds the key. When that row was not made by this call and its `project_id` differs from the
+caller's project (a project console turn's project, else none), the answer is 409 `idempotency_conflict` and nothing
+changes. Before, a project console's create whose key matched an earlier lane job got that unlinked job back as if it
+were new. The body still has no `project_id` or `project_role` (422 `bad_body`): the link comes only from the turn.
+
+- **Order.** Either first: opsctl's own project-link check (`opsctl console create` exits 1 "project link missing")
+  works against older hubs, and its project console keys (`console-<lane>-p<id8>-<digest>`) no longer match lane keys.
+- **D1 reads per day.** None more: the check reuses the row the create already selects.
+
+## Contract v3.85: a device clears a stale HELPMEE
+
+`POST /jobs/:id/flags/helpmee/clear` by a device of the job's lane clears the active `helpmee` flag only when the job
+moved on after it was set: a `job.*` event newer than the flag's `flag.set` event records a state other than the
+job's state at its last `job.*` event before that `flag.set` (claim, review, approve, retry, done and the like; a
+report or progress that keeps the state does not count). The clear writes `flag.cleared` as before. A live HELPMEE (no
+state change since it was set) is 403 `forbidden` as before and stays active; so is a device clear with no active
+helpmee. A person clears every kind as before.
+
+- **Why.** A HELPMEE such as "Job approved but its lease was lost" outlived the case: the job was later claimed and
+  went to review, and the stale flag kept the listener from starting QA Kevin and silenced the watchdog.
+- **Order.** Hub first. Until then opsctl's clear gets 403, which it logs once as "not stale" and does not retry.
+- **D1 reads per day.** Only on a device's helpmee clear (about 0 to 5 a day): the job's events since the flag.
+## Contract v3.86: claim around busy repos
 
 `POST /d/v1/queue/claim` takes an optional `exclude_repos`: an array of at most 20 `owner/name` (see repoName);
 anything else is 422 `bad_body`. The claim then skips a job whose `repo` or any of its `related_repos` is in the list,
 compared case-insensitively, in the same atomic statement and the same oldest-first order. opsctl sends the repos
 that are at its `max_builds_per_repo` while its held queue is full and a build slot is open, so an approved job on a
-free repo still starts instead of waiting behind every older job on a busy one. A hub before v3.84 ignores the field;
+free repo still starts instead of waiting behind every older job on a busy one. A hub before v3.86 ignores the field;
 opsctl notices that once (the claimed job is on an excluded repo) and stops sending it.
 
 - **Order.** Hub first, then opsctl.
@@ -2443,5 +2470,5 @@ opsctl notices that once (the claimed job is on an excluded repo) and stops send
   (at most one per 60 s tick, only while an approved job waits: 3 listeners x 1440 = 4320 a day). The budget entry
   `POST /d/v1/queue/claim` measures 53 rows read without the filter and 79 with 5 approved jobs skipped (about +5 per
   skipped job); bound 100. ci_headroom 0.73 -> 0.82 approved by BigBossSteven (hub job 13917710, question 2e55791f);
-  the claim already ran at this rate before v3.84 and had no budget entry; projection ~4.05M of the 5M D1 limit.
+  the claim already ran at this rate before v3.86 and had no budget entry; projection ~4.05M of the 5M D1 limit.
 - **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
