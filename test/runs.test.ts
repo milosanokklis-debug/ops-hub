@@ -219,6 +219,24 @@ describe("v3.18 GET /runs/summary", () => {
     expect(days).toMatchObject({ lane: "work", days: 7 });
   });
 
+  it("orders equal-cost groups by their summed tokens, not one row's tokens", async () => {
+    const w = await makeDevice("work");
+    const zero = { cost_usd: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+    await post(w, { run_key: "t1", role: "builder", started_at: ago(30), ...end({ ...zero, input_tokens: 2 }) });
+    await post(w, { run_key: "t2", role: "builder", started_at: ago(30), ...end({ ...zero, input_tokens: 2 }) });
+    await post(w, { run_key: "t3", role: "qa", started_at: ago(30), ...end({ ...zero, input_tokens: 3 }) });
+    const day = (await (await deviceCall(w, "GET", "/runs/summary?days=1")).json()) as Record<string, any>;
+    expect(day.by_role.map((r: any) => r.role)).toEqual(["builder", "qa"]);
+  });
+
+  it("accepts an unencoded + offset in since", async () => {
+    const w = await makeDevice("work");
+    const since = ago(40).replace("Z", "+00:00");
+    const res = await deviceCall(w, "GET", `/runs/summary?since=${since}`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { since: string }).since).toBe(new Date(since).toISOString());
+  });
+
   it("AC-3 the timer prunes runs that started more than 30 days ago, only at minute 0 of the hour", async () => {
     const w = await makeDevice("work");
     await post(w, { run_key: "ancient", role: "builder", started_at: ago(31 * 1440) });
