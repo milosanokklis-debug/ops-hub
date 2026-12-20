@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { pruneHistory } from "../src/prune";
+import { pruneRuns } from "../src/routes/runs";
 import { makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
@@ -68,5 +69,41 @@ describe("hourly prune of renew events and heartbeats", () => {
     await env.DB.prepare("DELETE FROM events WHERE id = ?").bind(oldRenew).run();
     expect(await exists("events", oldRenew)).toBe(false);
     expect(await exists("events", youngRenew)).toBe(true);
+  });
+});
+
+describe("prune closes stale open runs", () => {
+  it("AC-2 open runs of a done or cancelled job, or with a stale row and heartbeat, end as unknown; a building job's run stays open", async () => {
+    const now = Date.now();
+    const job = async (state: string, note: string | null = null) => {
+      const id = crypto.randomUUID();
+      await env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, note, attempts, created_at, updated_at, flow)
+        VALUES (?, 'work', 'o/r', '.', 't', 'p', ?, ?, ?, 0, ?, ?, 'v3')`).bind(id, id, state, note, iso(now - H), iso(now - H)).run();
+      return id;
+    };
+    const fresh = (await makeDevice("work")).id;
+    await heartbeat(fresh, now - 60_000);
+    const quiet = (await makeDevice("work")).id;
+    await heartbeat(quiet, now - H);
+    const run = async (device: string, key: string, jobId: string | null, updatedMs: number) => {
+      await env.DB.prepare(`INSERT INTO agent_runs (device_id, lane, run_key, role, agent, job_id, started_at, updated_at)
+        VALUES (?, 'work', ?, 'auditor', 'agent-improver', ?, ?, ?)`).bind(device, key, jobId, iso(now - 2 * H), iso(updatedMs)).run();
+    };
+    await run(fresh, "done", await job("done"), now - 60_000);
+    await run(fresh, "cancelled", await job("failed", "cancelled by owner"), now - 60_000);
+    await run(quiet, "stale", null, now - H);
+    await run(fresh, "building", await job("building"), now - H);
+    await run(fresh, "nojob", null, now - H);
+
+    await pruneRuns(env.DB, now);
+    const { results } = await env.DB.prepare("SELECT run_key, ended_at, outcome FROM agent_runs WHERE device_id IN (?, ?) ORDER BY run_key")
+      .bind(fresh, quiet).all<{ run_key: string; ended_at: string | null; outcome: string | null }>();
+    expect(results).toEqual([
+      { run_key: "building", ended_at: null, outcome: null },
+      { run_key: "cancelled", ended_at: iso(now), outcome: "unknown" },
+      { run_key: "done", ended_at: iso(now), outcome: "unknown" },
+      { run_key: "nojob", ended_at: null, outcome: null },
+      { run_key: "stale", ended_at: iso(now), outcome: "unknown" },
+    ]);
   });
 });
