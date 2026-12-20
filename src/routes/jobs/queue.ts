@@ -16,6 +16,8 @@ export async function claim(c: Ctx): Promise<Response> {
   const o = b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
   const stage = o.stage === undefined ? null : oneOf(o.stage, "stage", STAGES);
   if (o.exclude_projects !== undefined && typeof o.exclude_projects !== "boolean") throw badBody("exclude_projects must be true or false");
+  // v3.83: an optional agent claims only that agent's jobs (a PC with full build slots still starts local-builders).
+  const agent = o.agent === undefined ? null : oneOf(o.agent, "agent", AGENTS);
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
@@ -40,10 +42,10 @@ export async function claim(c: Ctx): Promise<Response> {
     db.prepare(
       `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3,
          chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 END
-       WHERE id = (SELECT id FROM jobs j WHERE ${pick}${skip} AND j.lane = ?5 ORDER BY j.created_at, j.id LIMIT 1)
+       WHERE id = (SELECT id FROM jobs j WHERE ${pick}${skip} AND j.lane = ?5 AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
-    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from),
+    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent),
     eventFor(db, "jobs", token, meta(c, "job.claimed"), JOB_DATA),
   ]);
   const got = (upd.results as { id: string }[])[0];
