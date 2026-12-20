@@ -64,6 +64,33 @@ describe("schedule sync", () => {
     ]) expect((await personCall("PUT", "/schedule", bad)).status).toBe(422);
     expect((await deviceCall(d, "PUT", "/schedule", { from, to, blocks: [], events: [] })).status).toBe(404);
   });
+
+  it("a full-size sync sends a small fixed batch and keeps data right", async () => {
+    const base = Date.now() + 30 * 24 * H;
+    const from = iso(base), to = iso(base + 24 * H);
+    const blocks = Array.from({ length: 500 }, (_, i) => ({
+      id: `full-${i}`, start_at: iso(base + i * 60_000), end_at: iso(base + (i + 1) * 60_000), title: `B${i}`,
+      task_ids: i % 2 ? [`t${i}`, "t'x"] : [], job_id: i % 3 === 0 ? `job-${i}` : i % 3 === 1 ? null : undefined,
+    }));
+    const events = Array.from({ length: 500 }, (_, i) => ({ start_at: iso(base + i * 60_000), end_at: iso(base + (i + 1) * 60_000), title: `E${i}` }));
+    const batch = vi.spyOn(env.DB, "batch");
+    const r = await personCall("PUT", "/schedule", { from, to, blocks, events });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ blocks: 500, events: 500 });
+    expect(batch.mock.calls[0][0].length).toBeLessThanOrEqual(10);
+
+    await env.DB.prepare("UPDATE blocks SET checked_at = ? WHERE id = 'full-7'").bind(iso(base)).run();
+    expect((await personCall("PUT", "/schedule", { from, to, blocks, events })).status).toBe(200);
+    const g = (await (await personCall("GET", `/schedule?from=${from}&to=${to}`)).json()) as { blocks: { id: string; task_ids: string[]; lane: string; job_id: string | null; checked_at: string | null }[]; events: unknown[] };
+    expect(g.blocks).toHaveLength(500);
+    expect(g.events).toHaveLength(500);
+    const byId = Object.fromEntries(g.blocks.map((x) => [x.id, x]));
+    expect(byId["full-7"].task_ids).toEqual(["t7", "t'x"]);
+    expect(byId["full-7"].checked_at).toBe(iso(base));
+    expect(byId["full-3"]).toMatchObject({ lane: "work", job_id: "job-3", task_ids: [] });
+    expect(byId["full-4"]).toMatchObject({ lane: "personal", job_id: null });
+    expect(byId["full-5"]).toMatchObject({ lane: "personal", job_id: null });
+  });
 });
 
 describe("progress", () => {
