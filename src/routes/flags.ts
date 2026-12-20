@@ -10,6 +10,15 @@ async function v3Job(c: Ctx, id: string) {
   if (cur.flow !== "v3") throw badState("flags are for v3 jobs");
 }
 
+/**
+ * v3.85: SQL over a job_flags row: a job event after the flag's flag.set event carries a state other than the job's
+ * state at its last event before that flag.set (every job.* event records the state after it).
+ */
+const STALE = `EXISTS (SELECT 1 FROM events e WHERE e.subject_id = job_flags.job_id AND e.type LIKE 'job.%'
+  AND e.id > (SELECT MAX(s.id) FROM events s WHERE s.subject_id = job_flags.id AND s.type = 'flag.set')
+  AND json_extract(e.data, '$.state') <> (SELECT json_extract(p.data, '$.state') FROM events p WHERE p.subject_id = job_flags.job_id AND p.type LIKE 'job.%'
+    AND p.id < (SELECT MAX(s.id) FROM events s WHERE s.subject_id = job_flags.id AND s.type = 'flag.set') ORDER BY p.id DESC LIMIT 1))`;
+
 export async function set(c: Ctx): Promise<Response> {
   const [id] = c.params;
   const b = jsonBody(c);
@@ -26,9 +35,9 @@ export async function clear(c: Ctx): Promise<Response> {
   onlyKeys(jsonBody(c), []);
   const kind = oneOf(k, "kind", FLAG_KINDS);
   await v3Job(c, id);
-  // Only the owner clears a HELPMEE.
-  if (kind === "helpmee" && c.caller.deviceId) throw forbidden("only a person clears helpmee");
-  await c.env.DB.batch(clearFlag(c.env.DB, id, kind, { at: iso(c.now), actor: c.caller.actor, type: "flag.cleared" }));
+  const guarded = kind === "helpmee" && !!c.caller.deviceId;
+  const [upd] = await c.env.DB.batch(clearFlag(c.env.DB, id, kind, { at: iso(c.now), actor: c.caller.actor, type: "flag.cleared" }, guarded ? STALE : "1"));
+  if (guarded && upd.meta.changes === 0) throw forbidden("only a person clears helpmee unless a later job state change made it stale");
   return json(await oneJob(c.env.DB, id));
 }
 
