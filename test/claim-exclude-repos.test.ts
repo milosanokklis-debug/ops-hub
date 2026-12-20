@@ -1,0 +1,42 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { deviceCall, makeDevice } from "./helpers";
+
+interface Job { id: string }
+
+describe("v3.84 claim with exclude_repos", () => {
+  let n = 0;
+  async function approved(repo: string, related: string[] = [], state = "approved") {
+    const id = crypto.randomUUID();
+    const at = `2000-01-01T00:00:${String(++n).padStart(2, "0")}.000Z`;
+    await env.DB.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, agent, tier, mode, branch, related_repos)
+       VALUES (?, 'work', ?, '.', 't', 'p', ?, ?, 0, ?, ?, 'v3', 'ops-builder', 'opus', 'light', ?, ?)`,
+    ).bind(id, repo, `x-${id}`, state, at, at, `b-${id}`, JSON.stringify(related)).run();
+    return id;
+  }
+  const claim = async (d: Awaited<ReturnType<typeof makeDevice>>, b: unknown) => {
+    const r = await deviceCall(d, "POST", "/queue/claim", b);
+    return r.status === 200 ? ((await r.json()) as Job).id : r.status;
+  };
+
+  it("skips approved jobs whose repo or related repo is excluded (any case); bad values 422; without it the oldest", async () => {
+    const w = await makeDevice("work");
+    const full = await approved("o/Full");
+    const related = await approved("o/free", ["o/full"]);
+    const free = await approved("o/other");
+    expect(await claim(w, { stage: "approved", exclude_repos: "o/full" })).toBe(422);
+    expect(await claim(w, { stage: "approved", exclude_repos: ["not a repo"] })).toBe(422);
+    expect(await claim(w, { stage: "approved", exclude_repos: Array.from({ length: 21 }, (_, i) => `o/r${i}`) })).toBe(422);
+    expect(await claim(w, { stage: "approved", exclude_repos: ["o/FULL"] })).toBe(free);
+    expect(await claim(w, { stage: "approved", exclude_repos: ["o/full"] })).toBe(204);
+    expect(await claim(w, { stage: "approved", exclude_repos: [] })).toBe(full);
+    expect(await claim(w, { stage: "approved" })).toBe(related);
+  });
+
+  it("never hands out a job another device holds", async () => {
+    const w = await makeDevice("work");
+    await approved("o/held", [], "building");
+    expect(await claim(w, { stage: "approved", exclude_repos: ["o/x"] })).toBe(204);
+  });
+});
