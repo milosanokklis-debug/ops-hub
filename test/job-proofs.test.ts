@@ -119,6 +119,14 @@ describe("claim proof records (v3.79)", () => {
     expect(got[0].excerpt).toBe(items);
   });
 
+  it("a needs_answers job takes an answer proof (a Qualifier question) and no other kind", async () => {
+    const id = await job("needs_answers");
+    expect((await add(work, id, { step: "answer:q1", kind: "answer", excerpt: "[]" })).status).toBe(201);
+    const r = await add(work, id, { step: "1", kind: "lint", exit_code: 0 });
+    expect(r.status).toBe(409);
+    expect(await errorOf(r)).toBe("bad_state");
+  });
+
   it("keeps the 2000-character excerpt cap for the other kinds and refuses an unknown step", async () => {
     const id = await job();
     expect((await add(work, id, { step: "answer:", kind: "answer" })).status).toBe(422);
