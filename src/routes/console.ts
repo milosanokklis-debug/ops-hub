@@ -1,4 +1,4 @@
-/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent). */
+/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent); v3.78 an optional via "concierge" on an owner message. */
 import { iso } from "../time";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -46,8 +46,10 @@ async function listMessages(c: Ctx): Promise<Response> {
 async function postMessage(c: Ctx): Promise<Response> {
   const terminal = queryTerminal(c);
   const b = jsonBody(c);
-  onlyKeys(b, ["text"]);
+  onlyKeys(b, ["text", "via"]);
   const text = reqStr(b.text, "text", 20_000);
+  if (b.via !== undefined && b.via !== "concierge") throw bad("via must be \"concierge\"");
+  const body = b.via === undefined ? { text } : { text, via: b.via };
   const lane = c.params[0];
   const db = c.env.DB;
   const at = iso(c.now);
@@ -57,7 +59,7 @@ async function postMessage(c: Ctx): Promise<Response> {
       `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
        SELECT ?1, ?2, 'owner', 'text', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
        RETURNING ${MSG_COLS}`,
-    ).bind(lane, terminal, JSON.stringify({ text }), at),
+    ).bind(lane, terminal, JSON.stringify(body), at),
     db.prepare("UPDATE consoles SET owner_waiting_at = COALESCE(owner_waiting_at, ?), updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL")
       .bind(at, at, lane, terminal),
   ]);

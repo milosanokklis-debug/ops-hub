@@ -2303,3 +2303,16 @@ the PC saves the session as before.
   searches for the one project (jobs by primary key, `jobs_project`), allowed as `correlated:jobs`.
 - **Client 0.35.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
   and `verified_at`.
+
+## Contract v3.78: concierge messages
+
+- **POST /consoles/:lane/messages** `{text, via?}` (person). `via` is optional and only takes `"concierge"`; any other
+  value is 422 `bad_body`. The owner message body is stored as `{text, via: "concierge"}`, and as `{text}` when `via`
+  is absent, exactly as before. No migration: `body` is JSON.
+- **Reads.** GET /consoles/:lane/messages and the device claim (POST /console/claim) return the body unchanged, so a
+  console turn sees which owner messages came through the planner's Concierge and answers those in a short spoken
+  style. It stays an owner message (an instruction); `via` changes only the reply style.
+- **Order.** Hub before planner. An older hub answers 422 to a body with `via`; a device on an older controller
+  ignores the field.
+- **D1 reads per day.** None added: the same insert, one more key in its JSON.
+- **Client 0.36.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.
