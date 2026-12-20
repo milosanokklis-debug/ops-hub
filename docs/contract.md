@@ -926,8 +926,8 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
 `PUT /usage/windows` (device). What this PC's Claude account reports now.
 - Body `{windows: {five_hour?: Window, seven_day?: Window}, source: "stream"|"statusline", observed_at: ISO}`,
   Window = `{pct: number 0..1000 | null, resets_at: Unix seconds | null, status: string(<=32) | null}`.
-- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing.
-  Returns the stored row (DeviceUsage).
+- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing. An `observed_at` later than the hub's now is stored as the hub's now
+  (still 200), so a PC whose clock runs ahead cannot freeze its row. Returns the stored row (DeviceUsage).
 
 `GET /usage/windows?lane=` (device, person). `[{device_id, device_name, lane, windows, source, observed_at, updated_at}]`.
 
