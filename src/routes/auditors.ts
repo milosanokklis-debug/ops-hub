@@ -13,8 +13,8 @@ const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improve
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
 export type Cadence = keyof typeof CADENCE_MS;
 const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
-/** A job of an auditor is running while its state is not one of these. */
-const FINISHED = "('done', 'dead', 'failed')";
+/** A job (an auditor's, or a run's) is running while its state is not one of these; a cancel is stored as failed. */
+export const FINISHED = "('done', 'dead', 'failed')";
 const KILL_SWITCH = "auditors_kill_switch";
 /** The repos each audit job works on: the first is the job's repo, the rest are related. */
 export const AUDIT_REPOS: Record<string, string[]> = {
