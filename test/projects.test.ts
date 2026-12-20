@@ -646,14 +646,29 @@ describe("GET /projects/:id reads in one round trip", () => {
     const jid = await startSection(p.id, "a", "done");
     const d = await makeDevice("work");
     await env.DB.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, cost_usd, input_tokens, output_tokens, updated_at) VALUES (?, 'work', 'r1', 'builder', ?, '2026-12-01T00:00:00.000Z', 1.5, 10, 20, '2026-12-01T00:00:00.000Z')").bind(d.id, jid).run();
+    for (const t of ["first", "second"]) await env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) VALUES (?, 'note', ?, 'test', '2026-12-01T00:00:00.000Z')").bind(p.id, t).run();
     const batch = vi.spyOn(env.DB, "batch");
+    const all = vi.fn();
+    const prepare = env.DB.prepare.bind(env.DB);
+    const spyPrepare = vi.spyOn(env.DB, "prepare").mockImplementation((q: string) => {
+      const st = prepare(q);
+      const orig = st.all.bind(st);
+      st.all = ((...a: []) => (all(), orig(...a))) as typeof st.all;
+      return st;
+    });
     const got = await getProject(p.id);
-    const calls = batch.mock.calls.length;
+    const batches = batch.mock.calls.map((c) => c[0].length);
     batch.mockRestore();
-    expect(calls).toBe(1);
+    spyPrepare.mockRestore();
+    expect(batches).toEqual([4]);
+    expect(all).not.toHaveBeenCalled();
     expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "done"], ["b", "ready"]]);
-    expect(got.jobs.map((j) => j.id)).toContain(jid);
-    expect(got.changes).toEqual(expect.any(Array));
+    expect(got.jobs.map((j) => [j.id, j.project_role, (j as unknown as { section_key: string | null }).section_key]).sort()).toEqual(
+      [[jid, "section", "a"], ...got.jobs.filter((j) => j.id !== jid).map((j) => [j.id, j.project_role, null])].sort(),
+    );
+    for (const j of got.jobs) expect(j).toMatchObject({ flags: expect.any(Array) });
+    expect(got.changes.filter((c) => c.kind === "note").map((c) => c.text)).toEqual(["first", "second"]);
+    expect((got as unknown as { estimate: unknown }).estimate).toBeNull();
     expect(got.usage).toEqual({ runs: 1, cost_usd: 1.5, input_tokens: 10, output_tokens: 20 });
     expect(got.usage_manual).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
   });
