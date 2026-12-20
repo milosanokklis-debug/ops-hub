@@ -87,6 +87,32 @@ describe("scheduled jobs: create, list, reschedule (step 2)", () => {
     expect([late.status, await err(late)]).toEqual([409, "bad_state"]);
   });
 
+  it("refuses a reschedule that closes a wait cycle (422 bad_body), of two or three jobs, leaving the job unchanged", async () => {
+    const mk = async (over: Record<string, unknown> = {}) => (await (await personCall("POST", "/jobs", body("hub", over))).json()) as Job;
+    const after = (job_id: string) => ({ after: { job_id, delay_min: 0 } });
+    const b = await mk();
+    const a = await mk(after(b.id));
+    const r = await personCall("PATCH", `/jobs/${b.id}/schedule`, after(a.id));
+    expect([r.status, await err(r)]).toEqual([422, "bad_body"]);
+    expect(((await (await personCall("GET", `/jobs/${b.id}`)).json()) as Job).scheduled).toBeNull();
+    const c = await mk();
+    const b2 = await mk(after(c.id));
+    const a2 = await mk(after(b2.id));
+    const r3 = await personCall("PATCH", `/jobs/${c.id}/schedule`, after(a2.id));
+    expect([r3.status, await err(r3)]).toEqual([422, "bad_body"]);
+    expect(((await (await personCall("GET", `/jobs/${c.id}`)).json()) as Job).scheduled).toBeNull();
+  });
+
+  it("still reschedules after a held job when that makes a plain chain", async () => {
+    const mk = async (over: Record<string, unknown> = {}) => (await (await personCall("POST", "/jobs", body("hub", over))).json()) as Job;
+    const b = await mk();
+    const a = await mk({ after: { job_id: b.id, delay_min: 0 } });
+    const c = await mk();
+    const r = await personCall("PATCH", `/jobs/${c.id}/schedule`, { after: { job_id: a.id, delay_min: 0 } });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Job).scheduled).toMatchObject({ after_job_id: a.id });
+  });
+
   it("cancels a held job with the existing cancel route", async () => {
     const j = (await (await personCall("POST", "/jobs", body("hub", { start_at: future() }))).json()) as Job;
     const r = await personCall("POST", `/jobs/${j.id}/cancel`, {});
