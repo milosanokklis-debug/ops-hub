@@ -40,6 +40,13 @@ describe("v3.85 claim with exclude_repos", () => {
     expect(await claim(w, { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/r${i}`) })).toBe(job);
   });
 
+  it("a job with malformed related_repos does not fail the claim", async () => {
+    const w = await makeDevice("work");
+    const bad = await approved("o/bad");
+    await env.DB.prepare("UPDATE jobs SET related_repos = 'not json' WHERE id = ?").bind(bad).run();
+    expect(await claim(w, { stage: "approved", exclude_repos: ["o/x"] })).toBe(bad);
+  });
+
   it("never hands out a job another device holds", async () => {
     const w = await makeDevice("work");
     await approved("o/held", [], "building");
