@@ -105,7 +105,7 @@ describe("findings carry a proof (v3.79)", () => {
     const big = await post(body("fp-big", { proof: [{ kind: "ref", ref: "a.py:1", excerpt: "x".repeat(4100) }] }));
     expect(big.status).toBe(422);
     expect(await errorOf(big)).toBe("proof_too_large");
-    for (const proof of [[], [{ kind: "vibes" }], "it works", Array.from({ length: 11 }, () => ({ kind: "link", url: "https://x.io" }))]) {
+    for (const proof of [[], [{ kind: "vibes" }], "it works", [{ kind: "link" }], [{ kind: "metric", name: "m", before: {} }], [{ kind: "cmd", command: "x", exit: "0" }], [{ kind: "ref", ref: "a.py:1", excerpt: 5 }], Array.from({ length: 11 }, () => ({ kind: "link", url: "https://x.io" }))]) {
       expect((await post(body("fp-bad", { proof }))).status, JSON.stringify(proof)).toBe(422);
     }
     expect(await countRows("findings", "fingerprint IN ('fp-noproof', 'fp-big', 'fp-bad')")).toBe(0);
