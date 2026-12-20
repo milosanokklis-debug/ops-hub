@@ -35,7 +35,7 @@ export async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
-  const audit = await selfDecision(c, c.params[0], "approved", null);
+  const audit = await selfDecision(c, c.params[0], "approved", note);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
   const id = c.params[0];
   const db = c.env.DB;
