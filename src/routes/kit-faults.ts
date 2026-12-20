@@ -14,7 +14,6 @@ export const KIT_FAULT_DAILY_LIMIT = 10;
 const DAY_MS = 86_400_000;
 const CLOSED = "('done', 'failed', 'dead', 'cancelled')";
 
-/** Device text as a data block in the controller's format, with a fresh nonce and any marker inside neutralised. */
 function dataBlock(label: string, text: string): string {
   const nonce = newToken();
   return `<<<data:${label}:${nonce}>>>\n${text.replace(/<<<(data|end):/g, "< < <$1:")}\n<<<end:${nonce}>>>`;
