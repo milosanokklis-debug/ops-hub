@@ -38,7 +38,7 @@ export async function claim(c: Ctx): Promise<Response> {
         : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   // v3.31: a lane over its project usage cap skips counted project jobs; change jobs stay claimable.
   const skip = (o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "")
-    + " AND NOT EXISTS (SELECT 1 FROM json_each(?9) x WHERE x.value = lower(j.repo) OR x.value IN (SELECT lower(r.value) FROM json_each(COALESCE(j.related_repos, '[]')) r))";
+    + " AND NOT EXISTS (SELECT 1 FROM json_each(?9) x WHERE x.value = lower(j.repo) OR x.value IN (SELECT lower(rel.value) FROM json_each(COALESCE(j.related_repos, '[]')) rel))";
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
