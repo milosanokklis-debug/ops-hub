@@ -17,6 +17,8 @@ export async function claim(c: Ctx): Promise<Response> {
   const stage = o.stage === undefined ? null : oneOf(o.stage, "stage", STAGES);
   if (o.exclude_projects !== undefined && typeof o.exclude_projects !== "boolean") throw badBody("exclude_projects must be true or false");
   const agent = o.agent === undefined ? null : oneOf(o.agent, "agent", AGENTS);
+  if (o.exclude_repos !== undefined && (!Array.isArray(o.exclude_repos) || o.exclude_repos.length > 20)) throw badBody("exclude_repos must be an array of at most 20 owner/name");
+  const excludeRepos = ((o.exclude_repos ?? []) as unknown[]).map((r) => repoName(r, "exclude_repos").toLowerCase());
   const db = c.env.DB;
   // v2.6: coding jobs pause while the lane is near its usage limit.
   if (await usagePaused(db, c.caller.lane!, c.now)) return new Response(null, { status: 204 });
@@ -35,7 +37,8 @@ export async function claim(c: Ctx): Promise<Response> {
         ? `j.state = 'approved' AND (j.repo <> '' OR (j.agent = 'local-builder' AND j.project_id IN (SELECT id FROM projects WHERE kind = 'workspace'))) AND j.agent IN ${AGENT_SQL} AND j.tier IN ('opus', 'sonnet') AND j.mode IN ('light', 'critical') AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.branch = j.branch AND r.state IN ${RUNNING})`
         : `j.state = 'ready' AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.repo = j.repo AND r.path = j.path AND r.state IN ${RUNNING})`;
   // v3.31: a lane over its project usage cap skips counted project jobs; change jobs stay claimable.
-  const skip = o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "";
+  const skip = (o.exclude_projects === true ? " AND (j.project_role IS NULL OR j.project_role NOT IN ('plan', 'section'))" : "")
+    + " AND NOT EXISTS (SELECT 1 FROM json_each(?9) x WHERE x.value = lower(j.repo) OR x.value IN (SELECT lower(r.value) FROM json_each(COALESCE(j.related_repos, '[]')) r))";
   const [upd] = await db.batch([
     // One statement: SQLite runs it atomically and D1 serialises writes, so two devices never get the same job.
     db.prepare(
@@ -44,7 +47,7 @@ export async function claim(c: Ctx): Promise<Response> {
        WHERE id = (SELECT id FROM jobs j WHERE ${pick}${skip} AND j.lane = ?5 AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
-    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent),
+    ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent, JSON.stringify(excludeRepos)),
     eventFor(db, "jobs", token, meta(c, "job.claimed"), JOB_DATA),
   ]);
   const got = (upd.results as { id: string }[])[0];
