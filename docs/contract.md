@@ -79,6 +79,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
 | GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
 | New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
+| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix`. Migration 0053; client 0.37.0. Hub and opsctl in one release; see v3.79 | v3.79 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2333,3 +2334,30 @@ tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) 
   `last_activity_at` changes, never while the tab is hidden): about 45k rows a day typically, 450k at worst.
   `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
 - **Client** 0.36.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
+
+## Contract v3.79: proof-first for every agent
+
+Every agent that judges or changes work backs its verdict, finding, answer or fix with a small claim proof. opsctl
+parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a finding without one.
+
+- **Claim proof.** A JSON list of 1 to 10 items, at most 4000 characters: `{kind: "cmd", command, exit, excerpt?}`,
+  `{kind: "ref", ref: "path:line[-line]", excerpt?}`, `{kind: "metric", name, before, after?}` or `{kind: "link",
+  url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
+- **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
+  JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
+  link) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.79 has `proof:
+  null` and reads as unproven. Old rows are never refused or deleted.
+- **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
+  `dry_run` for an unknown finding id is unchanged.
+- **Job proofs** (v3.78) also take kind `qa`, `review`, `answer` or `fix`, with step `qa`, `review`, `fix` or
+  `answer:<question id>`; their `excerpt` holds the claim proof's items as JSON and is cut at 4000 characters (the
+  other kinds keep 2000). opsctl stores one when QA Kevin records a verdict, a Builder records the critical gate,
+  BigBossSteven answers with a claim, or Devops pushes a fix; `qa.check` and `gate.check` hold a verdict that has no
+  record at its sha. The `qa: ...` and `gate: ...` progress entries are unchanged.
+- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.79 gets 422 `proof_required` on POST
+  /admin/findings until it updates. Then the planner.
+- **D1 reads per day.** POST /admin/findings and the fix route read one more column of the row they already read; no
+  new loop, poll or query. Each verdict, answer or fix writes one more proof row (a few a day). opsctl reads the job's
+  proofs once more per `opsctl job qa` PASS (at most 301 rows, a few a day).
+- **Client 0.37.0.** `ClaimProofItem`, `ClaimProofKind`; `FindingInput.proof` (required); `Finding.proof`; the
+  `JobProofKind` union gains the claim kinds.

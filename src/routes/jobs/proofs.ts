@@ -8,12 +8,15 @@ import { jsonBody, type Ctx } from "../../router";
 import { badBody, int, onlyKeys, oneOf, repoName, str } from "../../validate";
 import { badState, forbidden, jobHead } from "./shared";
 
-export const PROOF_KINDS = ["test-red", "test-green", "lint", "typecheck", "ci", "commit", "screenshot", "command", "file", "simplicity", "rerun"] as const;
+export const PROOF_KINDS = ["test-red", "test-green", "lint", "typecheck", "ci", "commit", "screenshot", "command", "file", "simplicity", "rerun", "qa", "review", "answer", "fix"] as const;
+/** v3.79: a verdict's, answer's or fix's proof; its excerpt holds the claim proof's items (at most 4000 characters). */
+const CLAIM_KINDS: readonly string[] = ["qa", "review", "answer", "fix"];
+const CLAIM_EXCERPT_MAX = 4000;
 export const MAX_PROOFS = 300;
 const COMMAND_MAX = 500;
 const EXCERPT_MAX = 2000;
 const LINK_MAX = 500;
-const STEP = /^([1-9]\d{0,2}|done:[1-9]\d{0,2}|simplicity|qa)$/;
+const STEP = /^([1-9]\d{0,2}|done:[1-9]\d{0,2}|simplicity|qa|review|fix|answer:[A-Za-z0-9-]{1,64})$/;
 const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const COLS = "id, job_id, step, kind, repo, sha, command, exit_code, excerpt, link, actor, created_at";
 
@@ -25,7 +28,7 @@ export async function addProof(c: Ctx): Promise<Response> {
   if (c.caller.console) throw forbidden("the console does not record a proof");
   const b = jsonBody(c);
   onlyKeys(b, ["step", "kind", "repo", "sha", "command", "exit_code", "excerpt", "link"]);
-  const step = oneOfPattern(b.step, "step", STEP, "1..999, done:1..done:999, simplicity or qa");
+  const step = oneOfPattern(b.step, "step", STEP, "1..999, done:1..done:999, simplicity, qa, review, fix or answer:<question id>");
   const kind = oneOf(b.kind, "kind", PROOF_KINDS);
   const sha = b.sha == null ? null : oneOfPattern(b.sha, "sha", SHA, "a full commit sha");
   const repo = b.repo == null ? null : repoName(b.repo, "repo");
@@ -33,7 +36,7 @@ export async function addProof(c: Ctx): Promise<Response> {
   const link = opt(b.link, "link");
   if (link !== null && (link.length > LINK_MAX || !/^(https?:\/\/|\/)/.test(link))) throw badBody(`link must be an http(s) URL or an absolute path of at most ${LINK_MAX} characters`);
   const command = opt(b.command, "command")?.slice(0, COMMAND_MAX) ?? null;
-  const excerpt = opt(b.excerpt, "excerpt")?.slice(-EXCERPT_MAX) ?? null;
+  const excerpt = opt(b.excerpt, "excerpt")?.slice(-(CLAIM_KINDS.includes(kind) ? CLAIM_EXCERPT_MAX : EXCERPT_MAX)) ?? null;
 
   const id = c.params[0];
   const head = await jobHead(c, id);

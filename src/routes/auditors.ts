@@ -332,13 +332,25 @@ async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
   return key;
 }
 
-interface FindingRow { id: string; metric: string | null; fix_job_id: string | null }
-const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric) });
+interface FindingRow { id: string; metric: string | null; fix_job_id: string | null; proof?: string | null }
+const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric), proof: parse(r.proof ?? null) });
+const PROOF_MAX = 4000;
+const PROOF_ITEMS = ["cmd", "ref", "metric", "link"];
+
+/** v3.79: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
+function proofBody(v: unknown): string {
+  if (v === undefined || v === null) throw new HttpError(422, "proof_required", "a finding needs proof: 1 to 10 items of kind cmd, ref, metric or link", "proof");
+  const s = JSON.stringify(v);
+  if (s.length > PROOF_MAX) throw new HttpError(422, "proof_too_large", `proof is ${s.length} characters, at most ${PROOF_MAX}`, "proof");
+  const item = (i: unknown) => typeof i === "object" && i !== null && !Array.isArray(i) && PROOF_ITEMS.includes((i as { kind?: string }).kind ?? "");
+  if (!Array.isArray(v) || v.length < 1 || v.length > 10 || !v.every(item)) throw badBody("proof must be a list of 1 to 10 items, each of kind cmd, ref, metric or link");
+  return s;
+}
 
 async function postFinding(c: Ctx): Promise<Response> {
   assertAdmin(c);
   const b = jsonBody(c);
-  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline"]);
+  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline", "proof"]);
   const db = c.env.DB;
   const f = {
     auditor: await knownAuditor(db, b.auditor),
@@ -348,6 +360,7 @@ async function postFinding(c: Ctx): Promise<Response> {
     summary: reqStr(b.summary, "summary", 10_000),
     metric: metricBody(b.metric),
     baseline: b.baseline === undefined || b.baseline === null ? null : finite(b.baseline, "baseline"),
+    proof: proofBody(b.proof),
   };
   const held = await db.prepare(`SELECT f.id, f.fix_job_id FROM findings f WHERE f.fingerprint = ? AND ${FIX_HELD} LIMIT 1`).bind(f.fingerprint).first<FindingRow>();
   if (held) throw duplicate(`finding ${held.id} already has fix job ${held.fix_job_id}`);
@@ -355,9 +368,9 @@ async function postFinding(c: Ctx): Promise<Response> {
   if (open) return json(findingOf(open));
   const now = iso(c.now);
   const row = await db.prepare(
-    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, c.caller.actor, now, now).first<FindingRow>();
+    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, proof, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, f.proof, c.caller.actor, now, now).first<FindingRow>();
   return json(findingOf(row!), 201);
 }
 
@@ -444,8 +457,9 @@ async function postFix(c: Ctx): Promise<Response> {
   const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
   const db = c.env.DB;
   const [id] = c.params;
-  const f = await db.prepare(`SELECT f.id, f.fix_job_id, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
+  const f = await db.prepare(`SELECT f.id, f.fix_job_id, f.proof, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
   if (!f && !dry) throw notFound("no such finding");
+  if (f && f.proof === null) throw new HttpError(409, "finding_unproven", `finding ${id} has no proof (stored before v3.79): file it again with a proof`);
   await assertHubRepos(db, "hub", [repo, ...related]);
   if (f?.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
   const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();
