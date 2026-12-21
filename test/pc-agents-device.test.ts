@@ -9,7 +9,7 @@ const EMAIL = {
 };
 const SEED = { agent: "email", settings: EMAIL, schedule: { days: [], times: ["06:00", "12:00"] }, paused: false };
 
-interface Sync { agents: { agent: string; version: number; settings: Record<string, unknown>; schedule: unknown; paused: boolean }[]; run_requests: { id: string; agent: string; state: string }[] }
+interface Sync { lane?: string; agents: { agent: string; version: number; settings: Record<string, unknown>; schedule: unknown; paused: boolean }[]; run_requests: { id: string; agent: string; state: string }[] }
 
 async function seededDevice(): Promise<TestDevice> {
   const d = await makeDevice("personal");
@@ -59,6 +59,13 @@ describe("v3.73 device routes for PC timer agents", () => {
     expect(s.run_requests).toEqual([]);
     expect((await sync(d)).run_requests).toHaveLength(1);
     expect((await deviceCall(d, "GET", "/pc-agents/sync?agent=slides")).status).toBe(422);
+  });
+
+  it("v3.91: sync returns the caller's registered lane, with and without ?agent=", async () => {
+    const d = await makeDevice("hub");
+    expect((await sync(d)).lane).toBe("hub");
+    expect((await sync(d, "?agent=canvas")).lane).toBe("hub");
+    expect((await sync(await makeDevice("personal"))).lane).toBe("personal");
   });
 
   it("status and run results: a device reports only its own rows", async () => {
