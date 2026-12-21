@@ -6,9 +6,9 @@ import { parseServiceAccount, sendData } from "./fcm";
 import { LINK_TTL_SEC, signLink, type LinkAction } from "./links";
 import { iso } from "./time";
 
-export type Kind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead";
+export type Kind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead" | "console" | "helpmee";
 export interface ActionSpec { label: string; a: LinkAction; p?: string }
-export interface NewNotification { kind: Kind; dedupe_key: string; title: string; body: string; actions?: ActionSpec[]; items?: { task_id: string; title: string }[]; hold_until?: string | null }
+export interface NewNotification { kind: Kind; dedupe_key: string; title: string; body: string; actions?: ActionSpec[]; items?: { task_id: string; title: string }[]; hold_until?: string | null; link?: string | null }
 
 export const PROGRESS_ACTIONS: { label: string; a: LinkAction }[] = [
   { label: "Done", a: "done" },
@@ -26,9 +26,9 @@ export function enqueue(db: D1Database, n: NewNotification, nowMs: number): D1Pr
   const at = iso(nowMs);
   return [
     db.prepare(
-      `INSERT INTO notifications (id, kind, dedupe_key, title, body, actions, state, hold_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO notifications (id, kind, dedupe_key, title, body, actions, state, hold_until, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (dedupe_key) DO NOTHING`,
-    ).bind(id, n.kind, n.dedupe_key, n.title, n.body, JSON.stringify(n.actions ?? []), n.hold_until ? "held" : "queued", n.hold_until ?? null, at),
+    ).bind(id, n.kind, n.dedupe_key, n.title, n.body, JSON.stringify(n.actions ?? []), n.hold_until ? "held" : "queued", n.hold_until ?? null, n.link ?? null, at),
     ...(n.items ?? []).map((i) =>
       db.prepare("INSERT INTO notification_items (notification_id, task_id, title) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM notifications WHERE id = ?)").bind(id, i.task_id, i.title, id),
     ),
