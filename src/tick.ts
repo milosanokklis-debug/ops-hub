@@ -42,7 +42,8 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
   let changed = false;
   const note = (did: boolean) => { changed ||= did; };
   const loops: [string, (env: Env) => Promise<unknown>][] = [
-    ["progress", (env) => progressCheck(env, nowMs)],
+    // a669afb0: every 5 minutes; progressCheck looks back 24 hours, so blocks ending in the skipped minutes are still asked about.
+    ["progress", async (env) => { if (fiveMin) await progressCheck(env, nowMs); }],
     ["warn", async (env) => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
     ["summary", (env) => morningSummary(env, nowMs)],
     ["checkin", (env) => eveningCheckin(env, nowMs, waitUntil)],

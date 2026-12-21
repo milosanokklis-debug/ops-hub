@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { call, deviceCall, makeDevice, personCall } from "./helpers";
-import { fakeFcm, serviceAccount, tick } from "./loop-helpers";
+import { fakeFcm, serviceAccount, tick, fiveMinTick } from "./loop-helpers";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const M = 60_000;
@@ -162,7 +162,7 @@ describe("progress check at block end", () => {
       },
     });
     const errs = vi.spyOn(console, "error").mockImplementation(() => {});
-    await tick(Date.now(), { DB: broken as D1Database });
+    await tick(fiveMinTick(), { DB: broken as D1Database });
     expect(errs).toHaveBeenCalled();
     const row = await real.prepare("SELECT state, attempts FROM jobs WHERE id = ?").bind(key).first<{ state: string; attempts: number }>();
     expect(row).toEqual({ state: "ready", attempts: 1 });

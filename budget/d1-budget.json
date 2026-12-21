@@ -15,9 +15,9 @@
   "entries": [
     {
       "name": "loop:progress",
-      "runs_per_day": 1440,
+      "runs_per_day": 288,
       "max_rows_read": 3,
-      "note": "every minute"
+      "note": "every 5 minutes (a669afb0; was every minute): the 24-hour lookback still catches blocks that ended in the skipped minutes"
     },
     {
       "name": "loop:warn",
@@ -54,7 +54,7 @@
       "name": "loop:github",
       "runs_per_day": 1440,
       "max_rows_read": 3,
-      "note": "every minute"
+      "note": "every minute: the unprocessed deliveries only; a669afb0: the processed-delivery and link_uses prunes run hourly at minute 0 (measured here, at minute 0)"
     },
     {
       "name": "loop:lease",
