@@ -89,6 +89,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/claim | Optional `exclude_repos` (0 to 60 owner/name, else 422): the claim skips jobs whose repo or a related repo is one of them (case-insensitive). Without it, or empty, unchanged; a hub before it ignores the field. Client 0.40.0; see v3.86 | v3.86 |
 | New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0054; client 0.41.0 (`setProjectLabel`); see v3.87 | v3.87 |
 | GET /notifications, POST /console/finish, HELPMEE flags | Notification kinds `console` (a done console turn with text) and `helpmee` (a HELPMEE flag), and a nullable `link`; web tokens get a `webpush` FCM block, push data gains `link`; a work-lane push has no body. Migration 0055; client 0.42.0; see v3.88 | v3.88 |
+| POST /d/v1/console/messages, GET /consoles/:lane/messages, POST /d/v1/console/claim | Optional `spoken` in a `text` message's body (a non-blank string of at most 500 chars, 1-2 plain sentences): stored and returned with the body. A bad `spoken`, or one on another kind, is 422 `bad_body`. Absent field = unchanged. No migration, no client change; see v3.89 | v3.89 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2536,3 +2537,19 @@ other kinds; migration 0055 rebuilds `notifications`, keeping every row and its 
   per-minute `deliver` reads one more column of `push_tokens`. New writes: one row per finished turn with text and
   per HELPMEE, under 100 a day.
 - **Client 0.42.0.** `NotificationKind` gains `console` and `helpmee`; `HubNotification` gains `link`.
+
+## Contract v3.89: a spoken line on console replies
+
+A lane console's `text` message may carry an optional `spoken` string in its body: one or two plain sentences, no
+markdown, for a voice client to read aloud instead of the full `text`.
+
+- **Append.** `POST /d/v1/console/messages` accepts `body.spoken` on `kind: "text"` only. It must be a string, not
+  blank after trim, and at most 500 chars; otherwise the batch is 422 `bad_body` and nothing is stored. The rest of
+  the body check (a JSON object up to 16 KB) is unchanged. The controller caps `spoken` at 300 chars.
+- **Reads.** `GET /consoles/:lane/messages` and a claim's `messages` return the stored body as before, so `spoken`
+  comes back when it was sent. A message without `spoken` comes back without the key.
+- **Optional.** Absent field = old behaviour: old devices and old messages are stored, returned and spoken exactly as
+  before. A hub before v3.89 stores `spoken` like any other body key, without the check.
+- **No migration, no client change** (`ConsoleMessage.body` is already `Record<string, unknown>`). The v3.88 push
+  text is unchanged.
+- **D1 reads per day.** No new route, loop or query; the append insert is unchanged.

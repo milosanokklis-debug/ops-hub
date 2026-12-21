@@ -15,6 +15,7 @@ const bad = (detail: string) => new HttpError(422, "bad_body", detail);
 const MAX_CLAIM = 200;
 const MAX_BATCH = 100;
 const MAX_BODY = 16 * 1024;
+const MAX_SPOKEN = 500;
 
 /**
  * The console row of the turn the request's X-Console-Token names: the device's lane, signed by the device that
@@ -133,6 +134,9 @@ async function append(c: Ctx): Promise<Response> {
     const kind = oneOf(o.kind, `messages[${i}].kind`, ["text", "tool", "status", "error"] as const);
     const role = o.role === undefined ? "console" : oneOf(o.role, `messages[${i}].role`, ["console", "system"] as const);
     if (!o.body || typeof o.body !== "object" || Array.isArray(o.body)) throw bad(`messages[${i}].body must be a JSON object`);
+    const spoken = (o.body as Record<string, unknown>).spoken;
+    if (spoken !== undefined && (kind !== "text" || typeof spoken !== "string" || !spoken.trim() || spoken.length > MAX_SPOKEN))
+      throw bad(`messages[${i}].body.spoken must be a non-blank string of at most ${MAX_SPOKEN} chars on a text message`);
     const body = JSON.stringify(o.body);
     if (new TextEncoder().encode(body).length > MAX_BODY) throw bad(`messages[${i}].body is over 16 KB`);
     const id = str(o.id, `messages[${i}].id`, { optional: true, max: 100 }) ?? null;

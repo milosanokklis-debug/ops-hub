@@ -105,6 +105,27 @@ describe("device console turns (v3.16)", () => {
       expect((await dcall(w, "POST", "/console/messages", body, c.token)).status).toBe(422);
   });
 
+  it("v3.89 spoken: an optional string on text messages is stored and returned; bad values are 422 bad_body", async () => {
+    await owner("work", "go");
+    const c = (await claim(w))!;
+    const batch = { messages: [{ kind: "text", body: { text: "long", spoken: "Done. Two jobs approved." } }, { kind: "text", body: { text: "plain" } }] };
+    expect((await dcall(w, "POST", "/console/messages", batch, c.token)).status).toBe(200);
+    const msgs = (await (await personCall("GET", `/consoles/work/messages?after=${c.messages.at(-1)!.seq}`)).json()) as { body: Record<string, unknown> }[];
+    expect(msgs.map((m) => m.body)).toEqual([{ text: "long", spoken: "Done. Two jobs approved." }, { text: "plain" }]);
+    expect("spoken" in msgs[1].body).toBe(false);
+    for (const m of [
+      { kind: "text", body: { text: "x", spoken: 5 } },
+      { kind: "text", body: { text: "x", spoken: "   " } },
+      { kind: "text", body: { text: "x", spoken: "a".repeat(501) } },
+      { kind: "status", body: { text: "x", spoken: "ok" } },
+    ]) {
+      const r = await dcall(w, "POST", "/console/messages", { messages: [m] }, c.token);
+      expect(r.status).toBe(422);
+      expect(((await r.json()) as { error: string }).error).toBe("bad_body");
+    }
+    expect((await dcall(w, "POST", "/console/messages", { messages: [{ kind: "text", body: { text: "x", spoken: "a".repeat(500) } }] }, c.token)).status).toBe(200);
+  });
+
   it("AC-4.4 finish ends the turn and its token, saves session_id, and ignores a session from before a reset", async () => {
     await owner("work", "go");
     const c = (await claim(w))!;
