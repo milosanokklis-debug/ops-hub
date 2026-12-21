@@ -117,6 +117,7 @@ migration applied.
 | devices.ts:91 GET /devices | SCAN d USING INDEX (devices, a handful); latest heartbeat per device by index | cheap (devices table is tiny) |
 | changes.ts change stamp | SEARCH kv USING INDEX sqlite_autoindex_kv_1 (key=?) | 1 row |
 | lease.ts skip check | SEARCH jobs USING INDEX jobs_state_updated (state=?) | reads every job in a leased state, every minute |
+| list.ts `GET /jobs?open=1` | SEARCH jobs USING INDEX jobs_open (lane=?); per-row subqueries SEARCH job_flags, job_messages and jobs by index | reads only open jobs; no scan |
 | `/lane-query` | no SQL: `src/routes/lane-query.ts` only parses the `lane` query parameter | none |
 
 

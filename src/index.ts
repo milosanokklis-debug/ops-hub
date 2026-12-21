@@ -3,7 +3,7 @@ import { bumpChanges, changedBy } from "./changes";
 import { d1QuotaResponse, errorResponse, HttpError, isD1Quota, json, notFound } from "./http";
 import { match, routeKey, type Base } from "./router";
 import { routes } from "./routes/all";
-import { handlePublic } from "./routes/public";
+import { handlePublic, publicKey } from "./routes/public";
 import { flushUsage, meter } from "./d1-budget";
 import { tick } from "./tick";
 
@@ -23,7 +23,7 @@ async function handle(request: Request, rawEnv: Env, ctx: ExecutionContext): Pro
   const url = new URL(request.url);
   const [base, path]: [Base | null, string] = url.pathname.startsWith("/d/v1/") ? ["device", url.pathname.slice(5)]
     : url.pathname.startsWith("/v1/") ? ["person", url.pathname.slice(3)] : [null, ""];
-  const env = meter(rawEnv, base ? routeKey(routes, base, request.method, path) : "route:other");
+  const env = meter(rawEnv, base ? routeKey(routes, base, request.method, path) : publicKey(request.method, url.pathname));
   if (url.pathname === "/health" && request.method === "GET") return health(env);
   const now = Date.now();
   // The signature covers the raw bytes; handlers get the decoded text.

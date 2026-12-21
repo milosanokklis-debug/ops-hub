@@ -2573,7 +2573,8 @@ markdown, for a voice client to read aloud instead of the full `text`.
 ## Contract v3.91: D1 rows read per loop and per route
 
 - **Counting.** The hub counts D1 rows read and written per cron loop (`loop:<name>`, plus `loop:guard` for the
-  tick's guard read) and per HTTP route (`route:<METHOD> <path pattern>`, e.g. `route:GET /d/v1/jobs/:id`; an
+  tick's guard read) and per HTTP route (`route:<METHOD> <path pattern>`, e.g. `route:GET /d/v1/jobs/:id`; the
+  public routes are `route:POST /p/a/:id`, `route:POST /p/mcp` and `route:POST /p/github`, never with a token; an
   unmatched path, or a route past an isolate's 40 route keys, counts under `route:other`; loop keys are never folded). The counts stay in memory and flush with
   the `d1_usage` total in one batch, at most once a minute per isolate, into `d1_usage_keys (day, key, rows_read,
   rows_written, calls)` (migration 0056). The keys of a day add up to its `d1_usage` total. Key rows go after 14 days.
