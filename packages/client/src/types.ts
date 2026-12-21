@@ -418,7 +418,7 @@ export interface Proposal {
   created_at: string; created_by: string; decided_at: string | null; decided_by: string | null;
 }
 
-export type NotificationKind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead";
+export type NotificationKind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead" | "console" | "helpmee";
 export interface NotificationAction { label: string; url: string }
 export interface NotificationItem { task_id: string; title: string; actions: NotificationAction[] }
 export interface HubNotification {
@@ -426,6 +426,8 @@ export interface HubNotification {
   actions: NotificationAction[]; items: NotificationItem[];
   state: "queued" | "held" | "sent" | "failed"; hold_until: string | null;
   created_at: string; sent_at: string | null; last_error: string | null;
+  /** v3.87: the website path a tap opens (console and helpmee), else null */
+  link: string | null;
 }
 
 export type MessageRole = "user" | "assistant" | "tool";

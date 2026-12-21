@@ -222,7 +222,7 @@ The hub's outbox. Every push the hub sends is one row; it is written first and d
 | Field | Type | Notes |
 |---|---|---|
 | id | string | |
-| kind | string | summary, progress, checkin, warning, proposal, offline or dead |
+| kind | string | summary, progress, checkin, warning, proposal, offline or dead; console or helpmee (v3.87) |
 | dedupe_key | string | Unique. The same key is never queued twice, so nothing repeats |
 | title, body | string | Fixed wording, built from stored data |
 | actions | Action[] | Buttons for the whole notification (e.g. Approve, Reject) |
@@ -231,6 +231,7 @@ The hub's outbox. Every push the hub sends is one row; it is written first and d
 | hold_until | string or null | Not delivered before this time (quiet hours, a running block) |
 | created_at, sent_at | string, string or null | |
 | last_error | string or null | e.g. no_channel when no push channel is set up |
+| link | string or null | v3.87: the website path a tap opens (console and helpmee); null for the other kinds |
 
 Action: {label, url}. `url` is a signed one-tap link (`/p/a/<token>`). One POST to it is the whole answer.
 
@@ -2476,3 +2477,39 @@ a newer job on a repo with room waited for hours with a build slot free (kit fau
   so it is no per-poll claim. Budget entry `POST /d/v1/queue/claim`: 300 claims a day x 99 rows, about 30k rows a
   day. A `related_repos` value that is not JSON counts as none (it cannot fail the claim).
 - **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
+
+## Contract v3.87: web push for console replies and HELPMEEs
+
+Two notification kinds, `console` and `helpmee`, and a nullable `link` on Notification (a website path; null for the
+other kinds; migration 0054 rebuilds `notifications`, keeping every row and its `notification_items`).
+
+- **console.** `POST /d/v1/console/finish` with outcome `done` queues one, in the finish batch and only while the turn
+  is still held, from the turn's last `role = console`, `kind = text` message with non-blank text. Dedupe key
+  `console:<lane>:<terminal>:<turn_id>`, so a turn queues at most one. Outcome `error` or `stopped`, or a turn
+  without text, queues none.
+- **helpmee.** Every HELPMEE flag that really inserts (an owner question from a device, `POST /jobs/<id>/flags`
+  with kind helpmee, the auto-retry cap) queues one in the same batch, selected through the new flag's write token.
+  Dedupe key `helpmee:<flag id>`. A HELPMEE while one is active, and every Steven question, queues none.
+- **Push data.** The data message gains `link` when the notification has one; the other keys are unchanged. A token
+  registered with platform `web` gets `webpush: {headers: {Urgency: "high", TTL: "3600"}}` and no `android` block;
+  every other token gets `android: {priority: "HIGH"}` as before. The website's service worker shows `title` and
+  `body` (tag `notification_id`) and opens `link` on a tap.
+- **Per lane.** FCM is a third party, so a work-lane push carries no text:
+
+  | Lane of the console or job | title | body | link |
+  |---|---|---|---|
+  | personal | `Personal console replied` / `Personal job needs you` | first 140 chars of the reply (markdown stripped) / of the HELPMEE reason | `/ops/voice` / `/ops/jobs/<id>` |
+  | hub | `Hub console replied` / `Hub job needs you` | same as personal | same |
+  | work | `Work console replied` / `Work job needs you` | empty | same |
+
+  Who receives: `deliver` sends every notification to every registered token, with no lane filter. Only personal-lane
+  devices and persons may register tokens (`personalOnly` on `/push/register`, unchanged), so every token is the
+  owner's.
+- **Order.** Hub first, then the website (it registers `web` tokens and handles the push in its service worker). A
+  hub before v3.87 sends web tokens the android block, which a browser ignores.
+- **D1 reads per day.** No new loop. A done finish reads the turn's messages back from the newest
+  (index `console_messages (lane, terminal, seq)`, at most the turn's messages): about 100 turns x 20 rows, 2k rows a
+  day. A HELPMEE adds three guarded inserts, each a `job_flags (wtoken)` index lookup (under 20 a day). The
+  per-minute `deliver` reads one more column of `push_tokens`. New writes: one row per finished turn with text and
+  per HELPMEE, under 100 a day.
+- **Client 0.41.0.** `NotificationKind` gains `console` and `helpmee`; `HubNotification` gains `link`.
