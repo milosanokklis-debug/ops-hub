@@ -212,3 +212,30 @@ describe("7deb91f6: a project console's create is always linked to its project",
     }
   });
 });
+
+describe("26666eca: the owner's message on a project console ends in a job of that project", () => {
+  it("project console job lands in its project end to end", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    const other = await newProject();
+    const { terminal } = (await (await personCall("POST", `/projects/${p.id}/console`, {})).json()) as View;
+    expect((await personCall("POST", `/consoles/work/messages?terminal=${terminal}`, { text: "make a job" })).status).toBe(201);
+
+    const pend = (await (await consoleCall(w, "GET", "/console/pending")).json()) as { terminals: { terminal: number; project_id: string | null; turn: string | null }[] };
+    expect(pend.terminals.find((t) => t.terminal === terminal)).toMatchObject({ project_id: p.id, turn: "owner" });
+    const claim = (await (await consoleCall(w, "POST", "/console/claim", { terminal })).json()) as { token: string; project_id: string; kind: string };
+    expect(claim).toMatchObject({ project_id: p.id, kind: "owner" });
+
+    const made = await consoleCall(w, "POST", "/console/jobs", jobBody({ repo: "o/main" }), claim.token);
+    expect(made.status).toBe(201);
+    const job = (await made.json()) as { id: string; project_id: string; project_role: string };
+    expect(job).toMatchObject({ project_id: p.id, project_role: "change" });
+    const page = (await (await personCall("GET", `/projects/${p.id}`)).json()) as { jobs: { id: string; project_role: string }[] };
+    expect(page.jobs.find((j) => j.id === job.id)).toMatchObject({ project_role: "change" });
+
+    const theirs = (await (await personCall("POST", `/projects/${other.id}/jobs`, { title: "Other", prompt: "x", idempotency_key: `o-${++k}` })).json()) as { id: string };
+    const r = await consoleCall(w, "GET", `/console/jobs/${theirs.id}`, undefined, claim.token);
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: string }).error).toBe("wrong_project");
+  });
+});
