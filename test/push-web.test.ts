@@ -38,8 +38,8 @@ describe("per-lane console notice (v3.87)", () => {
 
 describe("HELPMEE notification (v3.87)", () => {
   const helpmees = async (jobId: string) => (await env.DB.prepare(
-    "SELECT kind, title, body, link FROM notifications WHERE dedupe_key IN (SELECT 'helpmee:' || id FROM job_flags WHERE job_id = ?)",
-  ).bind(jobId).all()).results;
+    "SELECT kind, title, body, link FROM notifications WHERE kind = 'helpmee' AND link = ?",
+  ).bind(`/ops/jobs/${jobId}`).all()).results;
   const v3Job = async (lane: string) => {
     const id = `pw-${crypto.randomUUID()}`;
     const at = new Date().toISOString();
