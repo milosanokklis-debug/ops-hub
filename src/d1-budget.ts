@@ -69,11 +69,12 @@ interface KeyCounter extends D1Counter { calls: number }
 const pending = new Map<string, KeyCounter>();
 let flushedAt = 0;
 const FLUSH_EVERY_MS = 60_000;
-const MAX_KEYS = 40;
+// Route keys are capped (odd paths cannot grow the map); loop keys are a fixed set and always keep their own key.
+const MAX_ROUTE_KEYS = 40;
 const OTHER = "route:other";
 
 function counterFor(key: string): KeyCounter {
-  if (!pending.has(key) && pending.size >= MAX_KEYS - 1) key = OTHER;
+  if (key.startsWith("route:") && !pending.has(key) && [...pending.keys()].filter((k) => k.startsWith("route:")).length >= MAX_ROUTE_KEYS - 1) key = OTHER;
   let c = pending.get(key);
   if (!c) pending.set(key, (c = { rows_read: 0, rows_written: 0, calls: 0 }));
   return c;
