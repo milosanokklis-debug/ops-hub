@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { tick } from "./loop-helpers";
+import { pruneRuns } from "../src/routes/runs";
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 
@@ -104,6 +105,42 @@ describe("v3.18 GET /runs", () => {
     expect(running.some((r) => r.run_key === "done" && r.device_id === alive.id)).toBe(false);
   });
 
+  it("AC-1 an open run whose job is done or cancelled is not running, even on a device with a fresh heartbeat", async () => {
+    const w = await makeDevice("work");
+    const ids = { done: await job("work"), cancelled: await job("work"), building: await job("work") };
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(ids.done).run();
+    await env.DB.prepare("UPDATE jobs SET state = 'failed', note = 'cancelled by owner' WHERE id = ?").bind(ids.cancelled).run();
+    for (const [k, id] of Object.entries(ids)) await post(w, { run_key: k, role: "auditor", agent: "agent-improver", job_id: id, started_at: ago(120) });
+    await post(w, { run_key: "nojob", role: "auditor", agent: "agent-improver", started_at: ago(120) });
+    expect((await deviceCall(w, "POST", "/heartbeat", { running_jobs: 1, disk_free_gb: 10 })).status).toBe(200);
+    for (const q of ["/runs?lane=work&running=1&limit=500", "/runs?lane=work&agent=agent-improver&limit=500"]) {
+      const rows = (await (await personCall("GET", q)).json()) as { run_key: string; device_id: string; running: boolean; outcome: string | null }[];
+      const pick = (k: string) => rows.find((r) => r.device_id === w.id && r.run_key === k);
+      expect(pick("building"), q).toMatchObject({ running: true, outcome: null });
+      expect(pick("nojob"), q).toMatchObject({ running: true, outcome: null });
+      if (q.includes("running=1")) {
+        expect(pick("done"), q).toBeUndefined();
+        expect(pick("cancelled"), q).toBeUndefined();
+      } else {
+        expect(pick("done"), q).toMatchObject({ running: false, outcome: "unknown" });
+        expect(pick("cancelled"), q).toMatchObject({ running: false, outcome: "unknown" });
+      }
+    }
+  });
+
+  it("AC-2 a late end post still sets ended_at and outcome on a run the prune closed", async () => {
+    const w = await makeDevice("work");
+    const jid = await job("work");
+    await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(jid).run();
+    const start = { run_key: "late", role: "builder", job_id: jid, started_at: ago(30) };
+    await post(w, start);
+    await pruneRuns(env.DB, Date.now());
+    const pruned = await env.DB.prepare("SELECT ended_at, outcome FROM agent_runs WHERE device_id = ? AND run_key = 'late'").bind(w.id).first();
+    expect(pruned).toMatchObject({ ended_at: expect.any(String), outcome: "unknown" });
+    const finalEnd = end({ ended_at: ago(2) });
+    expect(await (await post(w, { ...start, ...finalEnd })).json()).toMatchObject({ ended_at: finalEnd.ended_at, outcome: "done", running: false });
+  });
+
   it("since filters by started_at, newest first", async () => {
     const w = await makeDevice("work");
     await post(w, { run_key: "old", role: "builder", started_at: ago(600) });
@@ -180,6 +217,24 @@ describe("v3.18 GET /runs/summary", () => {
       expect((await deviceCall(w, "GET", `/runs/summary?since=${encodeURIComponent(bad)}`)).status, bad).toBe(422);
     const days = (await (await deviceCall(w, "GET", "/runs/summary?days=7")).json()) as Record<string, unknown>;
     expect(days).toMatchObject({ lane: "work", days: 7 });
+  });
+
+  it("orders equal-cost groups by their summed tokens, not one row's tokens", async () => {
+    const w = await makeDevice("work");
+    const zero = { cost_usd: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+    await post(w, { run_key: "t1", role: "builder", started_at: ago(30), ...end({ ...zero, input_tokens: 2 }) });
+    await post(w, { run_key: "t2", role: "builder", started_at: ago(30), ...end({ ...zero, input_tokens: 2 }) });
+    await post(w, { run_key: "t3", role: "qa", started_at: ago(30), ...end({ ...zero, input_tokens: 3 }) });
+    const day = (await (await deviceCall(w, "GET", "/runs/summary?days=1")).json()) as Record<string, any>;
+    expect(day.by_role.map((r: any) => r.role).filter((r: string) => r === "builder" || r === "qa")).toEqual(["builder", "qa"]);
+  });
+
+  it("accepts an unencoded + offset in since", async () => {
+    const w = await makeDevice("work");
+    const since = ago(40).replace("Z", "+00:00");
+    const res = await deviceCall(w, "GET", `/runs/summary?since=${since}`);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { since: string }).since).toBe(new Date(since).toISOString());
   });
 
   it("AC-3 the timer prunes runs that started more than 30 days ago, only at minute 0 of the hour", async () => {

@@ -15,13 +15,18 @@ export interface SectionRow {
   job_state: string | null; job_title: string | null; job_pr_url: string | null; job_pr_urls: string | null;
 }
 
-/** Sections of the given projects with their job's read state, in position order. */
-export async function loadSections(db: D1Database, projectIds: string[]): Promise<SectionRow[]> {
-  const { results } = await db.prepare(
+/** The statement behind loadSections, for callers that batch it. */
+export function sectionsQuery(db: D1Database, projectIds: string[]): D1PreparedStatement {
+  return db.prepare(
     `SELECT s.*, (SELECT ${READ_STATE} FROM jobs WHERE id = s.job_id) AS job_state, j.title AS job_title, j.pr_url AS job_pr_url, j.pr_urls AS job_pr_urls
      FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id
      WHERE s.project_id IN (SELECT value FROM json_each(?)) ORDER BY s.project_id, s.position`,
-  ).bind(JSON.stringify(projectIds)).all<SectionRow>();
+  ).bind(JSON.stringify(projectIds));
+}
+
+/** Sections of the given projects with their job's read state, in position order. */
+export async function loadSections(db: D1Database, projectIds: string[]): Promise<SectionRow[]> {
+  const { results } = await sectionsQuery(db, projectIds).all<SectionRow>();
   return results;
 }
 
@@ -105,7 +110,7 @@ const HUB = "service:hub";
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<boolean> {
-  const { results: projects } = await db.prepare("SELECT id, lane, title, drive FROM projects WHERE state = 'active'").all<{ id: string; lane: string; title: string; drive: string }>();
+  const { results: projects } = await db.prepare("SELECT id, lane, title, drive, verify_requested_at FROM projects WHERE state = 'active'").all<StepProject>();
   if (projects.length === 0) return false;
   const all = await loadSections(db, projects.map((p) => p.id));
   const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
@@ -189,7 +194,13 @@ function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStateme
   ];
 }
 
-export function projectStep(db: D1Database, p: { id: string; lane: string; title: string; drive: string }, rows: SectionRow[], at: string): D1PreparedStatement[] {
+type StepProject = { id: string; lane: string; title: string; drive: string; verify_requested_at: string | null };
+
+/**
+ * One project's step. v3.77: an AUTO project whose sections are all done or skipped stays active: the first time, it
+ * sets verify_requested_at and waits for the manager's POST /projects/:id/finish.
+ */
+export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], at: string): D1PreparedStatement[] {
   const states = sectionStates(rows);
   const out: D1PreparedStatement[] = [];
   for (const s of rows) {
@@ -206,6 +217,16 @@ export function projectStep(db: D1Database, p: { id: string; lane: string; title
   const finished = [...states.values()];
   if (rows.length > 0 && finished.every((st) => st === "done" || st === "skipped")) {
     const token = newToken();
+    if (p.drive === "auto") {
+      if (p.verify_requested_at) return out;
+      out.push(
+        db.prepare("UPDATE projects SET verify_requested_at = ?, updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND drive = 'auto' AND verify_requested_at IS NULL")
+          .bind(at, at, token, p.id),
+        eventFor(db, "projects", token, { at, actor: HUB, type: "project.change" }, PROJECT_DATA),
+        logChange(db, "projects", token, { kind: "scope", text: "all sections finished; waiting for the manager's final verification" }, HUB, at),
+      );
+      return out;
+    }
     const m = { at, actor: HUB, type: "project.state" };
     out.push(
       db.prepare("UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active'").bind(at, token, p.id),

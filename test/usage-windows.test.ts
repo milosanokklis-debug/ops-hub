@@ -35,6 +35,18 @@ describe("v3.18 PUT/GET /usage/windows", () => {
     expect(await newer.json()).toMatchObject({ windows: { seven_day: { pct: null, resets_at: null, status: "rejected" } }, source: "statusline", observed_at: "2026-11-30T11:00:00.000Z" });
   });
 
+  it("clamps a future observed_at to the hub's now so a later real reading still wins", async () => {
+    const w = await makeDevice("work");
+    const before = Date.now();
+    const ahead = await deviceCall(w, "PUT", "/usage/windows", body({ observed_at: new Date(before + 86_400_000).toISOString() }));
+    expect(ahead.status).toBe(200);
+    const stored = ((await ahead.json()) as { observed_at: string }).observed_at;
+    expect(Date.parse(stored)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(stored)).toBeLessThanOrEqual(Date.now());
+    const real = await deviceCall(w, "PUT", "/usage/windows", body({ observed_at: new Date().toISOString(), windows: {}, source: "statusline" }));
+    expect(await real.json()).toMatchObject({ windows: {}, source: "statusline" });
+  });
+
   it("rejects unknown keys at every level and bad values", async () => {
     const w = await makeDevice("work");
     const bad = [

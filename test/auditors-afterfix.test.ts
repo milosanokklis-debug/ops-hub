@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { afterFixLoop } from "../src/loops/afterfix";
-import { countRows, makeDevice } from "./helpers";
+import { countRows, makeDevice, personCall } from "./helpers";
 
 const db = env.DB;
 const MERGED = Date.parse("2026-11-01T10:00:00.000Z");
@@ -57,6 +57,14 @@ describe("after-fix check (v3.42)", () => {
     });
     expect(revert!.summary).toContain(ids.worse.job);
     expect(revert!.summary).toContain("/pull/");
+    expect(JSON.parse(revert!.proof as string)).toEqual([
+      { kind: "metric", name: "cost_usd", before: 1.0, after: 2.0 },
+      { kind: "link", url: `https://github.com/milosanokklis-debug/ops-hub/pull/${ids.worse.id.slice(2)}` },
+    ]);
+    const fix = await personCall("POST", `/admin/findings/${revert!.id}/fix`, {
+      repo: "milosanokklis-debug/ops-controller", title: "Revert", prompt: "p", handoff: "h", agent: "ops-builder", tier: "sonnet", dry_run: true,
+    });
+    expect(fix.status).toBe(200);
   });
 
   it("leaves 19 runs unclassified, and gives no_change/insufficient_runs 31 days after the merge", async () => {

@@ -1,11 +1,11 @@
-/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent). */
+/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent); v3.80 an optional via "concierge" on an owner message. */
 import { iso } from "../time";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { LANES, onlyKeys, reqStr } from "../validate";
 import {
-  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleView, held, LAST_SEQ, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, seqParam,
-  shapeMessage, systemMessage, terminalParam, view, type MessageRow,
+  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleRow, consoleStmt, consoleView, held, LAST_SEQ, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, seqParam,
+  shapeMessage, systemMessage, terminalParam, view, type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
 const bad = (detail: string) => new HttpError(422, "bad_body", detail);
@@ -30,23 +30,26 @@ async function listMessages(c: Ctx): Promise<Response> {
   const limit = seqParam(q.limit, "limit", 1, 500) ?? 200;
   const lane = c.params[0];
   const db = c.env.DB;
-  await loadConsole(db, lane, terminal);
   // Forward reads go oldest first from `after`; history reads take the newest before `before` (or overall), then flip.
   const hist = `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND terminal = ?`;
-  const rows = after !== null
-    ? (await db.prepare(`${hist} AND seq > ? ORDER BY seq LIMIT ?`).bind(lane, terminal, after, limit).all<MessageRow>()).results
+  const read = after !== null
+    ? db.prepare(`${hist} AND seq > ? ORDER BY seq LIMIT ?`).bind(lane, terminal, after, limit)
     : (before !== null
-      ? await db.prepare(`${hist} AND seq < ? ORDER BY seq DESC LIMIT ?`).bind(lane, terminal, before, limit).all<MessageRow>()
-      : await db.prepare(`${hist} ORDER BY seq DESC LIMIT ?`).bind(lane, terminal, limit).all<MessageRow>()
-    ).results.reverse();
-  return json(rows.map(shapeMessage));
+      ? db.prepare(`${hist} AND seq < ? ORDER BY seq DESC LIMIT ?`).bind(lane, terminal, before, limit)
+      : db.prepare(`${hist} ORDER BY seq DESC LIMIT ?`).bind(lane, terminal, limit));
+  const res = await db.batch([consoleStmt(db, lane, terminal), read]);
+  consoleRow(res[0].results, terminal);
+  const rows = res[1].results as MessageRow[];
+  return json((after !== null ? rows : rows.reverse()).map(shapeMessage));
 }
 
 async function postMessage(c: Ctx): Promise<Response> {
   const terminal = queryTerminal(c);
   const b = jsonBody(c);
-  onlyKeys(b, ["text"]);
+  onlyKeys(b, ["text", "via"]);
   const text = reqStr(b.text, "text", 20_000);
+  if (b.via !== undefined && b.via !== "concierge") throw bad("via must be \"concierge\"");
+  const body = b.via === undefined ? { text } : { text, via: b.via };
   const lane = c.params[0];
   const db = c.env.DB;
   const at = iso(c.now);
@@ -56,7 +59,7 @@ async function postMessage(c: Ctx): Promise<Response> {
       `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
        SELECT ?1, ?2, 'owner', 'text', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
        RETURNING ${MSG_COLS}`,
-    ).bind(lane, terminal, JSON.stringify({ text }), at),
+    ).bind(lane, terminal, JSON.stringify(body), at),
     db.prepare("UPDATE consoles SET owner_waiting_at = COALESCE(owner_waiting_at, ?), updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL")
       .bind(at, at, lane, terminal),
   ]);
@@ -93,19 +96,24 @@ async function reset(c: Ctx): Promise<Response> {
   onlyKeys(jsonBody(c), []);
   const lane = c.params[0];
   const db = c.env.DB;
-  await loadConsole(db, lane, terminal);
   const at = iso(c.now);
-  await db.batch([
+  const open = "EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)";
+  const res = await db.batch([
     // v3.22: the session being dropped is archived first (reason owner).
     db.prepare(
       `INSERT INTO console_archives (id, lane, terminal, session_id, reason, note, from_seq, to_seq, created_at)
        SELECT ?, lane, terminal, session_id, 'owner', NULL, ${ARCHIVE_FROM}, ${LAST_SEQ}, ?
-       FROM consoles WHERE lane = ? AND terminal = ? AND session_id IS NOT NULL AND ${ARCHIVE_FROM} <= ${LAST_SEQ}`,
+       FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL AND session_id IS NOT NULL AND ${ARCHIVE_FROM} <= ${LAST_SEQ}`,
     ).bind(crypto.randomUUID(), at, lane, terminal),
-    db.prepare("UPDATE consoles SET session_id = NULL, reset_at = ?, resets = resets + 1, updated_at = ? WHERE lane = ? AND terminal = ?").bind(at, at, lane, terminal),
-    systemMessage(db, lane, terminal, "New conversation: the next turn starts a new session.", c.now),
+    db.prepare("UPDATE consoles SET session_id = NULL, reset_at = ?, resets = resets + 1, updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(at, at, lane, terminal),
+    db.prepare(
+      `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
+       SELECT ?1, ?2, 'system', 'text', ?3, ?4 WHERE ${open}`,
+    ).bind(lane, terminal, JSON.stringify({ text: "New conversation: the next turn starts a new session." }), at),
+    consoleStmt(db, lane, terminal, true),
   ]);
-  return json(await consoleView(db, lane, terminal, c.now));
+  const r = consoleRow(res[3].results as (ConsoleRow & { last_seq: number })[], terminal);
+  return json(view(r, c.now, r.last_seq));
 }
 
 async function archives(c: Ctx): Promise<Response> {
@@ -135,7 +143,7 @@ async function openTerminal(c: Ctx): Promise<Response> {
   const at = iso(c.now);
   const row = await db.prepare(
     `INSERT INTO consoles (lane, terminal, name, opened_at, updated_at)
-     SELECT lane, MAX(terminal) + 1, ?, ?, ? FROM consoles WHERE lane = ? GROUP BY lane HAVING SUM(closed_at IS NULL) < ?
+     SELECT lane, MAX(terminal) + 1, ?, ?, ? FROM consoles WHERE lane = ? GROUP BY lane HAVING SUM(closed_at IS NULL AND project_id IS NULL) < ?
      RETURNING terminal`,
   ).bind(name, at, at, lane, MAX_TERMINALS).first<{ terminal: number }>();
   if (!row) throw new HttpError(409, "terminal_cap", `a lane has at most ${MAX_TERMINALS} open terminals`);
@@ -151,9 +159,12 @@ async function renameTerminal(c: Ctx): Promise<Response> {
   const lane = c.params[0];
   const terminal = pathTerminal(c);
   const db = c.env.DB;
-  await loadConsole(db, lane, terminal);
-  await db.prepare("UPDATE consoles SET name = ?, updated_at = ? WHERE lane = ? AND terminal = ?").bind(name, iso(c.now), lane, terminal).run();
-  return json(await consoleView(db, lane, terminal, c.now));
+  const res = await db.batch([
+    db.prepare("UPDATE consoles SET name = ?, updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(name, iso(c.now), lane, terminal),
+    consoleStmt(db, lane, terminal, true),
+  ]);
+  const r = consoleRow(res[1].results as (ConsoleRow & { last_seq: number })[], terminal);
+  return json(view(r, c.now, r.last_seq));
 }
 
 /** Close a terminal (not 1, no held turn): its waiting messages are dropped and its session archived. */
@@ -164,6 +175,7 @@ async function closeTerminal(c: Ctx): Promise<Response> {
   if (terminal === 1) throw bad("terminal 1 cannot be closed");
   const db = c.env.DB;
   const cur = await loadConsole(db, lane, terminal);
+  if (cur.project_id) throw new HttpError(409, "project_console", "a project's console closes only with its project");
   if (held(cur, c.now)) throw new HttpError(409, "turn_running", "a turn is running in this terminal: stop it first");
   const at = iso(c.now);
   // The close only lands while the terminal is open and no turn is held; the archive follows only a close that landed.

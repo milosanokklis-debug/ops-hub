@@ -6,16 +6,19 @@ import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
 import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
+import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
-const PROJECT_COLS = "id, lane, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at";
+const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
+/** v3.87: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
+const KINDS = ["coding", "workspace"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
@@ -27,7 +30,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -45,16 +48,18 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 
 /** GET /projects/:id: the project with its sections, jobs and change log. */
 async function full(db: D1Database, p: ProjectRow) {
-  const sections = await loadSections(db, [p.id]);
-  const states = sectionStates(sections);
-  const { results: jobs } = await db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all<{ flags: string; estimate: unknown; project_role: string }>();
-  const { results: changes } = await db.prepare(
-    "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
-  ).bind(p.id).all();
-  const { results: use } = await db.prepare(
-    `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
+  const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }] = await db.batch([
+    sectionsQuery(db, [p.id]),
+    db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
+    db.prepare(
+      "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
+    ).bind(p.id),
+    db.prepare(
+      `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
      FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
-  ).bind(p.id).all<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>();
+    ).bind(p.id),
+  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string }>, D1Result, D1Result<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>];
+  const states = sectionStates(sections);
   const usage = (manual: number) => {
     const { manual: _m, ...u } = use.find((x) => x.manual === manual) ?? { manual, runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 };
     return u;
@@ -74,7 +79,7 @@ async function full(db: D1Database, p: ProjectRow) {
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key"]);
+  onlyKeys(b, ["lane", "kind", "title", "proposal", "repos", "idempotency_key"]);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (key.startsWith("hub-improver:")) throw badBody("hub-improver: keys belong to POST /queue/:id/project");
   return insertProject(c, oneOf(b.lane, "lane", LANES), b, key);
@@ -94,11 +99,16 @@ async function proposeProject(c: Ctx): Promise<Response> {
   return insertProject(c, "hub", b, `hub-improver:${id}`);
 }
 
-/** A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. */
+/**
+ * A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. v3.87: a
+ * workspace has no repos and no planning job; it is active at once with its console open.
+ */
 async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key: string): Promise<Response> {
+  const kind = b.kind === undefined ? "coding" : oneOf(b.kind, "kind", KINDS);
   const title = reqStr(b.title, "title", 1000);
   const proposal = reqStr(b.proposal, "proposal", 100_000);
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
+  if (kind === "workspace" && repos.length) throw badBody("a workspace has no repos");
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
@@ -107,15 +117,20 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
   const m = meta(c, "project.created");
   const res = await db.batch([
     db.prepare(
-      `INSERT INTO projects (id, lane, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(id, lane, title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token),
+      `INSERT INTO projects (id, lane, kind, state, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(id, lane, kind, kind === "workspace" ? "active" : "planning", title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token),
     eventFor(db, "projects", token, m, PROJECT_DATA),
-    logChange(db, "projects", token, { kind: "plan", text: "project created" }, m.actor, m.at),
-    ...jobInsert(db, {
+    ...(kind === "workspace" ? [
+      logChange(db, "projects", token, { kind: "scope", text: "workspace created" }, m.actor, m.at),
+      openProjectConsole(db, lane, id, title, m.at, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+    ] : [
+      logChange(db, "projects", token, { kind: "plan", text: "project created" }, m.actor, m.at),
+      ...jobInsert(db, {
       id: crypto.randomUUID(), lane, repo: repos[0] ?? "", related: repos.slice(1, 6), title: `Plan project: ${title}`, prompt: `${proposal}\n\nProject: ${id}`,
       key: `project:${id}:plan`, drive: "plan", projectId: id, role: "plan", sectionKey: null, actor: m.actor, at: m.at, token: newToken(),
-    }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+      }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
+    ]),
     db.prepare(`SELECT ${PROJECT_COLS}, wtoken FROM projects WHERE idempotency_key = ?`).bind(key),
   ]);
   const { wtoken, ...row } = (res.at(-1)!.results as (ProjectRow & { wtoken: string })[])[0];
@@ -134,11 +149,11 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    `SELECT id, lane, title, state, label, drive, doc_version, updated_at,
+    `SELECT id, lane, kind, title, state, label, drive, doc_version, updated_at, verify_requested_at, verified_at,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
-     FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY updated_at DESC, id LIMIT 1000`,
-  ).bind(lane, state).all<{ id: string; estimate: unknown }>();
+     FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) AND (?3 IS NULL OR id = ?3) ORDER BY updated_at DESC, id LIMIT 1000`,
+  ).bind(lane, state, c.caller.projectId ?? null).all<{ id: string; estimate: unknown }>();
   const ids = JSON.stringify(results.map((p) => p.id));
   const sections = await loadSections(db, results.map((p) => p.id));
   const { results: open } = await db.prepare(
@@ -298,7 +313,7 @@ async function setDrive(c: Ctx): Promise<Response> {
 
 const LABEL = /^[a-z0-9][a-z0-9 -]{0,23}$/;
 
-/** PATCH /projects/:id (v3.76): only a person sets or clears the project's label, the owner's own tag beside its state. */
+/** PATCH /projects/:id (v3.87): only a person sets or clears the project's label, the owner's own tag beside its state. */
 async function patchProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["label"]);
@@ -389,6 +404,7 @@ async function createJob(c: Ctx): Promise<Response> {
   const prompt = reqStr(b.prompt, "prompt", 100_000);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   const p = await head(c, c.params[0]);
+  if (p.kind === "workspace" && (b.repo !== undefined || b.related_repos !== undefined)) throw badBody("a workspace job has no repo");
   const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] ?? "" : repoName(b.repo, "repo");
   if (b.related_repos !== undefined && !repo) throw badBody("related_repos needs a repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
@@ -417,6 +433,24 @@ async function createJob(c: Ctx): Promise<Response> {
   if (rows.length === 0) throw badState("an archived project takes no new jobs");
   const { wtoken, ...row } = rows[0];
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
+}
+
+/** v3.77: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on `projects`). */
+const FINISHABLE = `state = 'active' AND drive = 'auto'
+  AND EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id)
+  AND NOT EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id AND s.skipped_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = s.job_id AND j.state = 'done'))
+  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.project_id = projects.id AND j.project_role IS NOT 'plan' AND j.state NOT IN ('done', 'failed', 'dead'))`;
+
+/** v3.77 POST /projects/:id/finish: the manager's final verification passed; the AUTO project goes done with its proof logged. */
+async function finish(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["proof"]);
+  const proof = reqStr(b.proof, "proof", 4000);
+  const p = await head(c, c.params[0]);
+  if (!(await write(c, p.id, "state = 'done', verified_at = ?", [iso(c.now)], FINISHABLE, [], "project.state", { kind: "scope", text: `manager: verified: ${proof}` })))
+    throw new HttpError(409, "not_ready", "the project finishes only when it is active and AUTO, every section is done or skipped and no non-plan job is open");
+  return json(await full(c.env.DB, await head(c, p.id)));
 }
 
 /** POST /projects/:id/changes: appends to the change log (the phase 2 agents log Builder changes with it). */
@@ -514,6 +548,50 @@ export async function stopSchedule(c: Ctx): Promise<Response> {
   return json(await scheduleOf(c, p, s.id));
 }
 
+/** GET /projects/:id/console (v3.87): the project console's view; 404 no_console when it has none. */
+async function getConsole(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const p = await head(c, c.params[0]);
+  const r = await projectConsoleStmt(c.env.DB, p.id).first<ConsoleRow & { last_seq: number }>();
+  if (!r) throw new HttpError(404, "no_console", "this project has no console yet");
+  return json(view(r, c.now, r.last_seq));
+}
+
+/** POST /projects/:id/console (v3.87): opens the project console once; 201 when new, 200 with the open one. */
+async function openConsole(c: Ctx): Promise<Response> {
+  onlyKeys(jsonBody(c), []);
+  const p = await head(c, c.params[0]);
+  const db = c.env.DB;
+  const [ins, sel] = await db.batch([openProjectConsole(db, p.lane, p.id, p.title, iso(c.now)), projectConsoleStmt(db, p.id)]);
+  const r = (sel.results as (ConsoleRow & { last_seq: number })[])[0];
+  return json(view(r, c.now, r.last_seq), ins.results.length ? 201 : 200);
+}
+
+/** The project of a project console's turn; a lane terminal's turn is 409 not_project_console. */
+function turnHead(c: Ctx): Promise<ProjectRow> {
+  if (!c.caller.projectId) throw new HttpError(409, "not_project_console", "only a project console's turn has a project");
+  return head(c, c.caller.projectId);
+}
+
+/** GET /console/project (v3.87): the turn's project with its schedules and its last 50 changes. */
+export async function turnProject(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const p = await turnHead(c);
+  const f = await full(c.env.DB, p);
+  const { results: schedules } = await c.env.DB.prepare(`SELECT ${SCHEDULE_COLS} FROM project_schedules WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all();
+  return json({ ...f, changes: f.changes.slice(-50), schedules });
+}
+
+/** POST /console/project/changes (v3.87): a note in the turn's project log. */
+export async function turnNote(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text"]);
+  const text = reqStr(b.text, "text", 4000);
+  const p = await turnHead(c);
+  await write(c, p.id, "", [], "1", [], "project.change", { kind: "note", text });
+  return json(await full(c.env.DB, await head(c, p.id)), 201);
+}
+
 async function get(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await full(c.env.DB, await head(c, c.params[0])));
@@ -524,6 +602,8 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/project$/, bases: ["device", "person"], handler: proposeProject },
   { method: "GET", pattern: /^\/projects$/, bases: ["device", "person"], handler: listProjects },
   { method: "GET", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: get },
+  { method: "GET", pattern: /^\/projects\/([^/]+)\/console$/, bases: ["person"], handler: getConsole },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/console$/, bases: ["person"], handler: openConsole },
   { method: "PATCH", pattern: /^\/projects\/([^/]+)$/, bases: ["device", "person"], handler: patchProject },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
@@ -534,6 +614,7 @@ export const projectRoutes: Route[] = [
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/jobs$/, bases: ["device", "person"], handler: createJob },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/changes$/, bases: ["device", "person"], handler: addChange },
+  { method: "POST", pattern: /^\/projects\/([^/]+)\/finish$/, bases: ["device", "person"], handler: finish },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: addSchedule },
   { method: "GET", pattern: /^\/projects\/([^/]+)\/schedules$/, bases: ["device", "person"], handler: listSchedules },
   { method: "PATCH", pattern: /^\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device", "person"], handler: patchSchedule },

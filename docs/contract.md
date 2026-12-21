@@ -75,7 +75,19 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /runs | Optional `agent=<name>`: only that agent's runs (same name rule as a run's `agent`, else 422). Client 0.30.0 (`RunFilter.agent`). Without it unchanged; a hub before it ignores the query and returns every agent; see v3.72 | v3.72 |
 | New GET /pc-agents, PUT /pc-agents/:device/:agent, GET .../history, POST .../revert, POST .../run; device GET /pc-agents/sync, POST /pc-agents/seed, /pc-agents/status, /pc-agents/runs/:id/result; five-minute loop `pcagents` | PC timer agents (canvas, email, scholarships): versioned settings, schedule and pause per ops-pc device, run now; a 422 may carry `field`. Migration 0048; client 0.31.0; see v3.73 | v3.73 |
 | GET /projects/:id (and /console/projects/:id) | Each `jobs[]` item also carries `section_key`: the section the job was made for (every try of a section), null for plan and change jobs (project manager `pm:` jobs too). Client 0.32.0 (optional on `Project.jobs`). Nothing else changes; a hub before it omits the field | v3.74 |
-| New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0050; client 0.34.0 (`setProjectLabel`); see v3.76 | v3.76 |
+| New POST /pc-agents/:device/canvas/login, GET /pc-agents/requests/:id; GET /d/v1/pc-agents/sync `?login=1`; requests carry `action` and `label`; loop `pcagents` | Canvas sign-in from the site: the PC opens its headed Chrome sign-in window for one account label and reports `{ok, note}`. No secret passes the hub. Migration 0049; client 0.33.0; see v3.75 | v3.75 |
+| GET, POST /projects/:id/console; new GET /console/project, POST /console/project/changes; POST /projects, /console/projects (`kind`); GET /projects, /projects/:id; POST /projects/:id/jobs, /console/jobs; POST /jobs/:id/approve; GET /console/pending | Project consoles (a console terminal per project, turns scoped to it, 403 `wrong_project`) and the `workspace` project kind (no repos, no plan job, active at once, its local-builder jobs approved without a repo). Migration 0050; client 0.34.0. A hub before it answers 404 to the new routes and 422 to `kind`; see v3.76 | v3.76 |
+| GET /projects, GET /projects/:id; new POST /projects/:id/finish; the projects loop | An AUTO project whose sections are all done or skipped stays `active` and gets `verify_requested_at`; new `POST /projects/:id/finish {proof}` moves it to `done` with `verified_at` (409 `not_ready` otherwise). Both fields on the project and the list; project `jobs[]` carry `auto_retries`. PLAN unchanged. Hub before devices. Client 0.35.0 (`finishProject`) | v3.77 |
+| New POST /jobs/:id/proofs, GET /jobs/:id/proofs | Job proofs: a lane device records a Builder's capped evidence per handoff step (command, exit code, output tail, sha, link); opsctl gates the merge on them. Migration 0052; client 0.36.0; see v3.78 | v3.78 |
+| GET /runs, GET /admin/auditors; the `runs` and `auditors` loops | Values only, no field added or removed: an open run whose job is done, failed, dead or cancelled is not `running` (reads `outcome: "unknown"`), and the hourly prune ends such runs and open runs gone quiet (`ended_at` = now, `outcome: "unknown"`). An auditor's `current_target` is null while `running_job_id` is null, and the auditor loop clears a stored one. No client change; see v3.79 | v3.79 |
+| POST /consoles/:lane/messages | Optional `via: "concierge"` on an owner message (any other value 422); stored in the body and returned by reads and the claim. Client 0.37.0; see v3.80 | v3.80 |
+| POST /tasks/upsert | 2026-12-20: `url` must be an absolute http or https URL, or null/absent; any other scheme (`javascript:`, `data:`, `mailto:`) or an unparsable value is 422 `bad_body` and stores nothing. Stored rows unchanged; no client change; see v3.81 | v3.81 |
+| POST /admin/findings, GET /admin/findings, POST /admin/findings/:id/fix, POST /jobs/:id/proofs | Proof-first for every agent: a finding needs `proof` (422 `proof_required`, `proof_too_large`) and reads it back (`null` on older rows); a fix for an unproven finding is 409 `finding_unproven`; job proofs take the claim kinds `qa`, `review`, `answer`, `fix` (an `answer` proof also on a `needs_answers` job). Migration 0053; client 0.38.0. Hub and opsctl in one release; see v3.82 | v3.82 |
+| POST /queue/claim | Optional `agent` (a known agent name, else 422): claims only that agent's oldest job of the stage. Without it unchanged; a hub before it ignores the field. Client 0.39.0; see v3.83 | v3.83 |
+| POST /jobs, POST /console/jobs | A create whose `idempotency_key` matches an existing job in another project, or outside any project when the caller is a project console turn (and the reverse), is 409 `idempotency_conflict` and changes nothing. A retry from the same project or the same lane still returns the existing row (200). No client change; see v3.84 | v3.84 |
+| POST /jobs/:id/flags/helpmee/clear | A device may clear a `helpmee` flag that a later job state change made stale (a job event after the flag's `flag.set` carries another state than the job had when it was set); a live one is still 403. A person's clear is unchanged. No client change; see v3.85 | v3.85 |
+| POST /queue/claim | Optional `exclude_repos` (0 to 60 owner/name, else 422): the claim skips jobs whose repo or a related repo is one of them (case-insensitive). Without it, or empty, unchanged; a hub before it ignores the field. Client 0.40.0; see v3.86 | v3.86 |
+| New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0054; client 0.41.0 (`setProjectLabel`); see v3.87 | v3.87 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -143,7 +155,7 @@ The hub rejects an unknown device, a timestamp more than 60 seconds off, or a ba
 | lane | string | personal or work |
 | kind | string | homework, email, application or personal |
 | title | string | |
-| url | string or null | Link back to the source |
+| url | string or null | Link back to the source: an absolute http or https URL, or null (v3.81) |
 | due_at | string or null | ISO 8601, UTC |
 | estimate_min | integer or null | Minutes of work remaining |
 | status | string | open, in_progress, done or dropped |
@@ -622,7 +634,7 @@ Claude usage limit, v3.28). A job has at most one active
 | POST /jobs/:id/flags/:kind/clear | Both | none | Clears the active flag. None active: 200, nothing changes. Returns the Job |
 
 - A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
-  devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE).
+  devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE), unless the flag is stale (v3.85).
 - Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
 - An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
 - `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
@@ -828,7 +840,7 @@ Errors have the usual `{error, detail}` shape.
 | POST /console/renew | yes | {} | Moves `expires_at` to 30 min from now, but never past 6 h after the claim. 200 `{expires_at, state, stop}` |
 | GET /console/jobs?flag=&state=&fields=&limit=&cursor= | yes | | As GET /jobs (v3.6, v3.15): only the console's lane |
 | GET /console/jobs/:id | yes | | As GET /jobs/:id; another lane's job is 403 `wrong_lane` |
-| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane (another lane: 403 `wrong_lane`); `created_by` is `console:<lane>` |
+| POST /console/jobs | yes | JobInput | As a device's POST /jobs: a v3 draft in the console's lane (another lane: 403 `wrong_lane`); `created_by` is `console:<lane>`; a project console turn's job has `project_id` and `project_role: "change"`, and a key held by a job outside that project is 409 `idempotency_conflict` (v3.84) |
 | POST /console/jobs/:id/submit | yes | {} | As POST /jobs/:id/submit |
 | POST /console/jobs/:id/approve | yes | {note?} | Approves an `awaiting_approval` job of the lane, whoever created it; no Setting needed |
 | POST /console/jobs/:id/reject | yes | {note} | Rejects likewise |
@@ -921,8 +933,8 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
 `PUT /usage/windows` (device). What this PC's Claude account reports now.
 - Body `{windows: {five_hour?: Window, seven_day?: Window}, source: "stream"|"statusline", observed_at: ISO}`,
   Window = `{pct: number 0..1000 | null, resets_at: Unix seconds | null, status: string(<=32) | null}`.
-- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing.
-  Returns the stored row (DeviceUsage).
+- One row per device (`device_usage`). Latest wins: an `observed_at` older than the stored one changes nothing. An `observed_at` later than the hub's now is stored as the hub's now
+  (still 200), so a PC whose clock runs ahead cannot freeze its row. Returns the stored row (DeviceUsage).
 
 `GET /usage/windows?lane=` (device, person). `[{device_id, device_name, lane, windows, source, observed_at, updated_at}]`.
 
@@ -937,13 +949,17 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
     and `device_id` and `lane` from the caller.
 - `UNIQUE(device_id, run_key)`: the start post and the end post are one row. A later post fills in the fields it
   carries and never clears one, so a retried start post cannot reopen an ended run. Returns the run (AgentRun).
-- Rows are kept 30 days (the timer prunes by `started_at`).
+- Rows are kept 30 days (the timer prunes by `started_at`). v3.79: the same hourly timer ends every open run that is
+  not running (its job finished, or its row and device heartbeat are over 10 minutes old) with `ended_at` = now and
+  `outcome: "unknown"`; a late end post still sets its own `ended_at` and `outcome`.
 
 `GET /runs?lane=&since=&running=1&agent=&limit=` (device, person). Runs, newest `started_at` first, with `device_name`,
 `job_title` and `running`. `since` filters on `started_at`; `limit` 1..500 (default 50). v3.72: `agent` keeps only
 that agent's runs (a malformed name is 422).
 - An open run (`ended_at` null) is `running` while its row or its device's last heartbeat is under 10 minutes old.
   A stale open run is not running and reads `outcome: "unknown"` (a run killed while the listener was down).
+  v3.79: an open run whose job is `done`, `failed` (cancelled too), or `dead` is not running either, whatever the
+  heartbeat; a run with no job keeps the heartbeat rule alone.
 - `running=1` returns only running runs.
 
 `GET /runs/summary?lane=&days=1|7` (device, person; days default 1). Sums for runs that **ended** in the last 1 or 7
@@ -1482,7 +1498,8 @@ for the new kind (rows, rowids and indexes kept, `commands_one_active` included)
 - **GET /admin/auditors** → `{kill_switch, auditors: [{key, enabled, cadence, targets, last_run_at, next_run_at,
   current_target, running_job_id, selftest: {state: passed|failed|null, at, details}, stats: {fix_jobs_started,
   fix_jobs_merged, cost_usd, fix_cost_usd, findings_open}}]}` ordered by key. `running_job_id`: a job with
-  `jobs.auditor` = the key whose state is not `done`, `dead` or `failed`. Stats: `fix_jobs_started` = the auditor's
+  `jobs.auditor` = the key whose state is not `done`, `dead` or `failed` (a cancel is `failed`). v3.79: `current_target`
+  is null while `running_job_id` is null, and the auditor loop clears a stored target once its auditor has no open job. Stats: `fix_jobs_started` = the auditor's
   findings with a fix job, `fix_jobs_merged` = those whose job is `done`, `cost_usd` = the sum of `usage_daily.cost_usd`
   where agent = the key (all kept days), `fix_cost_usd` = the sum of `agent_runs.cost_usd` of the fix jobs,
   `findings_open` = findings in state `open`.
@@ -1738,7 +1755,9 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **New job.** Otherwise it answers 201 `{sighting: false, job}`: a hub-lane v3 job in `qualifying` (never approved),
   AUTO drive, path `.`, `created_by` the device, idempotency key `kit-fault:<fingerprint>:<n>` (n counts the jobs filed
   for that fingerprint), a `job.created` event, and a prompt holding the lane, device, source job, fingerprint, the
-  evidence and the fix wanted. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
+  evidence and the fix wanted. The evidence and `fix_wanted` sit in `<<<data:evidence:<nonce>>>` and
+  `<<<data:fix_wanted:<nonce>>>` blocks closed by `<<<end:<nonce>>>` (a random nonce per block; `<<<data:` and `<<<end:` inside
+  the text become `< < <data:` and `< < <end:`), and newlines in `title` become spaces. The Qualifier and the owner's approval follow as for any job. Two reports of a new fault
   at the same instant: one files, the other is 409 `bad_state` (retry: it becomes a sighting).
 - **Storage.** Migration 0033 adds `kit_faults` (id, fingerprint, job_id, device_id, lane, source_job_id, sighting 0/1,
   created_at), one row per report that passed the checks, indexed on (fingerprint) and (device_id, created_at). POST
@@ -2197,12 +2216,274 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   `pcagents` 288 a day, at most 3 rows. About 12k rows a day; `budget/d1-budget.json` lists them.
 - **Client** 0.31.0: `listPcAgents`, `putPcAgent`, `pcAgentHistory`, `revertPcAgent`, `runPcAgent`, and `HubError.field`.
 
-## Contract v3.76: project labels
+## Contract v3.75: Canvas sign-in from the site
+
+The owner starts `ops-pc canvas login <label>` on an ops-pc device from the planner's Connections pane. The request
+uses the v3.73 run request queue; the PC opens its headed Chrome sign-in window, the owner signs in there by hand and
+the PC saves the session as before.
+
+- **No secrets.** The hub, the planner and every request, result and log carry only the label and `{ok, note}` (note
+  plain status text, at most 200 characters). Cookies, passwords, the session file and email addresses never leave
+  the PC.
+- **Requests.** `pc_agent_run_requests` gains `action` (`run` default, or `login`) and `label` (null for a run). Every
+  read of a request returns both. A login uses agent `canvas`, so it shares the one active (pending or claimed)
+  request per (device, canvas) with run now.
+- **Owner (person; a device gets 403).** `POST /pc-agents/:device/canvas/login` `{label}` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`, the ops-pc `validLabel`;
+  else 422 with `field: "label"`) makes a pending login request and answers it. A second press while a login for the
+  same label is active answers that request. An active run, or a login for another label, is 409 `{error: "busy",
+  detail, id, action, label}` naming the active request. 404 when canvas is not seeded on the device. `GET
+  /pc-agents/requests/:id` answers one request with `result` parsed (`{ok, note}` or null), 404 when unknown.
+- **Device.** `GET /d/v1/pc-agents/sync?login=1` also claims pending login requests; without `?login=1` they are
+  never claimed, so an ops-pc before v3.75 never runs one as a timer run. The PC posts the outcome to the v3.73 `POST
+  /d/v1/pc-agents/runs/:id/result` `{ok, note}` (unchanged).
+- **States.** pending (waiting for the PC's next sync, at most a minute), claimed (the PC started the sign-in window,
+  or is about to answer that it cannot), done with `{ok: true, note: "signed in"}` or `{ok: false, note}` (no display,
+  a window already open, closed without a session, nobody signed in within 10 minutes). After a sign-in the PC also
+  sends its connections report, so the `canvas:<label>` row updates.
+- **Sweep.** The five-minute loop `pcagents` sets a login pending over 10 minutes to done with `{ok: false, note:
+  "timed out: the PC did not pick it up; update ops-qol-agents or run the manual step"}`, and one claimed over 20
+  minutes with `{ok: false, note: "timed out: nobody finished the sign-in"}`. Run requests keep the v3.73 timeouts.
+- **Order.** Hub first, then ops-qol-agents, then the planner. A hub before v3.75 answers 404 to the new routes and the
+  planner shows the manual step (the connection's `fix`).
+- **D1 reads per day.** `POST /pc-agents/:device/canvas/login` a few a day, at most 4 rows; `GET
+  /pc-agents/requests/:id` polled every 5 s by the planner only while its own sign-in is pending or claimed and the tab
+  is visible (at most about 240 per sign-in), 1 row. `budget/d1-budget.json` lists them.
+- **Client** 0.33.0: `canvasLogin(device, label)`, `pcAgentRequest(id)`, and `action`, `label` on `PcAgentRunRequest`.
+
+## Contract v3.76: project consoles and workspaces
+
+- **What.** A project console is a console terminal tied to one project (`consoles.project_id`, at most one per
+  project): a chat with a project-scoped Claude (opsctl's `project-console` agent) on the project's page. It reuses
+  the lane console's turns, claim, finish, archives and owner messages unchanged. v3.74 and v3.75 are taken by the
+  project jobs' `section_key` and by Canvas sign-in from the site.
+- **Owner routes (person).** `GET /projects/:id/console` answers the console view (`Console` plus `project_id`), 404
+  `no_console` before it is opened (404 `not_found` for an unknown project). `POST /projects/:id/console` `{}` opens it
+  on the lane's next terminal number (above every terminal, closed ones too), named the project's title cut to 40
+  characters: 201 when new, 200 with the open one. The person console routes `/consoles/:lane/{messages,stop,reset,
+  archives}?terminal=n` serve it unchanged. Lane terminal reads and the 3-terminal cap (`GET, POST
+  /consoles/:lane/terminals`) leave project consoles out; `POST /consoles/:lane/terminals/:n/close` on one is 409
+  `project_console`. Every view of a console carries `project_id` (null on lane terminals).
+- **Pending and claim.** `GET /console/pending` `terminals[]` entries carry `project_id`; `POST /console/claim`
+  answers `project_id` and `project_title` too (null on lane terminals). A project console is listed only while
+  it is busy (an owner message waiting or a turn held), so an idle one costs no rows. It never gets event messages or
+  event turns: hub events stay on terminal 1.
+- **Scoped turns.** A turn on a project console acts as `console:<lane>` (the owner's go, as on the lane console) on
+  its own project only. Every `/console/jobs/:id/...` route (and its questions) on a job of another project, or of no
+  project, is 403 `wrong_project`; so are `/console/projects/:id/schedules...` on another project, `POST
+  /console/projects` and `POST /admin/auditors/:a/test`. `GET /console/jobs` and `GET /console/projects` list only its
+  project's jobs and its project. `POST
+  /console/jobs` in such a turn stores `project_id` and `project_role` `change`. `GET /console/project` answers the
+  turn's project as `GET /projects/:id` does, with its last 50 `changes` and its `schedules`;
+  `POST /console/project/changes` `{text}` (at most 4000) logs a `note` by `console:<lane>` (201, the project). A lane
+  terminal's turn gets 409 `not_project_console` on both.
+- **Workspaces.** `POST /projects` and `POST /console/projects` take `kind`: `coding` (default) or `workspace`. A
+  workspace has `repos` `[]` (any repo is 422), is `active` at once with no planning job, logs `scope` "workspace
+  created", and opens its console in the same batch. `GET /projects` and `GET /projects/:id` carry `kind`. `POST
+  /projects/:id/jobs` on a workspace with `repo` or `related_repos` is 422 and stores `project_role` `change`; so is a
+  repo on `POST /console/jobs` in a workspace's console turn, and `POST /queue/:id/qualify` with `repo` or
+  `related_repos` on a workspace job (422 "a workspace job has no repo"). `POST /jobs/:id/approve` refuses a workspace
+  job with a repo or another agent (409 `bad_state`) and skips 409 `no_repo` only for a
+  job of a workspace whose agent is local-builder, and the `stage: approved` claim hands such a job out; every other
+  job without a repo is still 409 `no_repo` and never claimed. The projects loop does not auto-approve it. Hub-lane
+  rules hold: a coding project's repos still pass `hub_repos`.
+- **Order.** Hub first (migration 0050), then opsctl (the `project-console` agent) and the site. Both treat a 404 on
+  the new routes as "no project console". An older listener runs a busy project console's turns as a lane terminal;
+  the hub still scopes them to the project.
+- **D1 reads per day.** `GET /d/v1/console/pending` reads no row for an idle project console and one per busy one
+  (fast polls around a few project turns a day: about 600 rows). `GET /v1/projects/:id/console` one row per project
+  page open (about 50 a day). The console pane polls are the lane console's (one pane is visible at a time).
+  `budget/d1-budget.json` lists them.
+- **Client** 0.34.0: `getProjectConsole`, `openProjectConsole`, `ProjectInput.kind`, `Project.kind`,
+  `ProjectSummary.kind`, `Console.project_id`, and on a console turn `project()` and `projectNote(text)`.
+
+## Contract v3.77: the AUTO project done gate
+
+- **Projects loop.** An active AUTO project whose sections are all done or skipped no longer goes `done`. The first
+  loop that sees it sets `verify_requested_at` and logs one `scope` change by `service:hub`: "all sections finished;
+  waiting for the manager's final verification". The project stays `active` until the finish route. A PLAN project
+  still goes `done` as before.
+- **POST /projects/:id/finish** `{proof}` (device or person; `proof` 1 to 4000 characters). Sets `state='done'` and
+  `verified_at`, logs a `scope` change `manager: verified: <proof>`, and answers the project. 409 `not_ready` unless the
+  project is `active` and AUTO, has sections, every section is done or skipped, and no non-plan job of the project is
+  open (state other than done, failed or dead). It does not need `verify_requested_at`.
+- **Fields.** `verify_requested_at` and `verified_at` (ISO time or null) on GET /projects/:id and on GET /projects
+  rows. Migration 0051.
+- **GET /projects/:id `jobs[]`** also carry `auto_retries` (the v3.48 count of the hub's retries of a dead AUTO job;
+  0 for others), so the controller keys a new death of the same job apart.
+- **Order.** Hub before devices. A device on an older hub gets 404 from finish (opsctl exits 1 with the hub error),
+  and an older hub never sets `verify_requested_at`, so the controller's manager never starts a verify run there. An
+  AUTO project already active with every section finished when this ships is held at its next loop run and goes
+  through the verify run once.
+- **D1 reads per day.** The loop reads one more column of the rows it already reads. The finish route succeeds once per AUTO
+  project and opsctl refuses it on a red verify: budgeted at 2 runs a day, `max_rows_read` 90 (measured 70 rows on a
+  3-section project with 4 jobs, mostly `full()`'s reply), about 180 rows a day. Its guard's subqueries are indexed
+  searches for the one project (jobs by primary key, `jobs_project`), allowed as `correlated:jobs`.
+- **Client 0.35.0.** `finishProject(id, proof)`; `Project` and `ProjectSummary` gain optional `verify_requested_at`
+  and `verified_at`.
+## Contract v3.78: job proofs
+
+A proof is a Builder's machine-checkable evidence for one handoff step: the command it ran, its exit code, the output
+tail, the commit sha and a link. opsctl (`opsctl job proof run|add|list|check`) records them and holds the merge and
+`done` until every step has one at the PR head; the hub only stores capped records and checks their shape.
+
+- **Record.** `{id, job_id, step, kind, repo, sha, command, exit_code, excerpt, link, actor, created_at}`. `step` is
+  `1`..`999` (a handoff step), `done:1`..`done:999` (a Done-when item in order), `simplicity` or `qa` (QA Kevin's or
+  the verifier's re-runs). `kind` is one of `test-red`, `test-green`, `lint`, `typecheck`, `ci`, `commit`,
+  `screenshot`, `command`, `file`, `simplicity`, `rerun`. `repo` is `owner/name` or null, `sha` a full commit sha or
+  null (local work), `exit_code` an integer (-255 and up) or null, `link` an http(s) URL or an absolute path of at
+  most 500 characters or null. `actor` is the caller's actor.
+- **Caps.** `command` is cut to its first 500 characters and `excerpt` to its last 2000 (the output tail). A job takes
+  at most 300 proofs: the 301st is 409 `proof_cap`. Proofs carry no bytes: screenshots and files are links or paths.
+  opsctl redacts secrets from the command and excerpt before it posts; it never sends an environment dump.
+- **POST /jobs/:id/proofs** (a device of the job's lane, not the console; a person or another lane's device gets 403)
+  while the job is `building` or `review` (else 409 `bad_state`). Unknown fields, a bad step, kind, sha, repo or link
+  are 422 `bad_body`. Answers 201 with the record and moves the job's `last_activity_at`, so the planner refetches.
+- **GET /jobs/:id/proofs** (devices of the job's lane and the person) answers `{proofs: [...]}` oldest first, at
+  most 300. 404 for an unknown job.
+- **Lifetime.** Proofs live as long as their job (`ON DELETE CASCADE`).
+- **Order.** Hub first, then opsctl, then the planner. opsctl treats a 404 on GET /jobs/:id/proofs as "hub too old"
+  and holds the merge; it never passes silently.
+- **D1 reads per day.** POST: the job head and the job's `proof_count` (a counter on the job row, not in the job
+  shape; the cap reads it instead of counting proofs), at most 10 rows with auth; about 30 a job, 50 jobs a day. GET: at most 301 rows through `job_proofs_job`, from `opsctl job qa-request`, `done`,
+  the listener's merge path (at most hourly per held job) and the planner's job page (on open and when
+  `last_activity_at` changes, never while the tab is hidden): about 45k rows a day typically, 450k at worst.
+  `budget/d1-budget.json` lists them; its `ci_headroom` goes from 0.63 to 0.73 for them.
+- **Client** 0.36.0: `addJobProof(id, proof)`, `jobProofs(id)` and the `JobProof`, `JobProofInput` types.
+
+## Contract v3.79: running only while the run is open
+
+The owner saw agent-improver "running" for days with every agent-improver job done or cancelled. An `agent_runs` row
+that never got its end post stayed open, and its device kept heartbeating, so GET /runs called it running.
+
+- **GET /runs.** `running` also needs the run's job (when it has one) to be in a state other than `done`, `failed` or
+  `dead`. Cancelled jobs are stored `failed`, so they are covered. Such a run reads `running: false, outcome:
+  "unknown"`, and `running=1` leaves it out. Runs with no job keep the heartbeat rule alone.
+- **Prune.** The hourly `runs` timer ends every open run that is not running with `ended_at` = now and `outcome:
+  "unknown"`. A late end post still wins (`ended_at` and `outcome` are filled from the post).
+- **GET /admin/auditors.** `current_target` is null while `running_job_id` is null. The auditor loop sets a stored
+  `current_target` to NULL once its auditor has no open job.
+- **Shape.** No field added or removed; no client change. A planner that reads `running` and `current_target` needs no
+  change, but the Auditors card no longer shows a target without an open run.
+- **D1 reads per day.** GET /runs: none extra (the job is already joined). Prune: the open runs through
+  `agent_runs_lane_ended`, one jobs primary-key lookup and one `heartbeats_device_at` search each, 24 runs a day. Auditor
+  loop: the 5 auditor rows plus one `jobs_auditor` probe per auditor with a target set, 288 runs a day (about +1440 rows).
+
+## Contract v3.80: concierge messages
+
+- **POST /consoles/:lane/messages** `{text, via?}` (person). `via` is optional and only takes `"concierge"`; any other
+  value is 422 `bad_body`. The owner message body is stored as `{text, via: "concierge"}`, and as `{text}` when `via`
+  is absent, exactly as before. No migration: `body` is JSON.
+- **Reads.** GET /consoles/:lane/messages and the device claim (POST /console/claim) return the body unchanged, so a
+  console turn sees which owner messages came through the planner's Concierge and answers those in a short spoken
+  style. It stays an owner message (an instruction); `via` changes only the reply style.
+- **Order.** Hub before planner. An older hub answers 422 to a body with `via`; a device on an older controller
+  ignores the field.
+- **D1 reads per day.** None added: the same insert, one more key in its JSON.
+- **Client 0.37.0.** `postConsoleMessage(lane, text, terminal?, opts?: {via?: "concierge"})`.
+
+## Contract v3.81: task urls are http(s) only (2026-12-20)
+
+- **POST /tasks/upsert.** `url` stays optional, nullable and at most 2000 characters, and must now parse as an absolute
+  URL with scheme `http:` or `https:`. Anything else is 422 `bad_body` and no task row is written, so a `javascript:`
+  or `data:` link taken from source text never reaches a client that renders it as a link.
+- **Shape.** No field added or removed; rows already stored are unchanged; no client change.
+- **D1 reads per day.** None added: the check runs before any query.
+## Contract v3.82: proof-first for every agent
+
+Every agent that judges or changes work backs its verdict, finding, answer or fix with a small claim proof. opsctl
+parses and checks it (`opsctl/proof.py`); the hub stores it and refuses a finding without one.
+
+- **Claim proof.** A JSON list of 1 to 10 items, at most 4000 characters: `{kind: "cmd", command, exit, excerpt?}`,
+  `{kind: "ref", ref: "path:line[-line]", excerpt?}`, `{kind: "metric", name, before, after?}` or `{kind: "link",
+  url}`. opsctl cuts each excerpt to its last 600 characters and redacts secrets before it posts.
+- **POST /admin/findings** takes `proof` (required). Missing or null is 422 `proof_required`, over 4000 characters as
+  JSON 422 `proof_too_large`, any other shape (not a list, 0 or over 10 items, an item kind outside cmd, ref, metric,
+  link, an item without its kind's fields as typed above) 422 `bad_body`. The finding and GET /admin/findings carry `proof` parsed; a row stored before v3.82 has `proof:
+  null` and reads as unproven. Old rows are never refused or deleted. Filing an open unproven finding's fingerprint
+  again stores the new proof on it (200); an open finding that has a proof keeps it.
+- The after-fix check's `revert` finding carries a proof: a `metric` item (baseline before, measured value after) and
+  a `link` to the fix PR when it has one.
+- **POST /admin/findings/:id/fix** for a finding whose `proof` is null is 409 `finding_unproven` (nothing written). A
+  `dry_run` for an unknown finding id is unchanged.
+- **Job proofs** (v3.78) also take kind `qa`, `review`, `answer` or `fix`, with step `qa`, `review`, `fix` or
+  `answer:<question id>`; their `excerpt` holds the claim proof's items as JSON and is cut at 4000 characters (the
+  other kinds keep 2000). An `answer` proof is also taken while the job is `needs_answers` (a Qualifier question);
+  every other kind still needs `building` or `review`. opsctl stores one when QA Kevin records a verdict, a Builder records the critical gate,
+  BigBossSteven answers with a claim, or Devops pushes a fix; `qa.check` and `gate.check` hold a verdict that has no
+  record at its sha. The `qa: ...` and `gate: ...` progress entries are unchanged.
+- **Order.** Hub first, then opsctl in the same release: an opsctl before v3.82 gets 422 `proof_required` on POST
+  /admin/findings until it updates. Then the planner.
+- **D1 reads per day.** POST /admin/findings and the fix route read one more column of the row they already read; no
+  new loop, poll or query. Each verdict, answer or fix writes one more proof row (a few a day). opsctl reads the job's
+  proofs once more per `opsctl job qa` PASS (at most 301 rows, a few a day).
+- **Client 0.38.0.** `ClaimProofItem`, `ClaimProofKind`; `FindingInput.proof` (required); `Finding.proof`; the
+  `JobProofKind` union gains the claim kinds.
+
+## Contract v3.83: claim one agent's jobs
+
+`POST /d/v1/queue/claim` takes an optional `agent`: one of the known agent names (`GET /agents`); anything else,
+including a non-string, is 422 `bad_body`. With it the claim takes the oldest job of the stage whose `agent` is that
+name, in the same atomic statement; without it the claim is unchanged. opsctl sends `{stage: "approved", agent:
+"local-builder"}` while its repo build slots are full, so a local-builder (no repo, no worktree) still starts. A hub
+before v3.83 ignores the field and returns the oldest job, which opsctl then holds as before.
+
+- **Order.** Hub first, then opsctl.
+- **D1 reads per day.** No new loop or query: at most one more claim per listener tick (60 s), and only while a PC's
+  build slots are full and an approved local-builder is in the job list it already read.
+- **Client 0.39.0.** `claim({stage, exclude_projects?, agent?})`.
+
+## Contract v3.84: an idempotent create stays in its project
+
+The create route (`POST /jobs`, `POST /console/jobs`) inserts with `ON CONFLICT (idempotency_key) DO NOTHING` and
+returns the row that holds the key. When that row was not made by this call and its `project_id` differs from the
+caller's project (a project console turn's project, else none), the answer is 409 `idempotency_conflict` and nothing
+changes. Before, a project console's create whose key matched an earlier lane job got that unlinked job back as if it
+were new. The body still has no `project_id` or `project_role` (422 `bad_body`): the link comes only from the turn.
+
+- **Order.** Either first: opsctl's own project-link check (`opsctl console create` exits 1 "project link missing")
+  works against older hubs, and its project console keys (`console-<lane>-p<id8>-<digest>`) no longer match lane keys.
+- **D1 reads per day.** None more: the check reuses the row the create already selects.
+
+## Contract v3.85: a device clears a stale HELPMEE
+
+`POST /jobs/:id/flags/helpmee/clear` by a device of the job's lane clears the active `helpmee` flag only when the job
+moved on after it was set: a `job.*` event newer than the flag's `flag.set` event records a state other than the
+job's state at its last `job.*` event before that `flag.set` (claim, review, approve, retry, done and the like; a
+report or progress that keeps the state does not count). The clear writes `flag.cleared` as before. A live HELPMEE (no
+state change since it was set) is 403 `forbidden` as before and stays active; so is a device clear with no active
+helpmee. A person clears every kind as before.
+
+- **Why.** A HELPMEE such as "Job approved but its lease was lost" outlived the case: the job was later claimed and
+  went to review, and the stale flag kept the listener from starting QA Kevin and silenced the watchdog.
+- **Order.** Hub first. Until then opsctl's clear gets 403, which it logs once as "not stale" and does not retry.
+- **D1 reads per day.** Only on a device's helpmee clear (about 0 to 5 a day): the job's events since the flag.
+
+## Contract v3.86: claim around full repos
+
+`POST /d/v1/queue/claim` takes an optional `exclude_repos`: 0 to 60 `owner/name` (10 builds of 6 repos at most) (see `repoName`); anything else is
+422 `bad_body`. The claim then takes the oldest job of the stage whose repo and related repos are none of them
+(compared case-insensitively), in the same atomic statement; without it, or with an empty list, the claim is
+unchanged. opsctl sends it on an approved claim only while its held queue is full, a build slot is free and a repo
+is at its `max_builds_per_repo`: those repos and the repos of its held jobs (more than 60: it stops claiming). Before, the hub returned
+the oldest approved job even when it was on such a repo: the PC held it, its held queue filled up, claims stopped, and
+a newer job on a repo with room waited for hours with a build slot free (kit fault
+`listener-approved-job-lease-lost-unclaimed`). A hub before v3.86 ignores the field and behaves as before.
+
+- **Order.** Hub first, then opsctl.
+- **D1 reads per day.** No new loop or query. With the filter the claim walks past the skipped approved jobs, so it
+  reads more rows in the case it exists for: measured 95 rows with 60 repos excluded and the lane's whole approved
+  backlog (20) on them, against 14 without a match (the filter is evaluated before the per-repo branch check, which
+  would read 8485 on the budget seed). opsctl sends it only while a listed approved job is on a repo it does not skip,
+  so it is no per-poll claim. Budget entry `POST /d/v1/queue/claim`: 300 claims a day x 99 rows, about 30k rows a
+  day. A `related_repos` value that is not JSON counts as none (it cannot fail the claim).
+- **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
+
+## Contract v3.87: project labels
 
 - **What.** A project carries `label`, the owner's own tag (`ongoing`, `paused`, `done`, `archived`, or a short custom
   label), separate from the system `state`. Labels never change what a state allows, and any state or project kind
   may carry one.
-- **Store.** Migration 0050 adds the nullable column `projects.label` (NULL = no label).
+- **Store.** Migration 0054 adds the nullable column `projects.label` (NULL = no label).
 - **Read.** `GET /projects` rows and `GET /projects/:id` carry `label` (string or null). No server-side label filter:
   the site filters the list it already loads.
 - **Write (person; a device gets 403).** `PATCH /projects/:id` `{label: string | null}`, only that key. The label is
@@ -2213,4 +2494,4 @@ This re-lands the hub side of the closed ops-hub#135 and #139 (its version numbe
   reads it as no label).
 - **D1 reads per day.** No new read path: the label rides on the existing `GET /projects` read. One write per owner
   label change (a few a day).
-- **Client** 0.34.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.
+- **Client** 0.41.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.

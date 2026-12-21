@@ -35,6 +35,19 @@ describe("auditor scheduler (v3.42)", () => {
       .toEqual({ last_run_at: new Date(T).toISOString(), next_run_at: new Date(T + 7 * 86_400_000).toISOString() });
   });
 
+  it("AC-3b clears a stored current_target once the auditor has no open job, and keeps it while one is open", async () => {
+    const job = (id: string, state: string, note: string | null = null) => db.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, note, created_at, updated_at, flow, auditor)
+      VALUES (?1, 'hub', 'milosanokklis-debug/ops-controller', '.', 't', 'p', ?1, ?2, ?3, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z', 'v3', ?4)`).bind(id, state, note, id.split(":")[0]).run();
+    await job("agent-improver:done", "done");
+    await job("agent-improver:cancelled", "failed", "cancelled by owner");
+    await job("hub-audit:open", "building");
+    await db.prepare("UPDATE improvement_agents SET current_target = 'x' WHERE key IN ('agent-improver', 'hub-audit')").run();
+    await auditorsLoop(db, T);
+    const { results } = await db.prepare("SELECT key, current_target FROM improvement_agents WHERE key IN ('agent-improver', 'hub-audit') ORDER BY key").all();
+    expect(results).toEqual([{ key: "agent-improver", current_target: null }, { key: "hub-audit", current_target: "x" }]);
+    await db.prepare("UPDATE improvement_agents SET current_target = NULL").run();
+  });
+
   it("keeps scheduling the other auditors when one cannot open its job, and logs it", async () => {
     const saved = AUDIT_REPOS["agent-audit"];
     AUDIT_REPOS["agent-audit"] = ["someone/not-a-hub-repo"];
@@ -69,6 +82,7 @@ describe("auditor scheduler (v3.42)", () => {
       .toEqual({ repo: "milosanokklis-debug/ops-controller", related_repos: "[]", agent: "agent-improver" });
     const r = await personCall("POST", "/admin/findings", {
       auditor: "agent-improver", target: "agents/ops-builder.md", kind: "enhance", fingerprint: "agent-improver:ops-builder:enhance", summary: "add a recency rule",
+      proof: [{ kind: "ref", ref: "agents/ops-builder.md:40-44", excerpt: "no recency rule" }],
     });
     expect(r.status).toBe(201);
     expect(await r.json()).toMatchObject({ auditor: "agent-improver", kind: "enhance" });

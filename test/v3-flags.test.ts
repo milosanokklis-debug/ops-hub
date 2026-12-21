@@ -161,6 +161,46 @@ describe("v3 question audiences and flags", () => {
     expect(active(re, "stalled")).toHaveLength(1);
   });
 
+  it("stale HELPMEE (a): a device clears a helpmee that a later state change made stale", async () => {
+    const d = await makeDevice("work");
+    const j = (await (await personCall("POST", "/jobs", body())).json()) as Job;
+    await personCall("POST", `/jobs/${j.id}/submit`);
+    await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" });
+    await post(d, j.id, "qualify", QUALIFY);
+    await personCall("POST", `/jobs/${j.id}/approve`, {});
+    expect((await deviceCall(d, "POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason: "Job approved but its lease was lost" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).status).toBe(200);
+    expect((await post(d, j.id, "report", { note: "PR open", state: "review" })).status).toBe(200);
+    const r = await deviceCall(d, "POST", `/jobs/${j.id}/flags/helpmee/clear`);
+    expect(r.status).toBe(200);
+    const f = ((await r.json()) as Job).flags.find((x) => x.kind === "helpmee")!;
+    expect(f.cleared_at).not.toBeNull();
+    expect(f.cleared_by).toBe(`device:${d.id}`);
+    expect(await eventCount("flag.cleared", f.id)).toBe(1);
+  });
+
+  it("stale HELPMEE (b): a helpmee set after the last state change stays; a device clear is 403", async () => {
+    const d = await makeDevice("work");
+    const b = await building(d);
+    expect((await post(d, b.id, "report", { note: "PR open", state: "review" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", `/jobs/${b.id}/flags`, { kind: "helpmee", reason: "Need the owner" })).status).toBe(200);
+    // A report that keeps the state is not a state change.
+    expect((await post(d, b.id, "report", { note: "still waiting", state: "review" })).status).toBe(200);
+    expect((await post(d, b.id, "progress", { text: "waiting for the owner" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", `/jobs/${b.id}/flags/helpmee/clear`)).status).toBe(403);
+    const j = (await (await personCall("GET", `/jobs/${b.id}`)).json()) as Job;
+    expect(active(j, "helpmee")).toHaveLength(1);
+  });
+
+  it("stale HELPMEE (c): a person clears a live helpmee as before", async () => {
+    const d = await makeDevice("work");
+    const b = await building(d);
+    await deviceCall(d, "POST", `/jobs/${b.id}/flags`, { kind: "helpmee", reason: "Need the owner" });
+    const r = await personCall("POST", `/jobs/${b.id}/flags/helpmee/clear`);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as Job).flags.find((f) => f.kind === "helpmee")?.cleared_by).toBe(OWNER);
+  });
+
   it("AC-4.6 another lane's device gets 403; unknown kinds are 422", async () => {
     const personal = await makeDevice("personal");
     const work = await makeDevice("work");

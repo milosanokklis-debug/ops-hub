@@ -6,7 +6,7 @@ import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
 import { consoleTurn } from "./console-helpers";
-import { makeDevice, personReq, deviceReq, type TestDevice } from "./helpers";
+import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
 interface Budget { daily_limit: number; ci_headroom: number; seed: Parameters<typeof seedBudgetDb>[2]; entries: Entry[] }
@@ -91,6 +91,30 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
+/** v3.77: an AUTO work project at the done gate (a plan job, three sections with done jobs), seeded uncounted just
+ * before its finish request; its entry comes last so no earlier entry reads it. */
+async function seedAutoProject(id: string): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at)
+      VALUES (?1, 'work', 'Auto', 'p', 'auto', 'active', '["o/repo1"]', ?1, 'seed', ?2, ?2, ?2)`).bind(id, at),
+    ...[1, 2, 3, 4].map((i) => env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff, project_id, project_role)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Auto', 'p', ?1, 'done', ?2, ?2, 'v3', '# handoff', ?3, ?4)`).bind(`${id}-${i}`, at, id, i === 4 ? "plan" : "section")),
+    ...[1, 2, 3].map((i) => env.DB.prepare(`INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, tries, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, 'S', 's', 'o/repo1', ?5, 1, ?6, ?6)`).bind(`${id}-s${i}`, id, `s${i}`, i, `${id}-${i}`, at)),
+  ]);
+}
+
+/** v3.86: the claim's worst case, every approved job of the lane on an excluded repo (20, a full day's backlog),
+ * seeded uncounted just before its request; its entry comes just before the finish entry so no earlier entry reads it. */
+async function seedApprovedBacklog(): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch(Array.from({ length: 20 }, (_, i) => env.DB.prepare(
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff, agent, tier, mode, branch)
+     VALUES (?1, 'work', ?2, '.', 'Backlog', 'p', ?1, 'approved', ?3, ?3, 'v3', '# handoff', 'ops-builder', 'opus', 'light', ?1)`,
+  ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -104,8 +128,24 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/v1/projects/{id}/console") {
+    const r = await personCall("POST", "/projects", { lane: "work", title: "Budget", proposal: "p", repos: [], idempotency_key: `budget-${crypto.randomUUID()}` });
+    const id = ((await r.json()) as { id: string }).id;
+    await personCall("POST", `/projects/${id}/console`, {});
+    return personReq(method, `/projects/${id}/console`);
+  }
+  if (path === "/d/v1/queue/claim") {
+    await seedApprovedBacklog();
+    return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
+  }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
+  if (path.endsWith("/finish")) {
+    await seedAutoProject(path.split("/")[4]);
+    return deviceReq(work, method, path.slice(5), { proof: "PRs merged, CI green, criteria met" });
+  }
+  if (path.endsWith("/proofs") && method === "POST") return deviceReq(work, method, path.slice(5), { step: "1", kind: "lint", exit_code: 0 });
+  if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
   return personReq(method, path.slice(3).replace("{since}", at(7 * 86_400_000)).replace("{recent}", at(600_000)));
@@ -116,6 +156,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     await seedBudgetDb(env.DB, NOW, b.seed);
     work = await makeDevice("work");
     hub = await makeDevice("hub");
+  });
+
+  it("v3.77: the manager's POST /projects/:id/finish has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
   });
 
   it("every tick loop has a budget entry", () => {

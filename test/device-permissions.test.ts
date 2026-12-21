@@ -235,7 +235,7 @@ describe("device approve and reject of its own personal jobs (device_self_approv
     const a = (await r.json()) as Job;
     expect(a.state).toBe("approved");
     expect(a.decision_note).toBe("Go.");
-    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `approved by device:${d.id} (setting device_self_approve)` });
+    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${d.id}`, text: `approved by device:${d.id} (setting device_self_approve): Go.` });
     expect(await lastEvent(j.id)).toEqual({ type: "job.approved", actor: `device:${d.id}` });
     // Not awaiting approval any more: 409, no second audit row.
     expect((await approve(d, j.id)).status).toBe(409);
@@ -331,7 +331,7 @@ describe("per-lane permission switches (v3.13)", () => {
     expect(r.status).toBe(200);
     const a = (await r.json()) as Job;
     expect(a.state).toBe("approved");
-    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${w.id}`, text: `approved by device:${w.id} (setting device_self_approve_work)` });
+    expect(a.progress.at(-1)).toMatchObject({ actor: `device:${w.id}`, text: `approved by device:${w.id} (setting device_self_approve_work): Go.` });
     await drain();
     const p = await makeDevice("personal");
     const pj = await awaiting(p, p);

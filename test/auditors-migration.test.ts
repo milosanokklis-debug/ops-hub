@@ -42,7 +42,7 @@ describe("migration 0027 (auditors)", () => {
 
     expect(await cols("jobs")).toContain("auditor");
     expect(await cols("findings")).toEqual(["id", "auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline", "state", "fix_job_id",
-      "revert_of", "after_fix", "after_fix_value", "after_fix_note", "after_fix_at", "created_by", "created_at", "updated_at"]);
+      "revert_of", "after_fix", "after_fix_value", "after_fix_note", "after_fix_at", "created_by", "created_at", "updated_at", "proof"]);
     expect(await indexes("findings")).toEqual(expect.arrayContaining(["findings_fingerprint", "findings_target", "findings_fix_job"]));
     expect(await cols("finding_notes")).toEqual(["id", "finding_id", "text", "actor", "created_at"]);
     expect(await cols("target_notes")).toEqual(["id", "auditor", "target", "text", "actor", "created_at"]);

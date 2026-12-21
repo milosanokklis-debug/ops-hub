@@ -62,15 +62,18 @@ async function putSchedule(c: Ctx): Promise<Response> {
   await db.batch([
     db.prepare("DELETE FROM blocks WHERE start_at >= ? AND start_at < ? AND id NOT IN (SELECT value FROM json_each(?))").bind(from, to, JSON.stringify([...seen])),
     // A kept block keeps checked_at, so a re-sync never repeats its progress check.
-    ...blocks.map((x) =>
-      db.prepare(
-        `INSERT INTO blocks (id, start_at, end_at, title, task_ids, job_id, lane) VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, title = excluded.title,
-           task_ids = excluded.task_ids, job_id = excluded.job_id, lane = excluded.lane`,
-      ).bind(x.id, x.start, x.end, x.title, JSON.stringify(x.taskIds), x.jobId, x.jobId ? "work" : "personal"),
-    ),
+    db.prepare(
+      `INSERT INTO blocks (id, start_at, end_at, title, task_ids, job_id, lane)
+       SELECT json_extract(value, '$.id'), json_extract(value, '$.start'), json_extract(value, '$.end'), json_extract(value, '$.title'),
+         json_extract(value, '$.task_ids'), json_extract(value, '$.job_id'), CASE WHEN json_extract(value, '$.job_id') IS NULL THEN 'personal' ELSE 'work' END
+       FROM json_each(?) WHERE true
+       ON CONFLICT (id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, title = excluded.title,
+         task_ids = excluded.task_ids, job_id = excluded.job_id, lane = excluded.lane`,
+    ).bind(JSON.stringify(blocks.map((x) => ({ id: x.id, start: x.start, end: x.end, title: x.title, task_ids: JSON.stringify(x.taskIds), job_id: x.jobId })))),
     db.prepare("DELETE FROM calendar_events WHERE start_at >= ? AND start_at < ?").bind(from, to),
-    ...events.map((e) => db.prepare("INSERT INTO calendar_events (start_at, end_at, title) VALUES (?, ?, ?)").bind(e.start, e.end, e.title)),
+    db.prepare(
+      "INSERT INTO calendar_events (start_at, end_at, title) SELECT json_extract(value, '$.start'), json_extract(value, '$.end'), json_extract(value, '$.title') FROM json_each(?)",
+    ).bind(JSON.stringify(events)),
     db.prepare("INSERT INTO kv (key, value) VALUES ('schedule_synced_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(at),
     eventDirect(db, "schedule", { at, actor: c.caller.actor, type: "schedule.synced" }, { from, to, blocks: blocks.length, events: events.length }),
   ]);

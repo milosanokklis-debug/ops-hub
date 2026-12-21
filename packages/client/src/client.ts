@@ -1,7 +1,7 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  AgentsInfo, ClaimStage,
-  Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput,
+  Agent, AgentsInfo, ClaimStage,
+  Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConsoleArchive, ConsoleArchiveInput,
@@ -10,7 +10,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
-  Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
+  ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -141,6 +141,8 @@ function taskCalls(send: Send) {
     /** A job started by hand in the project (project_role change), not counted toward the usage cap. v3.68: `pm:` keys (the project manager) are capped at 3 per project in 24 h (429 `manager_limit`). */
     createProjectJob: (id: string, j: ProjectJobInput) => send<Job>("POST", `/projects/${seg(id)}/jobs`, j),
     addProjectChange: (id: string, ch: ProjectChangeInput) => send<Project>("POST", `/projects/${seg(id)}/changes`, ch),
+    /** v3.77: the manager's final verification passed; an active AUTO project goes done with its proof (409 not_ready otherwise). */
+    finishProject: (id: string, proof: string) => send<Project>("POST", `/projects/${seg(id)}/finish`, { proof }),
   };
 }
 
@@ -172,7 +174,7 @@ export function deviceClient(o: DeviceClientOptions) {
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
      */
-    claim: (q?: { stage: ClaimStage; exclude_projects?: boolean }) => send<Job | null>("POST", "/queue/claim", q),
+    claim: (q?: { stage: ClaimStage; exclude_projects?: boolean; agent?: Agent; exclude_repos?: string[] }) => send<Job | null>("POST", "/queue/claim", q),
     /** v3.65: the hub-improver audit job this device runs proposes its one hub project (key `hub-improver:<job id>`). */
     proposeProject: (id: string, p: ProposeProjectInput) => send<Project>("POST", `/queue/${seg(id)}/project`, p),
     renew: (id: string) => send<Job>("POST", `/queue/${seg(id)}/renew`),
@@ -187,6 +189,10 @@ export function deviceClient(o: DeviceClientOptions) {
     report: (id: string, r: ReportInput) => send<Job>("POST", `/queue/${seg(id)}/report`, r),
     /** v3.64: QA Kevin's final infra numbers (or BigBossSteven's task approval) on a work-lane building or review job. */
     putInfraReview: (id: string, r: InfraReviewInput) => send<Job>("PUT", `/jobs/${seg(id)}/infra-review`, r),
+    /** v3.78: records a proof on a building or review job of this device's lane; 409 `proof_cap` past 300. */
+    addJobProof: (id: string, p: JobProofInput) => send<JobProof>("POST", `/jobs/${seg(id)}/proofs`, p),
+    /** v3.78: the job's proofs, oldest first. */
+    jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
     appendJobChat: (id: string, messages: JobChatInput[]) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat`, { messages }),
@@ -244,6 +250,10 @@ export function deviceClient(o: DeviceClientOptions) {
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
+        /** v3.87, project console turns only (a lane terminal's turn is 409 not_project_console). */
+        project: () => t<ConsoleProject>("GET", "/console/project"),
+        /** v3.87: a note in the turn's project log, by console:<lane>. */
+        projectNote: (text: string) => t<Project>("POST", "/console/project/changes", { text }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
         archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
@@ -302,10 +312,17 @@ export function personClient(o: PersonClientOptions) {
       send<PcAgentVersion>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/revert`, b),
     /** v3.73: one pending run request per device and agent; a second call returns the active one. */
     runPcAgent: (device: string, agent: PcAgentName) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/${seg(agent)}/run`, {}),
+    /** v3.75: asks the PC to open the Canvas sign-in window for `label`; 409 `busy` while another Canvas request is active. */
+    canvasLogin: (device: string, label: string) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/canvas/login`, { label }),
+    pcAgentRequest: (id: string) => send<PcAgentRunRequest>("GET", `/pc-agents/requests/${seg(id)}`),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
-    /** v3.76: the owner's label (a preset or a short custom one), or null to clear it. */
+    /** v3.87: the project's console (404 no_console before it is opened). */
+    getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
+    /** v3.87: opens the project's console once; then returns the open one. */
+    openProjectConsole: (id: string) => send<Console>("POST", `/projects/${seg(id)}/console`, {}),
+    /** v3.87: the owner's label (a preset or a short custom one), or null to clear it. */
     setProjectLabel: (id: string, label: string | null) => send<Project>("PATCH", `/projects/${seg(id)}`, { label }),
     // v3.25 drive, chat and merge permission
     /** Draft to awaiting_approval only (409 later). */
@@ -316,13 +333,16 @@ export function personClient(o: PersonClientOptions) {
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
     /** v3.64: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
+    /** v3.78: the job's proofs, oldest first. */
+    jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     // v3.16 lane console (a person drives both lanes)
     // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.
     getConsole: (lane: Lane, terminal?: number) => send<Console>("GET", withQuery(`/consoles/${lane}`, { terminal })),
     /** after: read forward from a seq; before: read back in history; default the latest 200, oldest first. */
     consoleMessages: (lane: Lane, q?: ConsoleMessagesQuery) => send<ConsoleMessage[]>("GET", withQuery(`/consoles/${lane}/messages`, q as Query)),
-    postConsoleMessage: (lane: Lane, text: string, terminal?: number) =>
-      send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text }),
+    /** v3.80: `via: "concierge"` marks a message sent through the concierge (short spoken replies). */
+    postConsoleMessage: (lane: Lane, text: string, terminal?: number, opts: { via?: "concierge" } = {}) =>
+      send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text, ...opts }),
     stopConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/stop`, { terminal }), {}),
     resetConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/reset`, { terminal }), {}),
     /** v3.59: the lane's open terminals, terminal 1 first. */

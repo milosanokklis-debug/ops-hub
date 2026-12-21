@@ -35,19 +35,22 @@ export async function approve(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);
   const note = str(b.note, "note", { optional: true, max: 10_000 }) ?? null;
-  const audit = await selfDecision(c, c.params[0], "approved", null);
+  const audit = await selfDecision(c, c.params[0], "approved", note);
   // A job is approved only with an agent, a tier and a mode (a row from before they were required is fixed by migration 0012).
   const id = c.params[0];
   const db = c.env.DB;
-  const row = await db.prepare(`SELECT state, drive, repo, handoff IS NOT NULL AS stored, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`).bind(id)
-    .first<{ state: string; drive: string; repo: string; stored: number; ok: number | null }>();
+  const row = await db.prepare(
+    `SELECT state, drive, repo, agent, (SELECT kind FROM projects WHERE id = jobs.project_id) AS kind, handoff IS NOT NULL AS stored, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`,
+  ).bind(id).first<{ state: string; drive: string; repo: string; agent: string | null; kind: string | null; stored: number; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
   // v3.62: a person approves the latest stored handoff any time after the first qualify; devices and the console
   // keep awaiting_approval only, so they never approve a handoff the owner sent back.
   const from = !c.caller.deviceId && !c.caller.console && row?.stored ? APPROVE_STATES : ["awaiting_approval"];
   const open = row && from.includes(row.state);
   if (open && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
-  if (open && !row.repo) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
+  // v3.76: a workspace's local-builder job is the one job that runs without a repo.
+  if (open && !row.repo && !(row.kind === "workspace" && row.agent === "local-builder")) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
+  if (open && row.kind === "workspace" && (row.repo || row.agent !== "local-builder")) throw badState("a workspace job runs on local-builder with no repo; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again. v3.62: it ends a running Qualifier (its
   // lease goes, so its next renew is lease_lost) and closes the job's open owner questions.
   const m = meta(c, "question.closed");

@@ -153,6 +153,19 @@ export type Agent = "ops-builder" | "ui-builder" | "local-builder" | "ui-forge" 
 export interface AgentsInfo { agents: Agent[]; deprecated: Agent[] }
 export type Tier = "opus" | "sonnet";
 export type Mode = "light" | "critical";
+/** v3.78: the kinds of a job proof. */
+export type JobProofKind = "test-red" | "test-green" | "lint" | "typecheck" | "ci" | "commit" | "screenshot" | "command" | "file" | "simplicity" | "rerun" | ClaimProofKind;
+/** v3.82: a verdict's, answer's or fix's proof record; its excerpt is the JSON of its ClaimProofItem list (at most 4000 characters). */
+export type ClaimProofKind = "qa" | "review" | "answer" | "fix";
+/** v3.82: one item of a claim proof (findings, verdicts, answers, fixes). */
+export type ClaimProofItem =
+  | { kind: "cmd"; command: string; exit: number; excerpt?: string }
+  | { kind: "ref"; ref: string; excerpt?: string }
+  | { kind: "metric"; name: string; before: number; after?: number }
+  | { kind: "link"; url: string };
+/** v3.78: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa" (v3.82 also "review", "fix", "answer:<question id>"). The hub cuts command to 500 and excerpt to its last 2000 characters (4000 for a ClaimProofKind). */
+export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
+export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent }
 /** v3.43: GET /changes, the hub's change stamp. */
@@ -425,7 +438,9 @@ export type ConsoleRole = "owner" | "console" | "event" | "system";
 export type ConsoleKind = "text" | "tool" | "status" | "error" | "event";
 export type TurnKind = "owner" | "event";
 export interface Console {
-  lane: Lane; terminal: number; name: string; state: ConsoleState; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
+  lane: Lane; terminal: number; name: string; state: ConsoleState;
+  /** v3.76: the project of a project console; null on a lane terminal; absent from an older hub. */
+  project_id?: string | null; session_id: string | null; reset_at: string | null; status: string | null; last_seq: number;
   pending: { owner: boolean; events: number };
   turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
 }
@@ -436,21 +451,31 @@ export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "con
 export interface ConsoleMessagesQuery { terminal?: number; after?: number; before?: number; limit?: number }
 export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
 /** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
-export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number })[] }
-export interface ConsoleClaim { turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[] }
+/** v3.76: a busy project console (owner waiting or a turn held) is listed too, with its `project_id` (null on lane terminals). */
+export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[] }
+export interface ConsoleClaim {
+  turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[];
+  /** v3.76: the project of a project console (null on lane terminals); absent from an older hub. */
+  project_id?: string | null; project_title?: string | null;
+}
 /** A device's message for the console; `id` makes a retried batch safe (deduped within the turn). */
 export interface ConsoleMessageInput { kind: "text" | "tool" | "status" | "error"; body: Record<string, unknown>; role?: "console" | "system"; id?: string }
 export interface ConsoleAppendResult { last_seq: number; state: ConsoleState; stop: boolean }
 export interface ConsoleStateInput { session_id?: string | null; status?: string | null }
 export interface ConsoleFinishInput { outcome: "done" | "error" | "stopped"; session_id?: string | null; detail?: string | null }
 
+/** v3.76: GET /console/project: the project console turn's project, its last 50 changes and its schedules. */
+export interface ConsoleProject extends Project { schedules: Record<string, unknown>[] }
+
 // v3.27 projects
 export type ProjectState = "planning" | "active" | "paused" | "done" | "archived";
 /** Derived from the section's job at read time; never stored. */
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
 export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
-/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). */
-export interface ProjectInput { lane: Lane; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
+/** v3.76: a coding project is planned in sections; a workspace has no repos and no plan, and opens active with its console. */
+export type ProjectKind = "coding" | "workspace";
+/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
+export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane">;
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
@@ -467,15 +492,19 @@ export interface ProjectSection {
 }
 export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_key: string | null; job_id: string | null; text: string; actor: string; created_at: string }
 export interface Project {
-  id: string; lane: Lane; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
+  id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; proposal: string; doc: string; doc_version: number; drive: Drive; state: ProjectState; repos: string[];
   idempotency_key: string; created_by: string; created_at: string; updated_at: string;
-  /** v3.76: the owner's own label, separate from `state` (absent from an older hub). */
+  /** v3.77: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
+  /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
   label?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
-  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null })[];
+  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
@@ -484,9 +513,13 @@ export interface Project {
   usage_manual: ProjectUsage;
 }
 export interface ProjectSummary {
-  id: string; lane: Lane; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
+  /** v3.77: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
+  verify_requested_at?: string | null;
+  /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
+  verified_at?: string | null;
   sections: { total: number } & Record<SectionState, number>;
-  /** v3.76: the owner's own label, separate from `state` (absent from an older hub). */
+  /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
   label?: string | null;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
@@ -525,12 +558,14 @@ export interface AuditorPatch { enabled?: boolean; cadence?: Cadence; run_now?: 
 export interface SelftestInput { passed: boolean; details?: Record<string, unknown> }
 export type FindingMetricName = "cost_usd" | "num_turns" | "duration_ms" | "tokens" | "failure_rate";
 export interface FindingMetric { name: FindingMetricName; agent?: string; repo?: string; role?: string }
-export interface FindingInput { auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric?: FindingMetric | null; baseline?: number | null }
+export interface FindingInput { auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric?: FindingMetric | null; baseline?: number | null; /** v3.82: required, 1 to 10 items, at most 4000 characters */ proof: ClaimProofItem[] }
 export interface Finding {
   id: string; auditor: AuditorKey; target: string; kind: string; fingerprint: string; summary: string; metric: FindingMetric | null; baseline: number | null;
   state: "open" | "fixing" | "fixed" | "closed"; fix_job_id: string | null; revert_of: string | null;
   after_fix: "improved" | "no_change" | "worse" | null; after_fix_value: number | null; after_fix_note: "insufficient_runs" | null; after_fix_at: string | null;
   created_by: string; created_at: string; updated_at: string;
+  /** v3.82: null for a finding stored before proofs were required (unproven) */
+  proof?: ClaimProofItem[] | null;
 }
 export interface FindingNote { id: number; finding_id: string; text: string; actor: string; created_at: string }
 export interface TargetNote { id: number; auditor: AuditorKey; target: string; text: string; actor: string; created_at: string }
@@ -608,12 +643,15 @@ export interface PcAgentRunRequest {
   id: string;
   device_id: string;
   agent: PcAgentName;
+  /** v3.75: a timer run, or a Canvas sign-in for `label`. */
+  action: "run" | "login";
+  label: string | null;
   state: "pending" | "claimed" | "done";
   created_by: string;
   created_at: string;
   claimed_at: string | null;
   finished_at: string | null;
-  /** {ok, note} from the PC; null when it timed out. */
+  /** {ok, note} from the PC; null when a run timed out (a login that timed out says why). */
   result: { ok: boolean; note: string } | null;
 }
 

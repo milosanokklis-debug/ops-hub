@@ -1,4 +1,5 @@
 /** v3.41: feed health reported by devices (the qol feeds); never feed content. */
+import { scrub } from "../connections";
 import { iso } from "../time";
 import { json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -18,7 +19,7 @@ async function postFeedHealth(c: Ctx): Promise<Response> {
        last_error = excluded.last_error, items = excluded.items, updated_at = excluded.updated_at
      RETURNING *`,
   ).bind(c.caller.deviceId, b.feed, optTime(b.last_success_at, "last_success_at"), optTime(b.last_error_at, "last_error_at"),
-    error?.slice(0, 300) ?? null, items, iso(c.now)).first();
+    error === null ? null : scrub(error), items, iso(c.now)).first();
   return json(row);
 }
 

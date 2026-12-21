@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.63,
+  "ci_headroom": 0.73,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -83,8 +83,12 @@
     {
       "name": "loop:runs",
       "runs_per_day": 24,
-      "max_rows_read": 2,
-      "note": "hourly"
+      "max_rows_read": 8,
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one heartbeats_device_at search per open run (measured 5 + 50%). allow_scan: those two correlated lookups are index searches, once per open run (the open runs only, not the table).",
+      "allow_scan": [
+        "correlated:jobs",
+        "correlated:heartbeats"
+      ]
     },
     {
       "name": "loop:prune",
@@ -106,8 +110,8 @@
     {
       "name": "loop:auditors",
       "runs_per_day": 288,
-      "max_rows_read": 8,
-      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes. v3.56: the early-sweep back-off adds, per device under pressure, the latest early sweep through sweeps_device_created and its command by primary key (2 rows; about 288 x 2 x devices rows a day). v3.65: hub-improver is one more auditor row and one more NOT EXISTS jobs index probe per run (about +288 rows a day); test/d1-budget-loops.test.ts measures the run within 8.",
+      "max_rows_read": 20,
+      "note": "every 5 minutes allow_scan: one NOT EXISTS jobs (auditor) per auditor and the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row. v3.54: the kill switch is read by key inside the blocked-reason check (no separate kv query); a blocked due auditor adds one UPDATE only when its skip reason changes. v3.56: the early-sweep back-off adds, per device under pressure, the latest early sweep through sweeps_device_created and its command by primary key (2 rows; about 288 x 2 x devices rows a day). v3.65: hub-improver is one more auditor row and one more NOT EXISTS jobs index probe per run (about +288 rows a day); test/d1-budget-loops.test.ts measures the run within 8. Job 52b8305d: clearing a stale current_target reads the 5 auditor rows and, only for one with a target set, one NOT EXISTS jobs (auditor) probe (about +1440 rows a day; measured 13 + 50%).",
       "allow_scan": [
         "correlated:jobs",
         "correlated:heartbeats"
@@ -179,6 +183,36 @@
       "runs_per_day": 60,
       "max_rows_read": 3,
       "note": "v3.73: ops-pc sync on the one ops-pc device posts its timers' state every 30 minutes (48 a day) and after each applied change (a few a day). One primary-key UPDATE of pc_agent_status per agent (3)."
+    },
+    {
+      "name": "POST /v1/pc-agents/seed-personal/canvas/login",
+      "runs_per_day": 5,
+      "max_rows_read": 4,
+      "note": "v3.75: the owner presses Sign in to Canvas a few times a week. The canvas settings seek, the insert through the one-active index (its unique check reads the index) and the active row read."
+    },
+    {
+      "name": "GET /v1/pc-agents/requests/seed-login",
+      "runs_per_day": 1000,
+      "max_rows_read": 1,
+      "note": "v3.75: the planner polls one request every 5 s only while a sign-in it started is pending or claimed and the tab is visible (at most about 240 reads per sign-in, a few sign-ins a day). One primary-key read."
+    },
+    {
+      "name": "POST /d/v1/jobs/job-100/proofs",
+      "runs_per_day": 1500,
+      "max_rows_read": 10,
+      "note": "v3.78: a Builder records about 30 proofs a job, about 50 jobs a day. The job head by primary key (with the device's auth reads), the insert's guard on the job's proof_count (primary key, no count of proofs) and the job's proof_count and last_activity_at by primary key."
+    },
+    {
+      "name": "GET /d/v1/jobs/job-100/proofs",
+      "runs_per_day": 400,
+      "max_rows_read": 301,
+      "note": "v3.78: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
+    },
+    {
+      "name": "GET /v1/jobs/job-100/proofs",
+      "runs_per_day": 1100,
+      "max_rows_read": 301,
+      "note": "v3.78: the planner's job page, once on open and again only when the job's last_activity_at changes, never while the tab is hidden (about 20 a job a day). The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "POST /d/v1/heartbeat",
@@ -353,6 +387,18 @@
       "note": "v3.59: 3 listeners, each about 1440 idle polls (60 s) plus about 3000 fast polls (2 s for FAST_FOR 300 s after each of about 20 starts or turns a day). One read per poll for every open terminal of the lane: up to 3 console rows (MAX_TERMINALS) plus one (measured 2 with terminal 1 only). v3.59: console pending + pane polls budgeted (+~65k rows/day, ~26k from terminals); ci_headroom 0.61 -> 0.62 approved by BigBossSteven (hub job ca39515f, question 71b74edd); projection ~3.07M of the 5M D1 limit."
     },
     {
+      "name": "GET /d/v1/console/pending (busy project consoles)",
+      "runs_per_day": 300,
+      "max_rows_read": 2,
+      "note": "v3.76: the extra row of a busy project console, counted as 300 more pending reads of 2 rows (600 rows a day). A project console is listed (partial index consoles_project_busy) only while an owner message waits or a turn is held: the fast polls around a few owner-message turns a day (about 150 polls each). Idle project consoles read no rows (lane terminals use consoles_lane_open)."
+    },
+    {
+      "name": "GET /v1/projects/{id}/console",
+      "runs_per_day": 50,
+      "max_rows_read": 2,
+      "note": "v3.76: once per project page open in the planner (not polled): the project by primary key and its console row by the unique consoles_project index."
+    },
+    {
       "name": "GET /v1/consoles/work/messages?after=0",
       "runs_per_day": 3300,
       "max_rows_read": 2,
@@ -394,6 +440,20 @@
       "runs_per_day": 20,
       "max_rows_read": 40,
       "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows of its own; measured 8 in the full budget run, after the POST /d/v1/updates entry stored one), about 800 rows a day."
+    },
+    {
+      "name": "POST /d/v1/queue/claim",
+      "runs_per_day": 300,
+      "max_rows_read": 99,
+      "allow_scan": ["correlated:jobs"],
+      "note": "v3.86: a listener claims only while its job list shows an unclaimed job of the stage it can take (opsctl skips the claim with exclude_repos while every listed approved job is on an excluded repo): about 50 jobs a day, one qualifying and one approved claim each, counted 3x for races and empty claims (300). Measured the worst case: exclude_repos of 60 repos and every approved job of the lane (20 seeded) on them, so the LIMIT 1 walks all of them: 95 rows (device auth and usage check about 14, then about 4 per approved candidate through jobs_lane_state_created). The exclude filter is written before the branch check so a skipped job never runs the per-repo NOT EXISTS (8485 rows on this seed otherwise). allow_scan correlated:jobs: the branch check runs per candidate as an indexed search of running jobs (jobs_state_updated), not a scan. The seeded backlog is created just before this request, so only the finish entry runs after it. About 30k rows a day."
+    },
+    {
+      "name": "POST /d/v1/projects/seed-auto/finish",
+      "runs_per_day": 2,
+      "max_rows_read": 90,
+      "allow_scan": ["correlated:jobs"],
+      "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day."
     }
   ]
 }

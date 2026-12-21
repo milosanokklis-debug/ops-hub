@@ -3,6 +3,7 @@ import { iso } from "../time";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, int, isoTime, oneOf, onlyKeys, str } from "../validate";
+import { FINISHED } from "./auditors";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -95,13 +96,13 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
        SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.agent, r.job_id, j.title AS job_title, r.repo,
          r.started_at, r.ended_at, r.outcome, r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens,
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
-         (r.ended_at IS NULL AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running
+         (r.ended_at IS NULL AND COALESCE(j.state NOT IN ${FINISHED}, 1) AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running
        FROM agent_runs r JOIN devices d ON d.id = r.device_id LEFT JOIN jobs j ON j.id = r.job_id
        WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)${o.agent ? " AND r.agent = ?8" : ""}
      ) WHERE ?6 = 0 OR running = 1
      ORDER BY ${order} DESC, id DESC LIMIT ?7`,
   ).bind(stale, o.lane ?? null, o.since ?? null, o.deviceId ?? null, o.runKey ?? null, o.running ? 1 : 0, o.limit ?? 50, ...(o.agent ? [o.agent] : [])).all<RunRow>();
-  // An open row whose device went quiet is not running any more: it shows as unknown.
+  // An open row whose device went quiet or whose job finished is not running any more: it shows as unknown.
   return results.map((r) => ({ ...r, running: r.running === 1, outcome: r.ended_at === null && r.running !== 1 ? "unknown" : r.outcome }));
 }
 
@@ -120,7 +121,7 @@ async function getRuns(c: Ctx): Promise<Response> {
 const SUMS = `count(*) AS runs, COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens,
   COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens, COALESCE(sum(cache_write_tokens), 0) AS cache_write_tokens,
   COALESCE(sum(cost_usd), 0) AS cost_usd, COALESCE(sum(num_turns), 0) AS num_turns`;
-const ORDER = "cost_usd DESC, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens DESC";
+const ORDER = "cost_usd DESC, sum(COALESCE(input_tokens, 0)) + sum(COALESCE(output_tokens, 0)) + sum(COALESCE(cache_read_tokens, 0)) + sum(COALESCE(cache_write_tokens, 0)) DESC";
 
 async function summary(c: Ctx): Promise<Response> {
   const q = c.url.searchParams;
@@ -128,7 +129,7 @@ async function summary(c: Ctx): Promise<Response> {
   const given = q.get("since");
   if (given !== null && q.has("days")) throw badBody("give days or since, not both");
   const days = given === null ? Number(oneOf(q.get("days") ?? "1", "days", ["1", "7"] as const)) : null;
-  const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given, "since");
+  const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given.replace(" ", "+"), "since");
   if (Date.parse(since) < c.now - RUN_KEEP_MS) throw badBody("since must be within the last 30 days");
   const lane = readLane(c);
   const db = c.env.DB;
@@ -145,9 +146,17 @@ async function summary(c: Ctx): Promise<Response> {
   return json({ lane, days, since, totals: totals.results[0], projects: projects.results[0], by_role: byRole.results, by_job: byJob.results, by_repo: byRepo.results });
 }
 
-/** Timer: runs older than 30 days go. */
+/** Timer: runs older than 30 days go; an open run that is not running any more (job finished, device quiet) ends as unknown. */
 export async function pruneRuns(db: D1Database, nowMs: number): Promise<void> {
-  await db.prepare("DELETE FROM agent_runs WHERE started_at < ?").bind(iso(nowMs - RUN_KEEP_MS)).run();
+  await db.batch([
+    db.prepare("DELETE FROM agent_runs WHERE started_at < ?").bind(iso(nowMs - RUN_KEEP_MS)),
+    db.prepare(
+      `UPDATE agent_runs SET ended_at = ?1, outcome = 'unknown', updated_at = ?1
+       WHERE lane IN ('personal', 'work', 'hub') AND ended_at IS NULL
+         AND (EXISTS (SELECT 1 FROM jobs j WHERE j.id = agent_runs.job_id AND j.state IN ${FINISHED})
+           OR max(updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = agent_runs.device_id), '')) <= ?2)`,
+    ).bind(iso(nowMs), iso(nowMs - RUN_STALE_MS)),
+  ]);
 }
 
 export const runRoutes: Route[] = [

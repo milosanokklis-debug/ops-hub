@@ -7,14 +7,14 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
 import { AGENTS, forbidden, JOB_DATA, MODES, oneJob, ownerTurnOnly, READ_STATE } from "./jobs/shared";
 import { assertAdmin } from "./admin";
-import { asConsole } from "./console-jobs";
+import { asConsole, inProject } from "./console-jobs";
 
 const AUDITOR_KEYS = ["agent-audit", "agent-improver", "hub-audit", "hub-improver", "lane-sweep"] as const;
 export const CADENCE_MS = { hourly: 3600_000, daily: 86_400_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 } as const;
 export type Cadence = keyof typeof CADENCE_MS;
 const CADENCES = Object.keys(CADENCE_MS) as Cadence[];
-/** A job of an auditor is running while its state is not one of these. */
-const FINISHED = "('done', 'dead', 'failed')";
+/** A job (an auditor's, or a run's) is running while its state is not one of these; a cancel is stored as failed. */
+export const FINISHED = "('done', 'dead', 'failed')";
 const KILL_SWITCH = "auditors_kill_switch";
 /** The repos each audit job works on: the first is the job's repo, the rest are related. */
 export const AUDIT_REPOS: Record<string, string[]> = {
@@ -124,7 +124,7 @@ async function auditorList(db: D1Database) {
     kill_switch: (kill.results as { value: string }[])[0]?.value === "1",
     auditors: (rows.results as unknown as (AuditorRow & Stats)[]).map((a) => ({
       key: a.key, enabled: a.enabled === 1, cadence: a.cadence, targets: parse(a.targets), last_run_at: a.last_run_at, next_run_at: a.next_run_at,
-      current_target: a.current_target, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
+      current_target: runningBy.has(a.key) ? a.current_target : null, last_skip_reason: a.last_skip_reason, last_skip_at: a.last_skip_at, running_job_id: runningBy.get(a.key)?.id ?? null, running_test: runningBy.get(a.key)?.test === 1,
       selftest: { state: a.selftest_state, at: a.selftest_at, details: parse(a.selftest_details) },
       stats: { fix_jobs_started: a.fix_jobs_started, fix_jobs_merged: a.fix_jobs_merged, cost_usd: a.cost_usd, fix_cost_usd: a.fix_cost_usd, findings_open: a.findings_open,
         sweep: a.key === "lane-sweep" ? sweep : null },
@@ -194,6 +194,7 @@ async function ownerOrConsoleOwnerTurn(c: Ctx): Promise<Ctx> {
   }
   const cc = await asConsole(c);
   ownerTurnOnly(cc, "starts an audit test run");
+  inProject(cc, null);
   return cc;
 }
 
@@ -331,13 +332,36 @@ async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
   return key;
 }
 
-interface FindingRow { id: string; metric: string | null; fix_job_id: string | null }
-const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric) });
+interface FindingRow { id: string; metric: string | null; fix_job_id: string | null; proof?: string | null }
+const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric), proof: parse(r.proof ?? null) });
+const PROOF_MAX = 4000;
+const text = (v: unknown) => typeof v === "string";
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const PROOF_ITEMS: Record<string, (i: Record<string, unknown>) => boolean> = {
+  cmd: (i) => text(i.command) && Number.isInteger(i.exit),
+  ref: (i) => text(i.ref),
+  metric: (i) => text(i.name) && num(i.before) && (i.after === undefined || num(i.after)),
+  link: (i) => text(i.url),
+};
+
+/** v3.82: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
+function proofBody(v: unknown): string {
+  if (v === undefined || v === null) throw new HttpError(422, "proof_required", "a finding needs proof: 1 to 10 items of kind cmd, ref, metric or link", "proof");
+  const s = JSON.stringify(v);
+  if (s.length > PROOF_MAX) throw new HttpError(422, "proof_too_large", `proof is ${s.length} characters, at most ${PROOF_MAX}`, "proof");
+  const item = (i: unknown) => {
+    if (typeof i !== "object" || i === null || Array.isArray(i)) return false;
+    const r = i as Record<string, unknown>;
+    return Object.hasOwn(PROOF_ITEMS, String(r.kind)) && PROOF_ITEMS[String(r.kind)](r) && (r.excerpt === undefined || text(r.excerpt));
+  };
+  if (!Array.isArray(v) || v.length < 1 || v.length > 10 || !v.every(item)) throw badBody("proof must be a list of 1 to 10 items: cmd (command, exit), ref (ref), metric (name, before, after?) or link (url), excerpt text");
+  return s;
+}
 
 async function postFinding(c: Ctx): Promise<Response> {
   assertAdmin(c);
   const b = jsonBody(c);
-  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline"]);
+  onlyKeys(b, ["auditor", "target", "kind", "fingerprint", "summary", "metric", "baseline", "proof"]);
   const db = c.env.DB;
   const f = {
     auditor: await knownAuditor(db, b.auditor),
@@ -347,16 +371,21 @@ async function postFinding(c: Ctx): Promise<Response> {
     summary: reqStr(b.summary, "summary", 10_000),
     metric: metricBody(b.metric),
     baseline: b.baseline === undefined || b.baseline === null ? null : finite(b.baseline, "baseline"),
+    proof: proofBody(b.proof),
   };
   const held = await db.prepare(`SELECT f.id, f.fix_job_id FROM findings f WHERE f.fingerprint = ? AND ${FIX_HELD} LIMIT 1`).bind(f.fingerprint).first<FindingRow>();
   if (held) throw duplicate(`finding ${held.id} already has fix job ${held.fix_job_id}`);
-  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
-  if (open) return json(findingOf(open));
   const now = iso(c.now);
+  const open = await db.prepare("SELECT * FROM findings WHERE fingerprint = ? AND state = 'open' AND fix_job_id IS NULL ORDER BY created_at LIMIT 1").bind(f.fingerprint).first<FindingRow>();
+  if (open && open.proof == null) {
+    const proven = await db.prepare("UPDATE findings SET proof = ?, updated_at = ? WHERE id = ? AND proof IS NULL RETURNING *").bind(f.proof, now, open.id).first<FindingRow>();
+    return json(findingOf(proven ?? open));
+  }
+  if (open) return json(findingOf(open));
   const row = await db.prepare(
-    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, c.caller.actor, now, now).first<FindingRow>();
+    `INSERT INTO findings (id, auditor, target, kind, fingerprint, summary, metric, baseline, proof, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  ).bind(crypto.randomUUID(), f.auditor, f.target, f.kind, f.fingerprint, f.summary, f.metric, f.baseline, f.proof, c.caller.actor, now, now).first<FindingRow>();
   return json(findingOf(row!), 201);
 }
 
@@ -443,8 +472,9 @@ async function postFix(c: Ctx): Promise<Response> {
   const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
   const db = c.env.DB;
   const [id] = c.params;
-  const f = await db.prepare(`SELECT f.id, f.fix_job_id, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
+  const f = await db.prepare(`SELECT f.id, f.fix_job_id, f.proof, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
   if (!f && !dry) throw notFound("no such finding");
+  if (f && f.proof === null) throw new HttpError(409, "finding_unproven", `finding ${id} has no proof: file it again with a proof`);
   await assertHubRepos(db, "hub", [repo, ...related]);
   if (f?.held) throw duplicate(`finding ${id} already has fix job ${f.fix_job_id}`);
   const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();

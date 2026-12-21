@@ -1,5 +1,5 @@
 import { eventFor, newToken } from "./events";
-import { closeQuestions, JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs";
+import { closeQuestions, JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs/shared";
 
 const EXPIRED = "state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?";
 const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FROM questions q WHERE q.job_id = jobs.id AND q.audience = 'owner' AND q.answer IS NULL))`;

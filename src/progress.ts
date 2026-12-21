@@ -59,6 +59,13 @@ export async function applyProgress(
   );
   const res = await db.batch(stmts);
   const row = (res[res.length - 1].results as TaskRow[])[0];
-  if (answer === "partly") await requestReplan(env, waitUntil, taskId, "partly", who.actor, nowMs);
+  if (answer === "partly") {
+    try {
+      await requestReplan(env, waitUntil, taskId, "partly", who.actor, nowMs);
+    } catch (e) {
+      // The answer is committed; a lost replan.requested must not make the caller retry it.
+      console.error("replan request failed for task", taskId, e);
+    }
+  }
   return { task: toTask(row), applied: true };
 }
