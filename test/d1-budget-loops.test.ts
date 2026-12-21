@@ -194,10 +194,13 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   // crossing 7 days is seeded at the seed's rates and the next hour's run must stay within max_rows_read.
   it("loop:prune clears the backlog within its one-off cap, then stays within its bound in steady state", async () => {
     const prune = (nowMs: number) => (cenv: Env) => hubLoops(cenv, nowMs, () => {}).find(([n]) => n === "prune")![1]();
-    const backlog = await measure(prune(NOW - HOUR));
-    await checkPlans(PRUNE, backlog.sqls);
-    expect(backlog.rows, "backlog clear over one_off_max_rows_read").toBeLessThanOrEqual(PRUNE.one_off_max_rows_read!);
-    expect(backlog.batches, "backlog clear over one_off_max_rounds").toBeLessThanOrEqual(PRUNE.one_off_max_rounds!);
+    // a669afb0: at most 3 rounds a run, so the seed's backlog drains over a few hourly runs, each within the one-off caps.
+    for (let run = 0; run < 3; run++) {
+      const backlog = await measure(prune(NOW - HOUR));
+      await checkPlans(PRUNE, backlog.sqls);
+      expect(backlog.rows, "backlog clear over one_off_max_rows_read").toBeLessThanOrEqual(PRUNE.one_off_max_rows_read!);
+      expect(backlog.batches, "backlog clear over one_off_max_rounds").toBeLessThanOrEqual(PRUNE.one_off_max_rounds!);
+    }
 
     const weekAgo = NOW - 7 * 86_400_000;
     const stale = async (table: "heartbeats" | "events", type: string) =>

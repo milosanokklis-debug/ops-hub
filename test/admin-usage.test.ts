@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { rollupUsage } from "../src/usage";
+import { pruneUsage, rollupUsage } from "../src/usage";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
@@ -34,7 +34,7 @@ describe("v3.41 GET /admin/usage", () => {
         { day: day(1), key: "unknown (auditor)", runs: 1, tokens: 15, cost_usd: 0.5, failures: 1 },
         { day: day(0), key: "agent-a", runs: 1, tokens: 15, cost_usd: 1, failures: 1 },
       ],
-      d1: { day: day(0), rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: false },
+      d1: { day: day(0), rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: false, top: expect.any(Array) },
     });
     const hub = (await (await personCall("GET", "/admin/usage?by=lane&range=1y&lane=hub")).json()) as { rows: { key: string; runs: number }[] };
     expect(hub.rows).toEqual([expect.objectContaining({ key: "hub", runs: 8 })]);
@@ -77,5 +77,24 @@ describe("v3.41 GET /admin/usage", () => {
     const r = (await (await personCall("GET", "/admin/usage?by=agent&range=30d")).json()) as { rows: { key: string | null }[]; days: { key: string | null }[] };
     for (const x of [...r.rows, ...r.days]) expect(x.key).toMatch(/^(?!\(none\)$)./);
     expect(r.rows.map((x) => x.key)).toContain("qa-kevin");
+  });
+
+  it("a669afb0: d1.top lists today's 15 largest keys by rows read; key rows older than 14 days are pruned hourly", async () => {
+    const put = env.DB.prepare("INSERT INTO d1_usage_keys (day, key, rows_read, rows_written, calls) VALUES (?, ?, ?, ?, ?)");
+    await env.DB.batch([
+      ...Array.from({ length: 20 }, (_, i) => put.bind(day(0), `loop:seed${i}`, 1_000_000 + i * 1000, i, i + 1)),
+      put.bind(day(1), "loop:yesterday", 9_000_000, 0, 1),
+      put.bind(day(14), "loop:edge", 5, 0, 1),
+      put.bind(day(15), "loop:old", 5, 0, 1),
+    ]);
+    const r = (await (await personCall("GET", "/admin/usage?by=agent&range=1d")).json()) as { d1: { top: unknown[] } };
+    expect(r.d1.top).toEqual(Array.from({ length: 15 }, (_, k) => {
+      const i = 19 - k;
+      return { key: `loop:seed${i}`, rows_read: 1_000_000 + i * 1000, rows_written: i, calls: i + 1 };
+    }));
+
+    await pruneUsage(env.DB, Date.now());
+    const left = (await env.DB.prepare("SELECT key FROM d1_usage_keys WHERE key IN ('loop:edge', 'loop:old', 'loop:yesterday')").all<{ key: string }>()).results.map((x) => x.key);
+    expect(left.sort()).toEqual(["loop:edge", "loop:yesterday"]);
   });
 });

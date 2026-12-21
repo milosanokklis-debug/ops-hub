@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { call, deviceCall, makeDevice, personCall, personReq } from "./helpers";
-import { fakeFcm, serviceAccount, tick } from "./loop-helpers";
+import { fakeFcm, serviceAccount, tick, fiveMinTick } from "./loop-helpers";
 
 afterEach(() => vi.restoreAllMocks());
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -47,7 +47,7 @@ describe("verifier gaps", () => {
       ids.push(t.id);
     }
     await personCall("PUT", "/settings", { quiet_hours: { start: "00:00", end: "00:00" } });
-    const now = Date.now();
+    const now = fiveMinTick();
     await personCall("PUT", "/schedule", { from: iso(now - 7200_000), to: iso(now), events: [], blocks: [{ id: crypto.randomUUID(), start_at: iso(now - 3600_000), end_at: iso(now - 60_000), title: "Big block", task_ids: ids, job_id: null }] });
     await tick(now, { FCM_SERVICE_ACCOUNT: await serviceAccount() });
     const m = fcm.to(token).find((x) => x.data.kind === "progress" && x.data.title.includes("Big block"))!;

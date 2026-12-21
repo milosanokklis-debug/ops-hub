@@ -61,7 +61,7 @@ describe("v3.73 device routes for PC timer agents", () => {
     expect((await deviceCall(d, "GET", "/pc-agents/sync?agent=slides")).status).toBe(422);
   });
 
-  it("v3.91: sync returns the caller's registered lane, with and without ?agent=", async () => {
+  it("sync returns the caller's registered lane, with and without ?agent=", async () => {
     const d = await makeDevice("hub");
     expect((await sync(d)).lane).toBe("hub");
     expect((await sync(d, "?agent=canvas")).lane).toBe("hub");

@@ -10,6 +10,9 @@ export async function tick(at: number, over: Partial<Env> = {}, cron = "* * * * 
   await waitOnExecutionContext(ctx);
 }
 
+/** The first 5-minute mark at or after ms: the progress loop runs only on those (a669afb0). */
+export const fiveMinTick = (ms = Date.now()): number => Math.ceil(ms / 300_000) * 300_000;
+
 /** Calls fetch on the Worker with extra or replaced env values. */
 export async function callWith(req: Request, over: Partial<Env> = {}): Promise<Response> {
   const ctx = createExecutionContext();

@@ -119,10 +119,14 @@ export const deviceRoutes: Route[] = [
       const disk = b.disk_free_gb ?? m.disk_free_gb;
       if (typeof disk !== "number" || !Number.isFinite(disk) || disk < 0) throw badBody("disk_free_gb (or metrics.disk_free_gb) must be a number >= 0");
       const at = new Date(c.now).toISOString();
-      await c.env.DB.prepare(
-        `INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, swap_pct, load1, units, timers)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(c.caller.deviceId, at, JSON.stringify(running), disk, m.cpu_pct, m.mem_pct, m.swap_pct, m.load1, units(b.units), timers(b.timers)).run();
+      const db = c.env.DB;
+      await db.batch([
+        db.prepare(
+          `INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, swap_pct, load1, units, timers)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(c.caller.deviceId, at, JSON.stringify(running), disk, m.cpu_pct, m.mem_pct, m.swap_pct, m.load1, units(b.units), timers(b.timers)),
+        db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(at, c.caller.deviceId),
+      ]);
       return json({ ok: true, at });
     },
   },
