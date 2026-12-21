@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { call, countRows, deviceCall, makeDevice, personCall } from "./helpers";
+import { enqueue } from "../src/notify";
 import { callWith, fakeFcm, linkReq, serviceAccount, signLink, tick } from "./loop-helpers";
 
 afterEach(() => vi.restoreAllMocks());
@@ -151,5 +152,26 @@ describe("one-tap links", () => {
     expect((await callWith(linkReq(tok), { LINK_SECRET: undefined })).status).toBe(401);
     const row = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?").bind(t.id).first<{ status: string }>();
     expect(row!.status).toBe("open");
+  });
+});
+
+describe("web push (contract v3.87)", () => {
+  it("step 2: a web token gets a webpush message, an android token the unchanged android block; both carry data.link", async () => {
+    const { token: androidToken } = await phone();
+    const d = await makeDevice("personal");
+    const webToken = `web-${crypto.randomUUID()}`;
+    expect((await deviceCall(d, "POST", "/push/register", { token: webToken, platform: "web" })).status).toBe(200);
+    const fcm = fakeFcm();
+    const key = `console:personal:1:${crypto.randomUUID()}`;
+    await env.DB.batch(enqueue(env.DB, { kind: "console", dedupe_key: key, title: "Personal console replied", body: key, link: "/ops/voice" }, Date.now()));
+    await tick(Date.now(), { FCM_SERVICE_ACCOUNT: await serviceAccount() });
+    const web = fcm.to(webToken).find((m) => m.data.body === key)!;
+    const android = fcm.to(androidToken).find((m) => m.data.body === key)!;
+    expect(web.webpush).toEqual({ headers: { Urgency: "high", TTL: "3600" } });
+    expect(web.android).toBeUndefined();
+    expect(android.android).toEqual({ priority: "HIGH" });
+    expect(android.webpush).toBeUndefined();
+    expect(web.data).toEqual(android.data);
+    expect(web.data).toMatchObject({ kind: "console", title: "Personal console replied", body: key, link: "/ops/voice" });
   });
 });
