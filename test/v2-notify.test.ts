@@ -155,7 +155,7 @@ describe("one-tap links", () => {
   });
 });
 
-describe("web push (contract v3.87)", () => {
+describe("web push (contract v3.88)", () => {
   it("step 2: a web token gets a webpush message, an android token the unchanged android block; both carry data.link", async () => {
     const { token: androidToken } = await phone();
     const d = await makeDevice("personal");

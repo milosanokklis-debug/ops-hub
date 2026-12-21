@@ -22,7 +22,7 @@ const MAX_DATA_BYTES = 3500;
 const STALE_MS = 24 * 3_600_000;
 
 /**
- * v3.87 per-lane content of a push: FCM is a third party, so a work-lane push carries a title and no text. A link is a
+ * v3.88 per-lane content of a push: FCM is a third party, so a work-lane push carries a title and no text. A link is a
  * website path the tap opens.
  */
 const LANE_TITLE: Record<Lane, string> = { personal: "Personal", hub: "Hub", work: "Work" };

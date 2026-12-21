@@ -179,7 +179,7 @@ async function finish(c: Ctx): Promise<Response> {
   const detail = str(b.detail, "detail", { optional: true, nullable: true, max: 2000 }) ?? null;
   const db = c.env.DB;
   const at = iso(c.now);
-  // v3.87: a done turn's last text reply becomes one push; written only while this turn is still held.
+  // v3.88: a done turn's last text reply becomes one push; written only while this turn is still held.
   const reply = outcome === "done" ? await db.prepare(
     `SELECT json_extract(body, '$.text') AS text FROM console_messages
      WHERE lane = ? AND terminal = ? AND seq > ? AND turn_id = ? AND role = 'console' AND kind = 'text' AND trim(COALESCE(json_extract(body, '$.text'), '')) <> ''

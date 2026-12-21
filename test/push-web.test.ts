@@ -5,12 +5,12 @@ import { projectsLoop } from "../src/projects";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { newProject, sec } from "./project-helpers";
 
-describe("migration 0054 (console and helpmee notifications)", () => {
+describe("migration 0055 (console and helpmee notifications)", () => {
   it("step 1: a console notification with a link is stored; the old notification and its items survive", async () => {
     const mig = env.MIG_DB;
     const all = env.TEST_MIGRATIONS;
-    expect(all.map((m) => m.name)).toContain("0054_push_console_helpmee.sql");
-    await applyD1Migrations(mig, all.filter((m) => m.name < "0054"));
+    expect(all.map((m) => m.name)).toContain("0055_push_console_helpmee.sql");
+    await applyD1Migrations(mig, all.filter((m) => m.name < "0055"));
     const at = "2026-12-01T10:00:00.000Z";
     await mig.batch([
       mig.prepare("INSERT INTO tasks (id, source, source_id, lane, kind, title, status, important, created_at, updated_at) VALUES ('t1', 'manual', 't1', 'personal', 'homework', 't', 'open', 0, ?, ?)").bind(at, at),
@@ -27,7 +27,7 @@ describe("migration 0054 (console and helpmee notifications)", () => {
   });
 });
 
-describe("per-lane console notice (v3.87)", () => {
+describe("per-lane console notice (v3.88)", () => {
   it("step 3: hub and personal get the reply without markdown, cut at 140 chars; work gets no text", () => {
     const md = "## Plan\n\n- **one** `two` and [three](https://x.test)\n> four_five";
     expect(consoleNotice("hub", md)).toEqual({ title: "Hub console replied", body: "Plan - one two and three four_five", link: "/ops/voice" });
@@ -36,7 +36,7 @@ describe("per-lane console notice (v3.87)", () => {
   });
 });
 
-describe("HELPMEE notification (v3.87)", () => {
+describe("HELPMEE notification (v3.88)", () => {
   const helpmees = async (jobId: string) => (await env.DB.prepare(
     "SELECT kind, title, body, link FROM notifications WHERE kind = 'helpmee' AND link = ?",
   ).bind(`/ops/jobs/${jobId}`).all()).results;

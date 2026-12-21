@@ -426,7 +426,7 @@ export interface HubNotification {
   actions: NotificationAction[]; items: NotificationItem[];
   state: "queued" | "held" | "sent" | "failed"; hold_until: string | null;
   created_at: string; sent_at: string | null; last_error: string | null;
-  /** v3.87: the website path a tap opens (console and helpmee), else null */
+  /** v3.88: the website path a tap opens (console and helpmee), else null */
   link: string | null;
 }
 
@@ -500,6 +500,8 @@ export interface Project {
   verify_requested_at?: string | null;
   /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
   verified_at?: string | null;
+  /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
+  label?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
@@ -519,6 +521,8 @@ export interface ProjectSummary {
   /** v3.77: when the manager's finish moved the project to done. Absent from an older hub. */
   verified_at?: string | null;
   sections: { total: number } & Record<SectionState, number>;
+  /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
+  label?: string | null;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
   /** v3.37: the latest planning job's estimate (absent from an older hub). */

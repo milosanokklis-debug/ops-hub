@@ -41,7 +41,7 @@ export type SendResult = "ok" | "unregistered" | `error:${string}`;
 
 export interface PushTarget { token: string; platform: string }
 
-/** v3.87: web tokens get a webpush block, every other token the android block. */
+/** v3.88: web tokens get a webpush block, every other token the android block. */
 const platformBlock = (platform: string) =>
   platform === "web" ? { webpush: { headers: { Urgency: "high", TTL: "3600" } } } : { android: { priority: "HIGH" } };
 

@@ -61,7 +61,7 @@ export const STATES = ["ready", "claimed", "questions", "running", "draft", "qua
 export function setFlag(db: D1Database, jobId: string, kind: string, reason: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
   const token = newToken();
   const flagId = crypto.randomUUID();
-  // v3.87: a HELPMEE that really inserted queues one push; the job's lane (read in SQL) picks the content.
+  // v3.88: a HELPMEE that really inserted queues one push; the job's lane (read in SQL) picks the content.
   const push = kind !== "helpmee" ? [] : LANES.flatMap((lane) =>
     enqueue(db, { kind: "helpmee", dedupe_key: `helpmee:${flagId}`, ...helpmeeNotice(lane, jobId, reason) }, Date.parse(m.at),
       "EXISTS (SELECT 1 FROM job_flags f JOIN jobs j ON j.id = f.job_id WHERE f.wtoken = ? AND j.lane = ?)", [token, lane]));

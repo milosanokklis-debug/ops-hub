@@ -325,7 +325,7 @@ describe("v3.80 concierge messages in the claim", () => {
     expect(c?.messages.map((m) => m.body)).toEqual([{ text: "hi", via: "concierge" }, { text: "plain" }]);
   });
 
-  describe("v3.87 console notification", () => {
+  describe("v3.88 console notification", () => {
     const notices = (c: Claim) => env.DB.prepare("SELECT kind, title, body, link, state FROM notifications WHERE dedupe_key LIKE ?").bind(`console:%:${c.turn_id}`).all();
     const say = (d: TestDevice, token: string, text: string) => dcall(d, "POST", "/console/messages", { messages: [{ kind: "text", body: { text } }] }, token);
 

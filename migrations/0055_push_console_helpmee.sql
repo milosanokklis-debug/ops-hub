@@ -1,4 +1,4 @@
--- Contract v3.87: notification kinds console and helpmee, and a nullable link (the page a tap opens). SQLite cannot
+-- Contract v3.88: notification kinds console and helpmee, and a nullable link (the page a tap opens). SQLite cannot
 -- change a CHECK, so notifications is rebuilt. Dropping a referenced parent counts as deleting its rows even with
 -- deferred FKs (see 0024), so its one FK child, notification_items, is moved aside and rebuilt too.
 PRAGMA defer_foreign_keys = true;
