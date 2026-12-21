@@ -1,0 +1,85 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { flushUsage, meter } from "../src/d1-budget";
+import { hubLoops } from "../src/tick";
+import { call, deviceReq, makeDevice } from "./helpers";
+import { tick } from "./loop-helpers";
+
+// Minute 0 of the current hour: every gated loop runs.
+const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+const TODAY = new Date(NOW).toISOString().slice(0, 10);
+
+interface KeyRow { key: string; rows_read: number; rows_written: number; calls: number }
+const keyRows = async () =>
+  (await env.DB.prepare("SELECT key, rows_read, rows_written, calls FROM d1_usage_keys WHERE day = ? ORDER BY key").bind(TODAY).all<KeyRow>()).results;
+const total = async () =>
+  (await env.DB.prepare("SELECT rows_read FROM d1_usage WHERE day = ?").bind(TODAY).first<number>("rows_read")) ?? 0;
+
+/** env.DB that records each batch and each statement run outside a batch. */
+function recordingDb() {
+  const seen = { batches: 0, single: 0 };
+  const db = new Proxy(env.DB, {
+    get(t, p) {
+      if (p === "batch") return (s: D1PreparedStatement[]) => { seen.batches++; return t.batch(s); };
+      if (p === "prepare") return (sql: string) => {
+        const st = t.prepare(sql);
+        const wrap = (s: D1PreparedStatement): D1PreparedStatement => new Proxy(s, {
+          get(ts, tp) {
+            if (tp === "bind") return (...v: unknown[]) => wrap(ts.bind(...v));
+            if (tp === "run" || tp === "all" || tp === "first" || tp === "raw") seen.single++;
+            const v = Reflect.get(ts, tp);
+            return typeof v === "function" ? v.bind(ts) : v;
+          },
+        });
+        return wrap(st);
+      };
+      const v = Reflect.get(t, p);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+  return { db, seen };
+}
+
+describe("D1 rows read per loop and per route (d1_usage_keys)", () => {
+  beforeEach(async () => {
+    await flushUsage(env.DB, NOW, true);
+    await env.DB.batch([env.DB.prepare("DELETE FROM d1_usage"), env.DB.prepare("DELETE FROM d1_usage_keys")]);
+  });
+
+  it("a request and a minute-0 tick store a route row and loop rows that add up to the day's total", async () => {
+    const d = await makeDevice("work");
+    expect((await call(await deviceReq(d, "GET", "/changes?since=1"))).status).toBe(200);
+    await tick(NOW);
+    await flushUsage(env.DB, NOW, true);
+
+    const rows = await keyRows();
+    const keys = rows.map((r) => r.key);
+    expect(keys).toContain("route:GET /d/v1/changes");
+    const loopNames = new Set(["guard", ...hubLoops(env, NOW, () => {}).map(([n]) => n)]);
+    for (const k of keys.filter((k) => k.startsWith("loop:"))) expect(loopNames, k).toContain(k.slice(5));
+    expect(keys).toEqual(expect.arrayContaining(["loop:lease", "loop:deliver", "loop:cron"]));
+    for (const k of keys) expect(k).toMatch(/^(route|loop):/);
+    for (const r of rows) expect(r.calls, r.key).toBeGreaterThan(0);
+    expect(rows.reduce((s, r) => s + r.rows_read, 0)).toBe(await total());
+    expect(await total()).toBeGreaterThan(0);
+  });
+
+  it("the flush writes the total and every key in one batch", async () => {
+    await meter(env, "route:GET /d/v1/changes").DB.prepare("SELECT 1 FROM devices").all();
+    await meter(env, "loop:lease").DB.prepare("SELECT 1 FROM jobs").all();
+    const { db, seen } = recordingDb();
+    await flushUsage(db, NOW, true);
+    expect(seen).toEqual({ batches: 1, single: 0 });
+    expect((await keyRows()).map((r) => r.key)).toEqual(["loop:lease", "route:GET /d/v1/changes"]);
+  });
+
+  it("keys past the cap go under route:other, so odd paths cannot grow the map", async () => {
+    await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('d1keys', 'x') ON CONFLICT (key) DO NOTHING").run();
+    for (let i = 0; i < 60; i++) await meter(env, `route:GET /x${i}`).DB.prepare("SELECT value FROM kv WHERE key = 'd1keys'").all();
+    await flushUsage(env.DB, NOW, true);
+    const rows = await keyRows();
+    expect(rows.length).toBeLessThanOrEqual(40);
+    expect(rows.map((r) => r.key)).toContain("route:other");
+    expect(rows.reduce((s, r) => s + r.rows_read, 0)).toBe(await total());
+  });
+});
