@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { flushUsage, meter } from "../src/d1-budget";
 import { hubLoops } from "../src/tick";
 import { call, deviceReq, makeDevice } from "./helpers";
-import { tick } from "./loop-helpers";
+import { linkReq, signLink, tick } from "./loop-helpers";
 
 // Minute 0 of the current hour: every gated loop runs.
 const NOW = Math.floor(Date.now() / 3_600_000) * 3_600_000;
@@ -62,6 +62,36 @@ describe("D1 rows read per loop and per route (d1_usage_keys)", () => {
     for (const r of rows) expect(r.calls, r.key).toBeGreaterThan(0);
     expect(rows.reduce((s, r) => s + r.rows_read, 0)).toBe(await total());
     expect(await total()).toBeGreaterThan(0);
+  });
+
+  it("step 1: the public routes count under their own keys, which never hold a token", async () => {
+    const mcp = (path: string, auth: Record<string, string>) => call(new Request(`https://hub.test${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...auth },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_jobs", arguments: {} } }),
+    }));
+    await env.DB.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow)
+       VALUES ('key-job', 'personal', 'o/r', '.', 't', 'p', 'key-job', 'draft', 0, ?1, ?1, 'v3')`,
+    ).bind(new Date(NOW).toISOString()).run();
+    expect((await mcp("/p/mcp", { authorization: "Bearer test-mcp-personal" })).status).toBe(200);
+    expect((await mcp("/p/mcp/test-mcp-personal", {})).status).toBe(200);
+
+    const token = await signLink({ n: "n-key", a: "done", t: "no-such-task", e: Math.floor(Date.now() / 1000) + 60 });
+    expect((await call(linkReq(token))).status).toBe(404);
+
+    const body = JSON.stringify({ action: "opened", pull_request: { html_url: "https://github.com/o/r/pull/1", merged: false, number: 1 } });
+    const hmac = await crypto.subtle.importKey("raw", new TextEncoder().encode("test-github-secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = [...new Uint8Array(await crypto.subtle.sign("HMAC", hmac, new TextEncoder().encode(body)))];
+    expect((await call(new Request("https://hub.test/p/github", {
+      method: "POST", body,
+      headers: { "X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "key-delivery", "X-Hub-Signature-256": `sha256=${mac.map((b) => b.toString(16).padStart(2, "0")).join("")}` },
+    }))).status).toBe(202);
+    await flushUsage(env.DB, NOW, true);
+
+    const rows = await keyRows();
+    expect(rows.map((r) => r.key)).toEqual(["route:POST /p/a/:id", "route:POST /p/github", "route:POST /p/mcp"]);
+    expect(rows.find((r) => r.key === "route:POST /p/mcp")!.calls).toBe(2);
+    expect(rows.reduce((n, r) => n + r.rows_read, 0)).toBe(await total());
   });
 
   it("the flush writes the total and every key in one batch", async () => {

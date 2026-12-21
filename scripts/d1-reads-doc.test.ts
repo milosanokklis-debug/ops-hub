@@ -34,7 +34,7 @@ describe("docs/d1-reads.md baseline (step 4)", () => {
 
   it("the EXPLAIN section covers every suspect and names the link_uses scan", () => {
     const text = section("EXPLAIN QUERY PLAN of the suspects");
-    for (const suspect of ["runs.ts", "prune.ts", "github.ts", "notify.ts", "devices.ts", "changes.ts", "lease.ts", "/lane-query"]) {
+    for (const suspect of ["runs.ts", "prune.ts", "github.ts", "notify.ts", "devices.ts", "changes.ts", "lease.ts", "/jobs?open=1", "/lane-query"]) {
       expect(text).toContain(suspect);
     }
     expect(text).toMatch(/DELETE FROM link_uses.*SCAN link_uses/);
