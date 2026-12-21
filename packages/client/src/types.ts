@@ -80,6 +80,8 @@ export interface Job {
   session_ref?: string | null;
   branch?: string | null;
   last_activity_at?: string | null;
+  /** v3.90: when the job was created (v3 jobs; absent from an older hub). */
+  created_at?: string;
   /** v3.11: who created the job (device:<id>, person:<email> or service:<name>); null for old jobs. */
   created_by?: string | null;
   flags?: Flag[];

@@ -90,7 +90,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0054; client 0.41.0 (`setProjectLabel`); see v3.87 | v3.87 |
 | GET /notifications, POST /console/finish, HELPMEE flags | Notification kinds `console` (a done console turn with text) and `helpmee` (a HELPMEE flag), and a nullable `link`; web tokens get a `webpush` FCM block, push data gains `link`; a work-lane push has no body. Migration 0055; client 0.42.0; see v3.88 | v3.88 |
 | POST /d/v1/console/messages, GET /consoles/:lane/messages, POST /d/v1/console/claim | Optional `spoken` in a `text` message's body (a non-blank string of at most 500 chars, 1-2 plain sentences): stored and returned with the body. A bad `spoken`, or one on another kind, is 422 `bad_body`. Absent field = unchanged. No migration, no client change; see v3.89 | v3.89 |
-| GET /projects | Each row gains `jobs: {total, done}`: every non-plan job of the project (section and change jobs, a project console's included) and how many are done. Read in the same aggregate as `remaining`; no new query. Absent from an older hub (a client falls back to `sections`). Client 0.43.0; see v3.90 | v3.90 |
+| GET /projects | Each row gains `jobs: {total, done}`: every non-plan job of the project (section and change jobs, a project console's included) and how many are done. Read in the same aggregate as `remaining`; no new query. Absent from an older hub (a client falls back to `sections`). A v3 job on GET /jobs and GET /jobs/:id gains `created_at`. Client 0.43.0; see v3.90 | v3.90 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2555,14 +2555,16 @@ markdown, for a voice client to read aloud instead of the full `text`.
   text is unchanged.
 - **D1 reads per day.** No new route, loop or query; the append insert is unchanged.
 
-## Contract v3.90: a job counter on project summaries
+## Contract v3.90: a job counter on project summaries, created_at on jobs
 
 - **GET /projects.** Each row gains `jobs: { total, done }`. `total` counts every job of the project whose
   `project_role` is not `plan`: section jobs and change jobs (made on the project page or by its console). `done`
   counts those in state `done`. Cancelled, dead and failed jobs count in `total` only. GET /projects/:id is
   unchanged: its `jobs` list already carries each job's `project_role` and `state`.
-- **Optional.** An older hub sends no `jobs`; a client shows the `sections` count instead. All other fields are
-  unchanged.
-- **Client 0.43.0:** `ProjectSummary.jobs?`.
+- **Job reads.** A v3 job on GET /jobs (full rows, not `fields=summary`) and GET /jobs/:id gains `created_at`, so a client can
+  list jobs newest created first. v1 jobs are unchanged.
+- **Optional.** An older hub sends no `jobs` and no `created_at`; a client shows the `sections` count instead and
+  orders by what it has. All other fields are unchanged.
+- **Client 0.43.0:** `ProjectSummary.jobs?`, `Job.created_at?`.
 - **D1 reads per day.** No new query: the existing per-call aggregate over the projects' jobs (the `remaining` one)
   now reads the project's closed non-plan jobs too, a few rows per project per call.
