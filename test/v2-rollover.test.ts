@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { call, deviceCall, makeDevice, personCall } from "./helpers";
-import { fakeFcm, serviceAccount, tick } from "./loop-helpers";
+import { fakeFcm, serviceAccount, tick, fiveMinTick } from "./loop-helpers";
 
 afterEach(() => vi.restoreAllMocks());
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -16,7 +16,7 @@ describe("evening check-in roll forward", () => {
     await deviceCall(d, "POST", "/push/register", { token, platform: "android" });
     const fcm = fakeFcm();
     const sa = await serviceAccount();
-    const now = Date.now();
+    const now = fiveMinTick();
     await personCall("PUT", "/settings", { quiet_hours: { start: "00:00", end: "00:00" }, summary_time: hhmm(now + 12 * 60 * M), checkin_time: hhmm(now + 2 * M) });
     const t = (await (await personCall("POST", "/tasks/upsert", { source: "manual", source_id: crypto.randomUUID(), lane: "personal", kind: "homework", title: "Not started yet", url: null, due_at: null, estimate_min: 30, status: "open", important: false, meta: {} })).json()) as { id: string };
     await personCall("PUT", "/schedule", { from: iso(now - 7200_000), to: iso(now), events: [], blocks: [{ id: crypto.randomUUID(), start_at: iso(now - 60 * M), end_at: iso(now - M), title: "Block NS", task_ids: [t.id], job_id: null }] });
@@ -39,7 +39,8 @@ describe("evening check-in roll forward", () => {
     await deviceCall(d, "POST", "/push/register", { token, platform: "android" });
     const fcm = fakeFcm();
     const sa = await serviceAccount();
-    const now = Date.now();
+    // A later 5-minute mark than the test above: a check-in at the same time would share its dedupe key.
+    const now = fiveMinTick(Date.now() + 5 * M);
     await personCall("PUT", "/settings", { quiet_hours: { start: "00:00", end: "00:00" }, summary_time: hhmm(now + 12 * 60 * M), checkin_time: hhmm(now + 2 * M) });
     const mk = async (title: string) => (await (await personCall("POST", "/tasks/upsert", { source: "manual", source_id: crypto.randomUUID(), lane: "personal", kind: "homework", title, url: null, due_at: null, estimate_min: 30, status: "open", important: false, meta: {} })).json()) as { id: string };
     const [t1, t2] = [await mk("Replan fails"), await mk("Replan works")];

@@ -4,6 +4,7 @@ import { iso } from "./time";
 const DAY_MS = 86_400_000;
 /** v3.41: usage_daily rows are kept this long. */
 export const USAGE_KEEP_DAYS = 365;
+const D1_KEYS_KEEP_DAYS = 14;
 
 /**
  * v3.43: recomputes usage_daily for yesterday and today (UTC). Older days are frozen: their runs no longer change and
@@ -29,7 +30,10 @@ export async function rollupUsage(db: D1Database, nowMs: number): Promise<void> 
   ]);
 }
 
-/** v3.41: usage_daily rows more than 365 days back go. */
+/** v3.41: usage_daily rows more than 365 days back go; a669afb0: d1_usage_keys rows more than 14 days back go. */
 export async function pruneUsage(db: D1Database, nowMs: number): Promise<void> {
-  await db.prepare("DELETE FROM usage_daily WHERE day < ?").bind(iso(nowMs - USAGE_KEEP_DAYS * DAY_MS).slice(0, 10)).run();
+  await db.batch([
+    db.prepare("DELETE FROM usage_daily WHERE day < ?").bind(iso(nowMs - USAGE_KEEP_DAYS * DAY_MS).slice(0, 10)),
+    db.prepare("DELETE FROM d1_usage_keys WHERE day < ?").bind(iso(nowMs - D1_KEYS_KEEP_DAYS * DAY_MS).slice(0, 10)),
+  ]);
 }

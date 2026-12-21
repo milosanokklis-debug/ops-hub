@@ -60,36 +60,71 @@ export function countingDb(db: D1Database, counter: D1Counter = { rows_read: 0, 
 }
 
 /**
- * The rows this isolate read and wrote since its last flush. Each fetch and tick counts through meter(); flushUsage()
- * adds them to today's d1_usage row. Rows of an isolate that dies before its flush are lost, so the count is a floor:
- * the guard at 80% of the limit leaves room for that.
+ * The rows this isolate read and wrote since its last flush, per key: `loop:<name>` for a tick loop, `route:<METHOD>
+ * <pattern>` for an HTTP route. Each fetch and loop counts through meter(); flushUsage() adds the keys and their sum
+ * (today's d1_usage total) in one batch. Rows of an isolate that dies before its flush are lost, so the count is a
+ * floor: the guard at 80% of the limit leaves room for that.
  */
-const pending: D1Counter = { rows_read: 0, rows_written: 0 };
+interface KeyCounter extends D1Counter { calls: number }
+const pending = new Map<string, KeyCounter>();
 let flushedAt = 0;
 const FLUSH_EVERY_MS = 60_000;
+// Route keys are capped (odd paths cannot grow the map); loop keys are a fixed set and always keep their own key.
+const MAX_ROUTE_KEYS = 40;
+const OTHER = "route:other";
 
-/** env with its DB counting into this isolate's pending totals. */
-export function meter(env: Env): Env {
-  return { ...env, DB: countingDb(env.DB, pending).db };
+function counterFor(key: string): KeyCounter {
+  if (key.startsWith("route:") && !pending.has(key) && [...pending.keys()].filter((k) => k.startsWith("route:")).length >= MAX_ROUTE_KEYS - 1) key = OTHER;
+  let c = pending.get(key);
+  if (!c) pending.set(key, (c = { rows_read: 0, rows_written: 0, calls: 0 }));
+  return c;
 }
 
-/** One UPSERT of the pending totals into today's row: at most once a minute, or now when forced (end of a tick). */
+/** env with its DB counting into this isolate's pending totals under key; each call is one call of key. */
+export function meter(env: Env, key: string): Env {
+  const c = counterFor(key);
+  c.calls++;
+  return { ...env, DB: countingDb(env.DB, c).db };
+}
+
+const KEY_UPSERT = `INSERT INTO d1_usage_keys (day, key, rows_read, rows_written, calls) VALUES (?1, ?2, ?3, ?4, ?5)
+  ON CONFLICT (day, key) DO UPDATE SET rows_read = rows_read + ?3, rows_written = rows_written + ?4, calls = calls + ?5`;
+
+/** One batch: the total into today's d1_usage row and one UPSERT per key that read or wrote; at most once a minute,
+ * or now when forced (end of a tick). Keys idle for a whole flush leave the map. */
 export async function flushUsage(db: D1Database, nowMs: number, force = false): Promise<void> {
   if (!force && nowMs - flushedAt < FLUSH_EVERY_MS) return;
-  const { rows_read: r, rows_written: w } = pending;
-  if (r === 0 && w === 0) return;
-  pending.rows_read = 0;
-  pending.rows_written = 0;
+  const taken: [string, KeyCounter][] = [];
+  for (const [key, c] of pending) {
+    if (c.rows_read === 0 && c.rows_written === 0) {
+      if (c.calls === 0) pending.delete(key);
+      else c.calls = 0;
+      continue;
+    }
+    taken.push([key, { ...c }]);
+    c.rows_read = c.rows_written = c.calls = 0;
+  }
+  if (taken.length === 0) return;
   flushedAt = nowMs;
+  const r = taken.reduce((s, [, c]) => s + c.rows_read, 0);
+  const w = taken.reduce((s, [, c]) => s + c.rows_written, 0);
   const at = new Date(nowMs).toISOString();
+  const day = at.slice(0, 10);
   try {
-    await db.prepare(
-      `INSERT INTO d1_usage (day, rows_read, rows_written, updated_at) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (day) DO UPDATE SET rows_read = rows_read + ?2, rows_written = rows_written + ?3, updated_at = ?4`,
-    ).bind(at.slice(0, 10), r, w, at).run();
+    await db.batch([
+      db.prepare(
+        `INSERT INTO d1_usage (day, rows_read, rows_written, updated_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (day) DO UPDATE SET rows_read = rows_read + ?2, rows_written = rows_written + ?3, updated_at = ?4`,
+      ).bind(day, r, w, at),
+      ...taken.map(([key, c]) => db.prepare(KEY_UPSERT).bind(day, key, c.rows_read, c.rows_written, c.calls)),
+    ]);
   } catch (e) {
-    pending.rows_read += r;
-    pending.rows_written += w;
+    for (const [key, c] of taken) {
+      const p = counterFor(key);
+      p.rows_read += c.rows_read;
+      p.rows_written += c.rows_written;
+      p.calls += c.calls;
+    }
     throw e;
   }
 }

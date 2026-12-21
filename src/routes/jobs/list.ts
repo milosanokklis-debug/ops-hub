@@ -45,7 +45,10 @@ export async function list(c: Ctx): Promise<Response> {
   const take = paging ? limit + 1 : 1000;
   // open=1 spells out the lane and the jobs_open index predicate (migration 0020): SQLite uses a partial index only
   // for a literal match, never through a bound-parameter OR: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes
-  const lane = openOnly && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
+  // a669afb0: a state filter spells out the stored state too (cancelled is stored as failed), so a caller with a lane
+  // seeks jobs_lane_state_created instead of reading every job.
+  const lane = (openOnly || state !== null) && c.caller.lane !== null ? "lane = ?1" : "(?1 IS NULL OR lane = ?1)";
+  const stored = state === null ? "" : ` AND state = '${state === "cancelled" ? "failed" : state}'`;
   const open = openOnly ? " AND state NOT IN ('done', 'failed', 'dead')" : "";
   // v3.57: scheduled=1 lists only the held drafts.
   const held = q.scheduled !== undefined && oneOf(q.scheduled, "scheduled", ["1"] as const) === "1" ? ` AND ${HELD}` : "";
@@ -58,7 +61,7 @@ export async function list(c: Ctx): Promise<Response> {
            UNION ALL SELECT job_id FROM job_progress WHERE at >= ?8)`;
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${summary ? `${SUMMARY_COLS}, created_at` : JOB_COLS} FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}${held}
+      `SELECT ${summary ? `${SUMMARY_COLS}, created_at` : JOB_COLS} FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${stored}${open}${held}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
          AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5)) AND (?7 IS NULL OR project_id = ?7)${changed}
        ORDER BY created_at, id LIMIT ?6`,

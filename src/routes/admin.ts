@@ -44,12 +44,16 @@ async function usage(c: Ctx): Promise<Response> {
   ]);
   const t = totals.results[0] as Record<string, number | null>;
   const d1 = await d1Today(db, c.now, await loadSettings(db));
+  // a669afb0: today's 15 largest D1 readers; reads today's d1_usage_keys rows (one per key seen, about 100).
+  const { results: top } = await db.prepare(
+    "SELECT key, rows_read, rows_written, calls FROM d1_usage_keys WHERE day = ? ORDER BY rows_read DESC, key LIMIT 15",
+  ).bind(d1.day).all();
   return json({
     by, range, since_day: since,
     totals: t.runs === null ? ZERO : t,
     rows: keyed(rows.results as { key: string }[]),
     days: keyed(days.results as { key: string }[]),
-    d1,
+    d1: { ...d1, top },
   });
 }
 
