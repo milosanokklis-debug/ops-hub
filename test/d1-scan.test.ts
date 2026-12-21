@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { countingDb } from "../src/d1-budget";
+import { processDeliveries } from "../src/github";
 import { expireLeases } from "../src/lease";
 import { deviceCall, makeDevice } from "./helpers";
 
@@ -71,5 +72,17 @@ describe("a669afb0: polling queries search an index, never scan jobs", () => {
     expect(skip.plan.join("\n")).toMatch(/SEARCH jobs USING (COVERING )?INDEX jobs_lease \(lease_expires_at/);
     expect(await env.DB.prepare("SELECT state, lease_expires_at FROM jobs WHERE id = 'ls-old'").first()).toEqual({ state: "approved", lease_expires_at: null });
     expect(await env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE id LIKE 'ls-live-%' AND state = 'building'").first("n")).toBe(40);
+  });
+
+  it("the hourly link_uses prune seeks an index on at and keeps the uses of the last 8 days", async () => {
+    const H = 3_600_000;
+    const T = Math.floor(Date.now() / H) * H;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO link_uses (token_hash, at) VALUES ('lu-old', ?), ('lu-new', ?)").bind(iso(T - 9 * 24 * H), iso(T - 24 * H)),
+    ]);
+    const ps = await plans(() => processDeliveries(env, T));
+    const del = ps.find((p) => /DELETE FROM link_uses/.test(p.sql))!;
+    expect(del.plan.filter((l) => /^SCAN link_uses\b/.test(l)), del.sql).toEqual([]);
+    expect((await env.DB.prepare("SELECT token_hash FROM link_uses WHERE token_hash LIKE 'lu-%'").all()).results).toEqual([{ token_hash: "lu-new" }]);
   });
 });
