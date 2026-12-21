@@ -14,10 +14,13 @@ async function event(type: string, at: number): Promise<number> {
     .bind(iso(at), type).first<{ id: number }>();
   return r!.id;
 }
+/** A heartbeat as POST /heartbeat stores it: the row plus the device's last_seen_at. */
 async function heartbeat(device: string, at: number): Promise<number> {
-  const r = await env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb) VALUES (?, ?, '0', NULL) RETURNING id")
-    .bind(device, iso(at)).first<{ id: number }>();
-  return r!.id;
+  const [r] = await env.DB.batch([
+    env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb) VALUES (?, ?, '0', NULL) RETURNING id").bind(device, iso(at)),
+    env.DB.prepare("UPDATE devices SET last_seen_at = max(COALESCE(last_seen_at, ''), ?2) WHERE id = ?1").bind(device, iso(at)),
+  ]);
+  return (r.results[0] as { id: number }).id;
 }
 const exists = async (table: string, id: number) => !!(await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).bind(id).first());
 
