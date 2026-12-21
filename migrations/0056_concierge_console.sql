@@ -3,7 +3,7 @@
 -- the trigger copied from the schema after 0055. No other table has an FK to them. Jobs, devices and tasks keep their
 -- three lanes.
 DROP TRIGGER console_events;
-CREATE TABLE console_messages_seq_old AS SELECT seq FROM sqlite_sequence WHERE name = 'console_messages';
+CREATE TABLE console_messages_seq_old AS SELECT rowid AS pos, seq FROM sqlite_sequence WHERE name = 'console_messages';
 
 CREATE TABLE consoles_new (
   lane              TEXT NOT NULL CHECK (lane IN ('personal', 'work', 'hub', 'concierge')),
@@ -71,10 +71,10 @@ ALTER TABLE console_messages_new RENAME TO console_messages;
 CREATE INDEX console_messages_lane ON console_messages (lane, seq);
 CREATE UNIQUE INDEX console_messages_client ON console_messages (turn_id, client_id) WHERE client_id IS NOT NULL;
 CREATE INDEX console_messages_terminal ON console_messages (lane, terminal, seq);
--- A seq is never reused, also when the newest messages were pruned or the table is empty.
-UPDATE sqlite_sequence SET seq = max(seq, COALESCE((SELECT seq FROM console_messages_seq_old), 0)) WHERE name = 'console_messages';
-INSERT INTO sqlite_sequence (name, seq) SELECT 'console_messages', seq FROM console_messages_seq_old
-  WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'console_messages');
+-- A seq is never reused, also when the newest messages were pruned. The counter keeps its old rowid: SQLite scans
+-- sqlite_sequence on every AUTOINCREMENT insert (https://www.sqlite.org/autoinc.html), so a later row costs more reads.
+DELETE FROM sqlite_sequence WHERE name = 'console_messages';
+INSERT INTO sqlite_sequence (rowid, name, seq) SELECT pos, 'console_messages', seq FROM console_messages_seq_old;
 DROP TABLE console_messages_seq_old;
 
 CREATE TABLE console_archives_new (
