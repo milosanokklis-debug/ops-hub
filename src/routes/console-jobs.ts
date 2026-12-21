@@ -23,7 +23,7 @@ export async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
-  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
+  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: c.caller.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
 }
 
 /** v3.76: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */

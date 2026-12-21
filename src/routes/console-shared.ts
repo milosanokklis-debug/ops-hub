@@ -1,6 +1,6 @@
 /** Contract v3.16: the lane console's row, how it reads, and its message helpers. */
 import { iso } from "../time";
-import type { Lane } from "../auth";
+import type { ConsoleKey } from "../auth";
 import { HttpError, notFound } from "../http";
 import type { Ctx } from "../router";
 import { onlyKeys } from "../validate";
@@ -16,7 +16,7 @@ export const BATCH_MS = 15 * 60_000;
 export const MAX_TERMINALS = 3;
 
 export interface ConsoleRow {
-  lane: Lane; terminal: number; project_id: string | null; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
+  lane: ConsoleKey; terminal: number; project_id: string | null; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
   consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;

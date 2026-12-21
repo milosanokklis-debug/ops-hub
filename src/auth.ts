@@ -9,6 +9,8 @@ import { canonicalString, verifySignature } from "../packages/client/src/sign";
 import { HttpError } from "./http";
 
 export type Lane = "personal" | "work" | "hub";
+/** v3.92: whose console it is: a lane's, or the Concierge's (a console key only, never a job's or device's lane). */
+export type ConsoleKey = Lane | "concierge";
 
 export interface Caller {
   kind: "device" | "person";
@@ -25,6 +27,8 @@ export interface Caller {
   turnKind?: string | null;
   /** v3.76: the project of a project console's turn; set with `console`, null on a lane terminal. */
   projectId?: string | null;
+  /** v3.92: a person proven to be the owner: an OWNER_EMAILS email in a verified token. Never the owner-site fallback. */
+  ownerVerified?: boolean;
 }
 
 const MAX_SKEW_SEC = 60;
@@ -83,20 +87,25 @@ export async function authenticatePerson(request: Request, env: Env): Promise<Ca
     throw badProof("invalid Access token");
   }
   // User tokens carry email; service tokens carry an empty sub and the client id in common_name.
-  if (typeof payload.email === "string" && payload.email) return { kind: "person", actor: `person:${payload.email.toLowerCase()}`, lane: null };
+  if (typeof payload.email === "string" && payload.email) {
+    const email = payload.email.toLowerCase();
+    return { kind: "person", actor: `person:${email}`, lane: null, ownerVerified: ownerEmails(env).includes(email) };
+  }
   if (typeof payload.common_name === "string" && payload.common_name) {
     const owner = await forwardedOwner(request, env, team, payload.common_name);
-    return { kind: "person", actor: owner ? `person:${owner}` : `service:${payload.common_name}`, lane: null };
+    return { kind: "person", actor: owner ? `person:${owner.email}` : `service:${payload.common_name}`, lane: null, ownerVerified: !!owner?.verified };
   }
   throw badProof("Access token has neither email nor common_name");
 }
 
 const csv = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
-async function forwardedOwner(request: Request, env: Env, team: string, clientId: string): Promise<string | null> {
+const ownerEmails = (env: Env) => csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
+
+async function forwardedOwner(request: Request, env: Env, team: string, clientId: string): Promise<{ email: string; verified: boolean } | null> {
   const token = request.headers.get("X-Owner-Access-Jwt");
   if (token === null) return null;
-  const emails = csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
+  const emails = ownerEmails(env);
   const site = csv(env.OWNER_SITE_CLIENT_IDS).includes(clientId);
   const skip = (why: string) => {
     if (!site) {
@@ -104,7 +113,7 @@ async function forwardedOwner(request: Request, env: Env, team: string, clientId
       return null;
     }
     console.warn(`X-Owner-Access-Jwt not verified for owner site service:${clientId}: ${why}; recorded as the owner`);
-    return emails[0] ?? "owner";
+    return { email: emails[0] ?? "owner", verified: false };
   };
   const aud = env.OWNER_FORWARD_AUD;
   const ids = csv(env.OWNER_FORWARD_CLIENT_IDS);
@@ -119,7 +128,7 @@ async function forwardedOwner(request: Request, env: Env, team: string, clientId
   const email = typeof payload.email === "string" ? payload.email.toLowerCase() : "";
   if (!email) return skip("token has no email");
   if (!emails.includes(email)) return skip("email not in OWNER_EMAILS");
-  return email;
+  return { email, verified: true };
 }
 
 // ---- Contract v3.16: console turn tokens ----
