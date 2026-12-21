@@ -134,7 +134,8 @@ describe("v3.43 hot queries never scan a table", () => {
     const auditors = (await statements(() => personCall("GET", "/admin/health"))).find((q) => /role = 'auditor'/.test(q))!;
     expect((await plan(auditors)).join("\n"), "the auditors read seeks role through an index").toMatch(/SEARCH agent_runs USING (COVERING )?INDEX \w+ \(role=\?/);
     await latest("auditorsLoop", () => auditorsLoop(env.DB, Date.now()), /JOIN heartbeats h/);
-    await latest("GET /runs", () => personCall("GET", "/runs"), /FROM heartbeats h/);
+    const runs = await statements(() => personCall("GET", "/runs"));
+    expect(runs.filter((q) => /heartbeats/.test(q)), "a669afb0 GET /runs reads devices.last_seen_at, not heartbeats").toEqual([]);
   });
 
   it("v3.55 rollupHeartbeats and the hourly prune range-read heartbeats and heartbeat_hourly through their indexes", async () => {

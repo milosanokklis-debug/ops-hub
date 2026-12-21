@@ -37,15 +37,21 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
   return json({ queued: true }, 202);
 }
 
-const KEEP_MS = 30 * 24 * 3_600_000;
+// a669afb0: 2 days, not 30: a processed delivery is only looked at again while debugging a recent merge.
+const KEEP_MS = 2 * 24 * 3_600_000;
 
 /** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. True when one was processed. */
 export async function processDeliveries(env: Env, nowMs: number): Promise<boolean> {
   const db = env.DB;
   const now = iso(nowMs);
-  await db.prepare("DELETE FROM webhook_deliveries WHERE processed_at IS NOT NULL AND processed_at < ?").bind(iso(nowMs - KEEP_MS)).run();
-  // One-tap links expire after 7 days, so their use records can go after 8.
-  await db.prepare("DELETE FROM link_uses WHERE at < ?").bind(iso(nowMs - 8 * 24 * 3_600_000)).run();
+  // a669afb0: the retention prunes run hourly (minute 0), so a minute with nothing to process reads ~0 rows.
+  if (new Date(nowMs).getUTCMinutes() === 0) {
+    await db.batch([
+      db.prepare("DELETE FROM webhook_deliveries WHERE processed_at IS NOT NULL AND processed_at < ?").bind(iso(nowMs - KEEP_MS)),
+      // One-tap links expire after 7 days, so their use records can go after 8.
+      db.prepare("DELETE FROM link_uses WHERE at < ?").bind(iso(nowMs - 8 * 24 * 3_600_000)),
+    ]);
+  }
   const { results } = await db.prepare("SELECT id, event, payload FROM webhook_deliveries WHERE processed_at IS NULL ORDER BY received_at LIMIT 50")
     .all<{ id: string; event: string; payload: string }>();
   for (const d of results) {

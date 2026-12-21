@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceCall, makeDevice, personCall } from "./helpers";
-import { fakeFcm, serviceAccount, tick } from "./loop-helpers";
+import { fakeFcm, serviceAccount, tick, fiveMinTick } from "./loop-helpers";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const M = 60_000;
@@ -122,7 +122,7 @@ describe("evening check-in", () => {
     const token = await phone();
     const fcm = fakeFcm();
     const sa = await serviceAccount();
-    const now = Date.now();
+    const now = fiveMinTick();
     await personCall("PUT", "/settings", { summary_time: hhmm(now + 12 * H), checkin_time: hhmm(now + 2 * M) });
     const a = await upsert({ title: "Unanswered A", source: "manual" });
     const b = await upsert({ title: "Answered B", source: "manual" });
@@ -153,7 +153,8 @@ describe("evening check-in", () => {
   });
 
   it("AC-8.6 with phone push off (no FCM_SERVICE_ACCOUNT) prompts are on GET /v1/notifications and the check-in still rolls unanswered items", async () => {
-    const now = Date.now();
+    // A later 5-minute mark than the test above: a check-in at the same time would share its dedupe key.
+    const now = fiveMinTick(Date.now() + 5 * M);
     await personCall("PUT", "/settings", { summary_time: hhmm(now + 12 * H), checkin_time: hhmm(now + 2 * M) });
     const a = await upsert({ title: "Web only A", source: "manual" });
     await personCall("PUT", "/schedule", {

@@ -1,6 +1,6 @@
 -- Contract v3.92: the Concierge has a console of its own, so the three console tables take the key 'concierge' next to
 -- the lanes. SQLite cannot change a CHECK: each table is rebuilt with every column, default, other CHECK, index and
--- the trigger copied from the schema after 0055. No other table has an FK to them. Jobs, devices and tasks keep their
+-- the trigger copied from the schema after 0058. No other table has an FK to them. Jobs, devices and tasks keep their
 -- three lanes.
 DROP TRIGGER console_events;
 CREATE TABLE console_messages_seq_old AS SELECT rowid AS pos, seq FROM sqlite_sequence WHERE name = 'console_messages';

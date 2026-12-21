@@ -94,7 +94,7 @@ describe("D1 daily read guard", () => {
   it("GET /admin/usage shows today's d1 totals and whether loops are paused", async () => {
     await setReads(4_500_000);
     const r = (await (await personCall("GET", "/admin/usage?by=agent&range=1d")).json()) as { d1: Record<string, unknown> };
-    expect(r.d1).toEqual({ day: TODAY, rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: true });
+    expect(r.d1).toEqual({ day: TODAY, rows_read: expect.any(Number), rows_written: expect.any(Number), limit: 5_000_000, guard_pct: 80, paused: true, top: expect.any(Array) });
     expect(r.d1.rows_read).toBeGreaterThanOrEqual(4_500_000);
   });
 });

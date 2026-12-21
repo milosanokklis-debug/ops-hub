@@ -96,7 +96,7 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
        SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.agent, r.job_id, j.title AS job_title, r.repo,
          r.started_at, r.ended_at, r.outcome, r.model, r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens,
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
-         (r.ended_at IS NULL AND COALESCE(j.state NOT IN ${FINISHED}, 1) AND max(r.updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = r.device_id), '')) > ?1) AS running
+         (r.ended_at IS NULL AND COALESCE(j.state NOT IN ${FINISHED}, 1) AND max(r.updated_at, COALESCE(d.last_seen_at, '')) > ?1) AS running
        FROM agent_runs r JOIN devices d ON d.id = r.device_id LEFT JOIN jobs j ON j.id = r.job_id
        WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)${o.agent ? " AND r.agent = ?8" : ""}
      ) WHERE ?6 = 0 OR running = 1
@@ -154,7 +154,7 @@ export async function pruneRuns(db: D1Database, nowMs: number): Promise<void> {
       `UPDATE agent_runs SET ended_at = ?1, outcome = 'unknown', updated_at = ?1
        WHERE lane IN ('personal', 'work', 'hub') AND ended_at IS NULL
          AND (EXISTS (SELECT 1 FROM jobs j WHERE j.id = agent_runs.job_id AND j.state IN ${FINISHED})
-           OR max(updated_at, COALESCE((SELECT max(h.at) FROM heartbeats h WHERE h.device_id = agent_runs.device_id), '')) <= ?2)`,
+           OR max(updated_at, COALESCE((SELECT d.last_seen_at FROM devices d WHERE d.id = agent_runs.device_id), '')) <= ?2)`,
     ).bind(iso(nowMs), iso(nowMs - RUN_STALE_MS)),
   ]);
 }

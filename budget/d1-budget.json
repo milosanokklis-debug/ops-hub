@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.74,
+  "ci_headroom": 0.71,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -15,9 +15,9 @@
   "entries": [
     {
       "name": "loop:progress",
-      "runs_per_day": 1440,
+      "runs_per_day": 288,
       "max_rows_read": 3,
-      "note": "every minute"
+      "note": "every 5 minutes (a669afb0; was every minute): the 24-hour lookback still catches blocks that ended in the skipped minutes"
     },
     {
       "name": "loop:warn",
@@ -54,13 +54,13 @@
       "name": "loop:github",
       "runs_per_day": 1440,
       "max_rows_read": 3,
-      "note": "every minute"
+      "note": "every minute: the unprocessed deliveries only; a669afb0: the processed-delivery and link_uses prunes run hourly at minute 0 (measured here, at minute 0)"
     },
     {
       "name": "loop:lease",
       "runs_per_day": 1440,
-      "max_rows_read": 84,
-      "note": "every minute"
+      "max_rows_read": 3,
+      "note": "every minute; a669afb0: the skip check seeks the partial index jobs_lease (expired leases only), not every leased job through jobs_state_updated (was 56 a run on the seed, now 1)"
     },
     {
       "name": "loop:commands",
@@ -84,22 +84,18 @@
       "name": "loop:runs",
       "runs_per_day": 24,
       "max_rows_read": 8,
-      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one heartbeats_device_at search per open run (measured 5 + 50%). allow_scan: those two correlated lookups are index searches, once per open run (the open runs only, not the table).",
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table).",
       "allow_scan": [
-        "correlated:jobs",
-        "correlated:heartbeats"
+        "correlated:jobs"
       ]
     },
     {
       "name": "loop:prune",
       "runs_per_day": 24,
       "max_rows_read": 962,
-      "note": "hourly, projected in steady state: one hour of heartbeats and job.renewed events crossing 7 days at the seed's rates (measured 641). The seed's stale backlog clear is bounded on its own: one_off_max_rows_read (measured 12486 + 50%) and one_off_max_rounds (MAX_ROUNDS in src/prune.ts). allow_scan: each old heartbeat keeps its device's latest one: an index search per deleted row.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ],
-      "one_off_max_rows_read": 18729,
-      "one_off_max_rounds": 10
+      "note": "hourly, projected in steady state: one hour of heartbeats and job.renewed events crossing 7 days at the seed's rates (measured 641; a669afb0: 660). a669afb0: one set-based heartbeat DELETE a round, devices outer and heartbeats_device_at range-read below min(cutoff, devices.last_seen_at), so each device keeps its latest heartbeat with no per-row subquery; at most 3 rounds (MAX_ROUNDS in src/prune.ts), so the seed's stale backlog drains over a few runs, each bounded by one_off_max_rows_read (measured 7533 + 50%) and one_off_max_rounds.",
+      "one_off_max_rows_read": 11300,
+      "one_off_max_rounds": 3
     },
     {
       "name": "loop:projects",
@@ -218,7 +214,7 @@
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,
-      "note": "3 listeners every 60 s"
+      "note": "3 listeners every 60 s; a669afb0: plus the devices.last_seen_at update by primary key (measured 5)"
     },
     {
       "name": "GET /v1/pc-agents",
@@ -271,28 +267,19 @@
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
       "runs_per_day": 480,
       "max_rows_read": 2,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s; a device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/runs?lane=work&limit=30",
       "runs_per_day": 480,
       "max_rows_read": 135,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s; a device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/runs?lane=hub&agent=ops-builder&limit=10",
       "runs_per_day": 50,
       "max_rows_read": 60,
-      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per listed run.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. A device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/prs?lane=work&since={since}",
@@ -444,9 +431,9 @@
     {
       "name": "GET /d/v1/jobs?state=draft",
       "runs_per_day": 6,
-      "max_rows_read": 5100,
-      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. allow_scan: the draft list reads every job (measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
-      "allow_scan": ["correlated:jobs", "scan:jobs"]
+      "max_rows_read": 20,
+      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. a669afb0: the state filter seeks jobs_lane_state_created, so the draft list reads only the lane's drafts (was every job, measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "GET /v1/updates?latest=1&lane=work",

@@ -1,9 +1,9 @@
 import { authenticateDevice, authenticatePerson } from "./auth";
 import { bumpChanges, changedBy } from "./changes";
 import { d1QuotaResponse, errorResponse, HttpError, isD1Quota, json, notFound } from "./http";
-import { match, type Base } from "./router";
+import { match, routeKey, type Base } from "./router";
 import { routes } from "./routes/all";
-import { handlePublic } from "./routes/public";
+import { handlePublic, publicKey } from "./routes/public";
 import { flushUsage, meter } from "./d1-budget";
 import { tick } from "./tick";
 
@@ -19,8 +19,11 @@ async function health(env: Env): Promise<Response> {
   }
 }
 
-async function handle(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function handle(request: Request, rawEnv: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  const [base, path]: [Base | null, string] = url.pathname.startsWith("/d/v1/") ? ["device", url.pathname.slice(5)]
+    : url.pathname.startsWith("/v1/") ? ["person", url.pathname.slice(3)] : [null, ""];
+  const env = meter(rawEnv, base ? routeKey(routes, base, request.method, path) : publicKey(request.method, url.pathname));
   if (url.pathname === "/health" && request.method === "GET") return health(env);
   const now = Date.now();
   // The signature covers the raw bytes; handlers get the decoded text.
@@ -34,11 +37,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
     if (res) return res;
     throw notFound();
   }
-  let base: Base;
-  let path: string;
-  if (url.pathname.startsWith("/d/v1/")) [base, path] = ["device", url.pathname.slice(5)];
-  else if (url.pathname.startsWith("/v1/")) [base, path] = ["person", url.pathname.slice(3)];
-  else throw notFound();
+  if (!base) throw notFound();
   // Proof first, so unknown routes reveal nothing to unauthenticated callers.
   const caller = base === "device" ? await authenticateDevice(request, env, raw, now) : await authenticatePerson(request, env);
   const m = match(routes, base, request.method, path);
@@ -49,7 +48,7 @@ async function handle(request: Request, env: Env, ctx: ExecutionContext): Promis
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      const res = await handle(request, meter(env), ctx);
+      const res = await handle(request, env, ctx);
       ctx.waitUntil(flushUsage(env.DB, Date.now()).catch((e) => console.error("d1 usage not flushed", e)));
       if (changedBy(request.method, new URL(request.url).pathname, res.status))
         ctx.waitUntil(bumpChanges(env.DB).catch((e) => console.error("change stamp not bumped", e)));
@@ -65,7 +64,7 @@ export default {
     }
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    await tick(meter(env), controller.scheduledTime, controller.cron, (p) => ctx.waitUntil(p));
+    await tick(env, controller.scheduledTime, controller.cron, (p) => ctx.waitUntil(p));
     await flushUsage(env.DB, controller.scheduledTime, true).catch((e) => console.error("d1 usage not flushed", e));
   },
 } satisfies ExportedHandler<Env>;

@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { pruneHistory } from "../src/prune";
+import { STAMP_LAST_SEEN } from "./budget-seed";
 import { makeDevice } from "./helpers";
 
 const M = 60_000;
@@ -27,6 +28,7 @@ beforeAll(async () => {
     }
     await env.DB.batch(stmts);
   }
+  await env.DB.prepare(STAMP_LAST_SEEN).run();
 }, 60_000);
 
 describe("heartbeat reads stay bounded on 50k heartbeats", () => {

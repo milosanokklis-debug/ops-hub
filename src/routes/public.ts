@@ -82,6 +82,13 @@ async function applyLink(c: PublicCtx, p: LinkPayload, minutes: number | null): 
   }
 }
 
+/** The D1 usage key of a /p/* request: the route's pattern, never the path, which can carry a token. */
+export function publicKey(method: string, path: string): string {
+  const m = /^\/p\/(?:(a)\/[^/]+|(mcp)(?:\/[^/]+)?|(github))$/.exec(path);
+  if (!m || method !== "POST") return "route:other";
+  return m[1] ? "route:POST /p/a/:id" : `route:POST /p/${m[2] ?? m[3]}`;
+}
+
 /** Dispatches /p/*; null when no public route matches. */
 export async function handlePublic(c: PublicCtx): Promise<Response | null> {
   const path = c.url.pathname;

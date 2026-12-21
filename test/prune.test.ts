@@ -1,7 +1,9 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import { countingDb } from "../src/d1-budget";
 import { pruneHistory } from "../src/prune";
 import { pruneRuns } from "../src/routes/runs";
+import { STAMP_LAST_SEEN } from "./budget-seed";
 import { makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
@@ -14,10 +16,13 @@ async function event(type: string, at: number): Promise<number> {
     .bind(iso(at), type).first<{ id: number }>();
   return r!.id;
 }
+/** A heartbeat as POST /heartbeat stores it: the row plus the device's last_seen_at. */
 async function heartbeat(device: string, at: number): Promise<number> {
-  const r = await env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb) VALUES (?, ?, '0', NULL) RETURNING id")
-    .bind(device, iso(at)).first<{ id: number }>();
-  return r!.id;
+  const [r] = await env.DB.batch([
+    env.DB.prepare("INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb) VALUES (?, ?, '0', NULL) RETURNING id").bind(device, iso(at)),
+    env.DB.prepare("UPDATE devices SET last_seen_at = max(COALESCE(last_seen_at, ''), ?2) WHERE id = ?1").bind(device, iso(at)),
+  ]);
+  return (r.results[0] as { id: number }).id;
 }
 const exists = async (table: string, id: number) => !!(await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).bind(id).first());
 
@@ -50,6 +55,7 @@ describe("hourly prune of renew events and heartbeats", () => {
     const dev = (await makeDevice("work")).id;
     const rows = Array.from({ length: 1200 }, (_, i) => `('${dev}', '${iso(now - 9 * D + i * 60_000)}', '0')`);
     await env.DB.prepare(`INSERT INTO heartbeats (device_id, at, running_jobs) VALUES ${rows.join(",")}`).run();
+    await env.DB.prepare(STAMP_LAST_SEEN).run();
     const count = async () => (await env.DB.prepare("SELECT count(*) AS n FROM heartbeats WHERE device_id = ?").bind(dev).first<{ n: number }>())!.n;
     const spy = vi.spyOn(env.DB, "batch");
     await pruneHistory(env.DB, now);
@@ -105,5 +111,53 @@ describe("prune closes stale open runs", () => {
       { run_key: "nojob", ended_at: null, outcome: null },
       { run_key: "stale", ended_at: iso(now), outcome: "unknown" },
     ]);
+  });
+});
+
+describe("a669afb0: set-based heartbeat prune", () => {
+  it("3 devices keep the same heartbeats (the newer than 7 days and each device's latest) and the prune runs one heartbeats DELETE a round", async () => {
+    const now = Math.floor(Date.now() / H) * H;
+    const devs = [(await makeDevice("work")).id, (await makeDevice("work")).id, (await makeDevice("work")).id];
+    const keep: number[] = [];
+    let old = 0;
+    for (const [k, dev] of devs.entries()) {
+      const rows = Array.from({ length: 100 }, (_, i) => `('${dev}', '${iso(now - 9 * D + i * 60_000)}', '0')`);
+      await env.DB.prepare(`INSERT INTO heartbeats (device_id, at, running_jobs) VALUES ${rows.join(",")}`).run();
+      old += rows.length;
+      // The third device went quiet 8 days ago: only its latest old heartbeat stays.
+      if (k === 2) keep.push(await heartbeat(dev, now - 8 * D));
+      else for (let i = 0; i < 3; i++) keep.push(await heartbeat(dev, now - i * H));
+    }
+    const { db, counter } = countingDb(env.DB);
+    const spy = vi.spyOn(db, "batch");
+    const prep = vi.spyOn(env.DB, "prepare");
+    await pruneHistory(db, now);
+    const rounds = spy.mock.calls.length;
+    const deletes = prep.mock.calls.filter(([sql]) => /DELETE FROM heartbeats/.test(sql)).length;
+    spy.mockRestore();
+    prep.mockRestore();
+    const left = (await env.DB.prepare(`SELECT id FROM heartbeats WHERE device_id IN (?, ?, ?) ORDER BY id`).bind(...devs).all<{ id: number }>()).results;
+    expect(left.map((r) => r.id)).toEqual(keep);
+    expect(rounds).toBeLessThanOrEqual(3);
+    // Set-based: one heartbeats DELETE a round, however many devices (before: one per device a round).
+    expect(deletes).toBe(rounds);
+    // D1 reads about 4 rows per row a bounded (LIMIT) delete removes: the id list, the row and its index entry.
+    expect(counter.rows_read, `deleted ${old}`).toBeLessThan(4 * old + 50);
+  });
+
+  it("a large backlog is pruned in at most 3 rounds of at most 500 rows a statement", async () => {
+    const now = Math.floor(Date.now() / H) * H;
+    const dev = (await makeDevice("work")).id;
+    const rows = Array.from({ length: 2500 }, (_, i) => `('${dev}', '${iso(now - 20 * D + i * 60_000)}', '0')`);
+    for (let i = 0; i < rows.length; i += 500) await env.DB.prepare(`INSERT INTO heartbeats (device_id, at, running_jobs) VALUES ${rows.slice(i, i + 500).join(",")}`).run();
+    await heartbeat(dev, now - H);
+    const spy = vi.spyOn(env.DB, "batch");
+    await pruneHistory(env.DB, now);
+    const res = (await Promise.all(spy.mock.results.map((r) => r.value as Promise<D1Result[]>))).flat();
+    spy.mockRestore();
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(Math.max(...res.map((r) => r.meta.changes))).toBeLessThanOrEqual(500);
+    const n = (await env.DB.prepare("SELECT count(*) AS n FROM heartbeats WHERE device_id = ?").bind(dev).first<{ n: number }>())!.n;
+    expect(n).toBe(2501 - 1500);
   });
 });
