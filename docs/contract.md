@@ -87,6 +87,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs, POST /console/jobs | A create whose `idempotency_key` matches an existing job in another project, or outside any project when the caller is a project console turn (and the reverse), is 409 `idempotency_conflict` and changes nothing. A retry from the same project or the same lane still returns the existing row (200). No client change; see v3.84 | v3.84 |
 | POST /jobs/:id/flags/helpmee/clear | A device may clear a `helpmee` flag that a later job state change made stale (a job event after the flag's `flag.set` carries another state than the job had when it was set); a live one is still 403. A person's clear is unchanged. No client change; see v3.85 | v3.85 |
 | POST /queue/claim | Optional `exclude_repos` (0 to 60 owner/name, else 422): the claim skips jobs whose repo or a related repo is one of them (case-insensitive). Without it, or empty, unchanged; a hub before it ignores the field. Client 0.40.0; see v3.86 | v3.86 |
+| New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0054; client 0.41.0 (`setProjectLabel`); see v3.87 | v3.87 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2476,3 +2477,21 @@ a newer job on a repo with room waited for hours with a build slot free (kit fau
   so it is no per-poll claim. Budget entry `POST /d/v1/queue/claim`: 300 claims a day x 99 rows, about 30k rows a
   day. A `related_repos` value that is not JSON counts as none (it cannot fail the claim).
 - **Client 0.40.0.** `claim({stage, exclude_projects?, agent?, exclude_repos?})`.
+
+## Contract v3.87: project labels
+
+- **What.** A project carries `label`, the owner's own tag (`ongoing`, `paused`, `done`, `archived`, or a short custom
+  label), separate from the system `state`. Labels never change what a state allows, and any state or project kind
+  may carry one.
+- **Store.** Migration 0054 adds the nullable column `projects.label` (NULL = no label).
+- **Read.** `GET /projects` rows and `GET /projects/:id` carry `label` (string or null). No server-side label filter:
+  the site filters the list it already loads.
+- **Write (person; a device gets 403).** `PATCH /projects/:id` `{label: string | null}`, only that key. The label is
+  trimmed and lowercased and must then match `^[a-z0-9][a-z0-9 -]{0,23}$`; anything else, a missing `label` or an
+  extra key is 422 `bad_body`. `null` clears it. Logs one change (`kind: note`, text `label <old|none> -> <new|none>`)
+  and answers the full project; 404 for an unknown id.
+- **Order.** Hub before the site: an older hub answers `PATCH /projects/:id` with 404 and sends no `label` (the site
+  reads it as no label).
+- **D1 reads per day.** No new read path: the label rides on the existing `GET /projects` read. One write per owner
+  label change (a few a day).
+- **Client** 0.41.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.

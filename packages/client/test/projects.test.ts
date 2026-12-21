@@ -75,6 +75,19 @@ describe("v3.39 start sections", () => {
   });
 });
 
+describe("v3.87 project label", () => {
+  it("setProjectLabel sends PATCH /projects/:id with only the label", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: BASE, fetch: f });
+    await c.setProjectLabel("p1", "done");
+    await c.setProjectLabel("p 2", null);
+    expect(seen.map(call)).toEqual([
+      ["PATCH /v1/projects/p1", { label: "done" }],
+      ["PATCH /v1/projects/p%202", { label: null }],
+    ]);
+  });
+});
+
 describe("v3.77 the done gate", () => {
   it("step 2: finishProject POSTs the proof to /projects/:id/finish; Project carries verify_requested_at and verified_at", async () => {
     const keys = await generateDeviceKeys();
