@@ -3,7 +3,8 @@ import type { Caller } from "../../auth";
 import { eventFor, newToken, type EventMeta } from "../../events";
 import { HttpError, json, notFound } from "../../http";
 import type { Ctx } from "../../router";
-import { PR_URL, prUrls } from "../../validate";
+import { enqueue, helpmeeNotice } from "../../notify";
+import { LANES, PR_URL, prUrls } from "../../validate";
 import { wrongLane } from "../tasks";
 
 export const LEASE_MS = 10 * 60 * 1000;
@@ -59,10 +60,16 @@ export const STATES = ["ready", "claimed", "questions", "running", "draft", "qua
  */
 export function setFlag(db: D1Database, jobId: string, kind: string, reason: string, m: EventMeta, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
   const token = newToken();
+  const flagId = crypto.randomUUID();
+  // v3.88: a HELPMEE that really inserted queues one push; the job's lane (read in SQL) picks the content.
+  const push = kind !== "helpmee" ? [] : LANES.flatMap((lane) =>
+    enqueue(db, { kind: "helpmee", dedupe_key: `helpmee:${flagId}`, ...helpmeeNotice(lane, jobId, reason) }, Date.parse(m.at),
+      "EXISTS (SELECT 1 FROM job_flags f JOIN jobs j ON j.id = f.job_id WHERE f.wtoken = ? AND j.lane = ?)", [token, lane]));
   return [
     db.prepare(`INSERT OR IGNORE INTO job_flags (id, job_id, kind, reason, set_by, set_at, wtoken) SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${guard}`)
-      .bind(crypto.randomUUID(), jobId, kind, reason.slice(0, 2000), m.actor, m.at, token, ...gb),
+      .bind(flagId, jobId, kind, reason.slice(0, 2000), m.actor, m.at, token, ...gb),
     eventFor(db, "job_flags", token, { ...m, type: "flag.set" }, "json_object('job_id', job_id, 'kind', kind)"),
+    ...push,
   ];
 }
 

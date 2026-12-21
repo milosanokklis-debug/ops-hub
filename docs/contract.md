@@ -88,6 +88,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/flags/helpmee/clear | A device may clear a `helpmee` flag that a later job state change made stale (a job event after the flag's `flag.set` carries another state than the job had when it was set); a live one is still 403. A person's clear is unchanged. No client change; see v3.85 | v3.85 |
 | POST /queue/claim | Optional `exclude_repos` (0 to 60 owner/name, else 422): the claim skips jobs whose repo or a related repo is one of them (case-insensitive). Without it, or empty, unchanged; a hub before it ignores the field. Client 0.40.0; see v3.86 | v3.86 |
 | New PATCH /projects/:id (person only; a device gets 403); `label` on GET /projects and GET /projects/:id | The owner's project label (ongoing, paused, done, archived or a custom 1-24 char label), separate from `state`. Migration 0054; client 0.41.0 (`setProjectLabel`); see v3.87 | v3.87 |
+| GET /notifications, POST /console/finish, HELPMEE flags | Notification kinds `console` (a done console turn with text) and `helpmee` (a HELPMEE flag), and a nullable `link`; web tokens get a `webpush` FCM block, push data gains `link`; a work-lane push has no body. Migration 0055; client 0.42.0; see v3.88 | v3.88 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -223,7 +224,7 @@ The hub's outbox. Every push the hub sends is one row; it is written first and d
 | Field | Type | Notes |
 |---|---|---|
 | id | string | |
-| kind | string | summary, progress, checkin, warning, proposal, offline or dead |
+| kind | string | summary, progress, checkin, warning, proposal, offline or dead; console or helpmee (v3.88) |
 | dedupe_key | string | Unique. The same key is never queued twice, so nothing repeats |
 | title, body | string | Fixed wording, built from stored data |
 | actions | Action[] | Buttons for the whole notification (e.g. Approve, Reject) |
@@ -232,6 +233,7 @@ The hub's outbox. Every push the hub sends is one row; it is written first and d
 | hold_until | string or null | Not delivered before this time (quiet hours, a running block) |
 | created_at, sent_at | string, string or null | |
 | last_error | string or null | e.g. no_channel when no push channel is set up |
+| link | string or null | v3.88: the website path a tap opens (console and helpmee); null for the other kinds |
 
 Action: {label, url}. `url` is a signed one-tap link (`/p/a/<token>`). One POST to it is the whole answer.
 
@@ -2495,3 +2497,42 @@ a newer job on a repo with room waited for hours with a build slot free (kit fau
 - **D1 reads per day.** No new read path: the label rides on the existing `GET /projects` read. One write per owner
   label change (a few a day).
 - **Client** 0.41.0: `setProjectLabel(id, label)`, and `label` on `ProjectSummary` and `Project`.
+
+## Contract v3.88: web push for console replies and HELPMEEs
+
+Two notification kinds, `console` and `helpmee`, and a nullable `link` on Notification (a website path; null for the
+other kinds; migration 0055 rebuilds `notifications`, keeping every row and its `notification_items`).
+
+- **console.** `POST /d/v1/console/finish` with outcome `done` queues one, in the finish batch and only while the turn
+  is still held, from the turn's last `role = console`, `kind = text` message with non-blank text. Dedupe key
+  `console:<lane>:<terminal>:<turn_id>`, so a turn queues at most one. Outcome `error` or `stopped`, or a turn
+  without text, queues none.
+- **helpmee.** Every HELPMEE flag that really inserts (an owner question from a device, `POST /jobs/<id>/flags`
+  with kind helpmee, the auto-retry cap) queues one in the same batch, selected through the new flag's write token.
+  Dedupe key `helpmee:<flag id>`. A HELPMEE while one is active, and every Steven question, queues none.
+- **Push data.** The data message gains `link` when the notification has one; the other keys are unchanged. A token
+  registered with platform `web` gets `webpush: {headers: {Urgency: "high", TTL: "3600"}}` and no `android` block;
+  every other token gets `android: {priority: "HIGH"}` as before. The website's service worker shows `title` and
+  `body` (tag `notification_id`) and opens `link` on a tap.
+- **Per lane.** FCM is a third party, so a work-lane push carries no text:
+
+  | Lane of the console or job | title | body | link |
+  |---|---|---|---|
+  | personal | `Personal console replied` / `Personal job needs you` | first 140 chars of the reply (markdown stripped) / of the HELPMEE reason | `/ops/voice` / `/ops/jobs/<id>` |
+  | hub | `Hub console replied` / `Hub job needs you` | same as personal | same |
+  | work | `Work console replied` / `Work job needs you` | empty | same |
+
+  Who receives: `deliver` sends every notification to every registered token, with no lane filter. Only personal-lane
+  devices and persons may register tokens (`personalOnly` on `/push/register`, unchanged), so every token is the
+  owner's.
+- **Order.** Hub first, then the website (it registers `web` tokens and handles the push in its service worker). A
+  hub before v3.88 sends web tokens the android block, which a browser ignores.
+- **D1 reads per day.** No new loop. A done finish reads the turn's messages back from the newest
+  (index `console_messages (lane, terminal, seq)`, at most the turn's messages), then the finish batch: about 100
+  turns x 50 rows (measured 42), 5k rows a day. A HELPMEE adds three guarded inserts, each a `job_flags (wtoken)`
+  index lookup, with their event inserts: under 20 a day x 110 rows (measured 101), 2.2k rows a day.
+  `budget/d1-budget.json` lists both (`POST /d/v1/console/finish`, `POST /v1/jobs/job-100/flags`); its
+  `ci_headroom` goes from 0.73 to 0.74 for them (projection about 3.66M of the 5M D1 limit). The
+  per-minute `deliver` reads one more column of `push_tokens`. New writes: one row per finished turn with text and
+  per HELPMEE, under 100 a day.
+- **Client 0.42.0.** `NotificationKind` gains `console` and `helpmee`; `HubNotification` gains `link`.

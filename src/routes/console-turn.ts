@@ -1,5 +1,6 @@
 /** Contract v3.16 device routes: the lane's device polls, claims a turn, streams its output and finishes it. */
 import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
+import { consoleNotice, enqueue } from "../notify";
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -178,8 +179,16 @@ async function finish(c: Ctx): Promise<Response> {
   const detail = str(b.detail, "detail", { optional: true, nullable: true, max: 2000 }) ?? null;
   const db = c.env.DB;
   const at = iso(c.now);
+  // v3.88: a done turn's last text reply becomes one push; written only while this turn is still held.
+  const reply = outcome === "done" ? await db.prepare(
+    `SELECT json_extract(body, '$.text') AS text FROM console_messages
+     WHERE lane = ? AND terminal = ? AND seq > ? AND turn_id = ? AND role = 'console' AND kind = 'text' AND trim(COALESCE(json_extract(body, '$.text'), '')) <> ''
+     ORDER BY seq DESC LIMIT 1`,
+  ).bind(t.lane, t.terminal, t.consumed_seq, t.turn_id).first<{ text: string }>() : null;
   // session_id is set before the turn columns are cleared (SET reads the old row, so turn_resets is still the turn's).
   await db.batch([
+    ...(reply ? enqueue(db, { kind: "console", dedupe_key: `console:${t.lane}:${t.terminal}:${t.turn_id}`, ...consoleNotice(t.lane, String(reply.text)) }, c.now,
+      "EXISTS (SELECT 1 FROM consoles WHERE lane = ? AND turn_id = ?)", [t.lane, t.turn_id]) : []),
     // The detail goes in first, and only while this turn is still held (a restart claim may have ended it).
     ...(outcome === "error" && detail ? [db.prepare(
       `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)

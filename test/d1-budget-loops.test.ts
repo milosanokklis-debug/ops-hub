@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
-import { consoleTurn } from "./console-helpers";
+import { consoleCall, consoleTurn } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
@@ -134,6 +134,17 @@ async function requestFor(name: string): Promise<Request> {
     await personCall("POST", `/projects/${id}/console`, {});
     return personReq(method, `/projects/${id}/console`);
   }
+  if (path === "/d/v1/console/finish") {
+    // v3.88: a turn's worst case for the reply read, its text first and 19 tool messages after it.
+    const token = await consoleTurn(work);
+    const messages = [{ kind: "text", body: { text: "**Done.** the reply" } }, ...Array.from({ length: 19 }, () => ({ kind: "tool", body: { name: "Bash" } }))];
+    const r = await consoleCall(work, "POST", "/console/messages", { messages }, token);
+    if (r.status !== 200) throw new Error(`console messages: ${r.status}`);
+    const req = await deviceReq(work, method, path.slice(5), { outcome: "done" });
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
+  if (path === "/v1/jobs/job-100/flags") return personReq(method, path.slice(3), { kind: "helpmee", reason: "budget" });
   if (path === "/d/v1/queue/claim") {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
@@ -160,6 +171,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.77: the manager's POST /projects/:id/finish has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
+  });
+
+  it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });
 
   it("every tick loop has a budget entry", () => {

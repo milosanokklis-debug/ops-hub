@@ -39,17 +39,23 @@ async function accessToken(sa: ServiceAccount, nowMs: number): Promise<string> {
 
 export type SendResult = "ok" | "unregistered" | `error:${string}`;
 
+export interface PushTarget { token: string; platform: string }
+
+/** v3.88: web tokens get a webpush block, every other token the android block. */
+const platformBlock = (platform: string) =>
+  platform === "web" ? { webpush: { headers: { Urgency: "high", TTL: "3600" } } } : { android: { priority: "HIGH" } };
+
 /** Sends one data message per token. */
-export async function sendData(sa: ServiceAccount, tokens: string[], data: Record<string, string>, nowMs: number): Promise<SendResult[]> {
+export async function sendData(sa: ServiceAccount, tokens: PushTarget[], data: Record<string, string>, nowMs: number): Promise<SendResult[]> {
   const bearer = await accessToken(sa, nowMs);
   const url = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`;
   return Promise.all(
-    tokens.map(async (token): Promise<SendResult> => {
+    tokens.map(async ({ token, platform }): Promise<SendResult> => {
       try {
         const res = await fetch(url, {
           method: "POST",
           headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-          body: JSON.stringify({ message: { token, data, android: { priority: "HIGH" } } }),
+          body: JSON.stringify({ message: { token, data, ...platformBlock(platform) } }),
         });
         if (res.ok) return "ok";
         // Only FCM's UNREGISTERED error code drops a token; a plain 404 (e.g. a wrong project) must not.

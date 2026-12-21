@@ -148,6 +148,8 @@ summary from `GET /v1/notifications`. Do these steps only when a phone app comes
    `npx wrangler secret put FCM_SERVICE_ACCOUNT < /tmp/<file>.json && rm /tmp/<file>.json`
 4. Check: register the phone (the app does POST /d/v1/push/register), then create a test proposal
    (`POST /v1/proposals {"kind":"other","title":"Push test"}`): the phone shows Approve/Reject within a minute.
+5. Web push (contract v3.88) needs nothing new on the hub beyond `FCM_SERVICE_ACCOUNT`; the website's Firebase web
+   config must come from the same Firebase project.
 
 ## 5. Summary email: Cloudflare Email Routing
 1. Dashboard → example.com → Email → Email Routing → Enable (adds the MX and SPF records).

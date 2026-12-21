@@ -324,4 +324,44 @@ describe("v3.80 concierge messages in the claim", () => {
     const c = await claim(w);
     expect(c?.messages.map((m) => m.body)).toEqual([{ text: "hi", via: "concierge" }, { text: "plain" }]);
   });
+
+  describe("v3.88 console notification", () => {
+    const notices = (c: Claim) => env.DB.prepare("SELECT kind, title, body, link, state FROM notifications WHERE dedupe_key LIKE ?").bind(`console:%:${c.turn_id}`).all();
+    const say = (d: TestDevice, token: string, text: string) => dcall(d, "POST", "/console/messages", { messages: [{ kind: "text", body: { text } }] }, token);
+
+    it("step 3: a finished personal turn queues one console notification from its last text; a repeated finish adds none", async () => {
+      await owner("personal", "go");
+      const c = (await claim(p))!;
+      await say(p, c.token, "first reply");
+      await dcall(p, "POST", "/console/messages", { messages: [{ kind: "tool", body: { name: "Bash" } }] }, c.token);
+      const long = `**Done.** ${"x".repeat(200)}`;
+      await say(p, c.token, long);
+      expect((await dcall(p, "POST", "/console/finish", { outcome: "done" }, c.token)).status).toBe(200);
+      expect((await notices(c)).results).toEqual([{ kind: "console", title: "Personal console replied", body: `Done. ${"x".repeat(134)}`, link: "/ops/voice", state: "queued" }]);
+      expect(await env.DB.prepare("SELECT dedupe_key FROM notifications WHERE dedupe_key LIKE ?").bind(`%${c.turn_id}`).first()).toEqual({ dedupe_key: `console:personal:1:${c.turn_id}` });
+      expect((await dcall(p, "POST", "/console/finish", { outcome: "done" }, c.token)).status).toBe(401);
+      expect((await notices(c)).results.length).toBe(1);
+    });
+
+    it("step 3: a work turn's notification has an empty body", async () => {
+      await owner("work", "go");
+      const c = (await claim(w))!;
+      await say(w, c.token, "secret work text");
+      await dcall(w, "POST", "/console/finish", { outcome: "done" }, c.token);
+      expect((await notices(c)).results).toEqual([{ kind: "console", title: "Work console replied", body: "", link: "/ops/voice", state: "queued" }]);
+    });
+
+    it("step 3: a turn without text, or one that ends in error, queues none", async () => {
+      await owner("personal", "go");
+      const c = (await claim(p))!;
+      await dcall(p, "POST", "/console/messages", { messages: [{ kind: "tool", body: { name: "Bash" } }] }, c.token);
+      await dcall(p, "POST", "/console/finish", { outcome: "done" }, c.token);
+      expect((await notices(c)).results).toEqual([]);
+      await owner("personal", "again");
+      const c2 = (await claim(p))!;
+      await say(p, c2.token, "half a reply");
+      await dcall(p, "POST", "/console/finish", { outcome: "error", detail: "crashed" }, c2.token);
+      expect((await notices(c2)).results).toEqual([]);
+    });
+  });
 });

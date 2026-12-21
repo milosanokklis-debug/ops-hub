@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.73,
+  "ci_headroom": 0.74,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -421,6 +421,19 @@
       "runs_per_day": 10,
       "max_rows_read": 25,
       "note": "v3.66 route:console-connections: on demand from the lane console (opsctl console connections), a few a day: the live-turn check plus the lane's devices and connections (measured 22)."
+    },
+    {
+      "name": "POST /d/v1/console/finish",
+      "runs_per_day": 100,
+      "max_rows_read": 50,
+      "note": "v3.88: console reply + HELPMEE push (+~7.2k rows/day); ci_headroom 0.73 -> 0.74 approved by the project manager (hub job 1cb4f2ca, question 2c6b3fc7); projection ~3.66M of the 5M D1 limit. v3.88: about 100 console turns a day over the three lanes. A done finish first reads the turn's last text reply (console_messages (lane, terminal, seq), from the newest message back to the last text: at most the turn's messages, about 20), then the finish batch with the guarded console notification insert (measured 42 with a text reply followed by 19 tool messages). About 5k rows a day."
+    },
+    {
+      "name": "POST /v1/jobs/job-100/flags",
+      "runs_per_day": 20,
+      "max_rows_read": 110,
+      "note": "v3.88: console reply + HELPMEE push (+~7.2k rows/day); ci_headroom 0.73 -> 0.74 approved by the project manager (hub job 1cb4f2ca, question 2c6b3fc7); projection ~3.66M of the 5M D1 limit. v3.88: a HELPMEE flag, under 20 a day, from POST /jobs/:id/flags, POST /d/v1/queue/:id/ask (owner audience) and the projects auto-retry cap. setFlag adds one guarded notification insert per lane (job_flags_wtoken, then jobs by primary key) and its notification.queued event insert (measured 101 with the job response; 30 for a non-HELPMEE flag). About 2.2k rows a day. correlated:jobs: the job response's scheduled after-job by primary key, as for GET /v1/jobs/job-100.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "POST /d/v1/updates",

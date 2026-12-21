@@ -28,7 +28,7 @@ export function serviceAccount(): Promise<string> {
   return sa;
 }
 
-export interface FcmMessage { token: string; data: Record<string, string> }
+export interface FcmMessage { token: string; data: Record<string, string>; android?: unknown; webpush?: unknown }
 
 /** Stubs Google's token and FCM endpoints. Tokens in `unregistered` get FCM's UNREGISTERED 404. Other URLs pass through. */
 export function fakeFcm() {
