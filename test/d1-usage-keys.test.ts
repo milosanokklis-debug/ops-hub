@@ -82,4 +82,14 @@ describe("D1 rows read per loop and per route (d1_usage_keys)", () => {
     expect(rows.map((r) => r.key)).toContain("route:other");
     expect(rows.reduce((s, r) => s + r.rows_read, 0)).toBe(await total());
   });
+
+  it("the cap folds only route keys: after many routes a tick still counts its loops under their own keys", async () => {
+    await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('d1keys', 'x') ON CONFLICT (key) DO NOTHING").run();
+    for (let i = 0; i < 60; i++) await meter(env, `route:GET /y${i}`).DB.prepare("SELECT value FROM kv WHERE key = 'd1keys'").all();
+    await tick(NOW);
+    await flushUsage(env.DB, NOW, true);
+    const keys = (await keyRows()).map((r) => r.key);
+    expect(keys).toEqual(expect.arrayContaining(["loop:lease", "loop:deliver", "loop:cron", "route:other"]));
+    expect(keys.filter((k) => k.startsWith("route:")).length).toBeLessThanOrEqual(40);
+  });
 });
