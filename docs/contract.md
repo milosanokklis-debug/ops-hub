@@ -91,6 +91,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /notifications, POST /console/finish, HELPMEE flags | Notification kinds `console` (a done console turn with text) and `helpmee` (a HELPMEE flag), and a nullable `link`; web tokens get a `webpush` FCM block, push data gains `link`; a work-lane push has no body. Migration 0055; client 0.42.0; see v3.88 | v3.88 |
 | POST /d/v1/console/messages, GET /consoles/:lane/messages, POST /d/v1/console/claim | Optional `spoken` in a `text` message's body (a non-blank string of at most 500 chars, 1-2 plain sentences): stored and returned with the body. A bad `spoken`, or one on another kind, is 422 `bad_body`. Absent field = unchanged. No migration, no client change; see v3.89 | v3.89 |
 | GET /projects | Each row gains `jobs: {total, done}`: every non-plan job of the project (section and change jobs, a project console's included) and how many are done. Read in the same aggregate as `remaining`; no new query. Absent from an older hub (a client falls back to `sections`). A v3 job on GET /jobs and GET /jobs/:id gains `created_at`. Client 0.43.0; see v3.90 | v3.90 |
+| GET /admin/usage | `d1` gains `top`: today's 15 largest D1 readers by rows read, each `{key, rows_read, rows_written, calls}` with `key` `loop:<name>` or `route:<METHOD> <path pattern>`. Absent from an older hub. Migration 0056; no client change; see v3.91 | v3.91 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2568,3 +2569,15 @@ markdown, for a voice client to read aloud instead of the full `text`.
 - **Client 0.43.0:** `ProjectSummary.jobs?`, `Job.created_at?`.
 - **D1 reads per day.** No new query: the existing per-call aggregate over the projects' jobs (the `remaining` one)
   now reads the project's closed non-plan jobs too, a few rows per project per call.
+
+## Contract v3.91: D1 rows read per loop and per route
+
+- **Counting.** The hub counts D1 rows read and written per cron loop (`loop:<name>`, plus `loop:guard` for the
+  tick's guard read) and per HTTP route (`route:<METHOD> <path pattern>`, e.g. `route:GET /d/v1/jobs/:id`; an
+  unmatched path or an isolate past 40 keys counts under `route:other`). The counts stay in memory and flush with
+  the `d1_usage` total in one batch, at most once a minute per isolate, into `d1_usage_keys (day, key, rows_read,
+  rows_written, calls)` (migration 0056). The keys of a day add up to its `d1_usage` total. Key rows go after 14 days.
+- **GET /admin/usage.** `d1` gains `top`: today's 15 largest keys by `rows_read`, each `{key, rows_read,
+  rows_written, calls}`, largest first. Absent from an older hub. All other fields are unchanged.
+- **D1 reads per day.** The flush adds one UPSERT per key that read (about 10 a minute, ~15k rows a day); `top`
+  reads today's key rows (about 100) per GET /admin/usage.
