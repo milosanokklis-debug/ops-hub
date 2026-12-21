@@ -2528,8 +2528,11 @@ other kinds; migration 0055 rebuilds `notifications`, keeping every row and its 
 - **Order.** Hub first, then the website (it registers `web` tokens and handles the push in its service worker). A
   hub before v3.88 sends web tokens the android block, which a browser ignores.
 - **D1 reads per day.** No new loop. A done finish reads the turn's messages back from the newest
-  (index `console_messages (lane, terminal, seq)`, at most the turn's messages): about 100 turns x 20 rows, 2k rows a
-  day. A HELPMEE adds three guarded inserts, each a `job_flags (wtoken)` index lookup (under 20 a day). The
+  (index `console_messages (lane, terminal, seq)`, at most the turn's messages), then the finish batch: about 100
+  turns x 50 rows (measured 42), 5k rows a day. A HELPMEE adds three guarded inserts, each a `job_flags (wtoken)`
+  index lookup, with their event inserts: under 20 a day x 110 rows (measured 101), 2.2k rows a day.
+  `budget/d1-budget.json` lists both (`POST /d/v1/console/finish`, `POST /v1/jobs/job-100/flags`); its
+  `ci_headroom` goes from 0.73 to 0.74 for them (projection about 3.66M of the 5M D1 limit). The
   per-minute `deliver` reads one more column of `push_tokens`. New writes: one row per finished turn with text and
   per HELPMEE, under 100 a day.
 - **Client 0.42.0.** `NotificationKind` gains `console` and `helpmee`; `HubNotification` gains `link`.
