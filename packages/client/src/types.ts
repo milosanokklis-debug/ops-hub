@@ -529,6 +529,8 @@ export interface ProjectSummary {
   estimate?: Estimate | null;
   /** v3.37: open jobs (not plan, done, dead or cancelled) and the sum of the min/max minutes of those that have a range. */
   remaining?: { open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number };
+  /** v3.90: every non-plan job (section and change jobs) and how many of them are done (absent from an older hub). */
+  jobs?: { total: number; done: number };
 }
 
 /** v3.42: the claim stages of POST /queue/claim (`audit`: an approved audit job, hub-lane devices). */

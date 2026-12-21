@@ -141,6 +141,7 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
 /**
  * GET /projects: summaries with section counts by derived state, newest update first; v3.34 `change_seq` is the last change log seq (0 when none).
  * v3.37: `estimate` (the latest planning job's) and `remaining`, the build-time range summed over open non-plan jobs.
+ * v3.90: `jobs`, the count of every non-plan job (section and change) and of those done.
  */
 export async function listProjects(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
@@ -156,18 +157,20 @@ export async function listProjects(c: Ctx): Promise<Response> {
   ).bind(lane, state, c.caller.projectId ?? null).all<{ id: string; estimate: unknown }>();
   const ids = JSON.stringify(results.map((p) => p.id));
   const sections = await loadSections(db, results.map((p) => p.id));
-  const { results: open } = await db.prepare(
-    `SELECT project_id, COUNT(*) AS open_jobs, COUNT(json_extract(estimate, '$.min_minutes')) AS sized_jobs,
-       TOTAL(json_extract(estimate, '$.min_minutes')) AS min_minutes, TOTAL(json_extract(estimate, '$.max_minutes')) AS max_minutes
-     FROM jobs WHERE project_id IN (SELECT value FROM json_each(?)) AND project_role IS NOT 'plan' AND ${READ_STATE} NOT IN ('done', 'dead', 'cancelled')
+  const open = `${READ_STATE} NOT IN ('done', 'dead', 'cancelled')`;
+  const { results: counts } = await db.prepare(
+    `SELECT project_id, COUNT(*) AS total, COUNT(CASE WHEN state = 'done' THEN 1 END) AS done,
+       COUNT(CASE WHEN ${open} THEN 1 END) AS open_jobs, COUNT(CASE WHEN ${open} THEN json_extract(estimate, '$.min_minutes') END) AS sized_jobs,
+       TOTAL(CASE WHEN ${open} THEN json_extract(estimate, '$.min_minutes') END) AS min_minutes, TOTAL(CASE WHEN ${open} THEN json_extract(estimate, '$.max_minutes') END) AS max_minutes
+     FROM jobs WHERE project_id IN (SELECT value FROM json_each(?)) AND project_role IS NOT 'plan'
      GROUP BY project_id`,
-  ).bind(ids).all<{ project_id: string; open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number }>();
-  const none = { open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 };
+  ).bind(ids).all<{ project_id: string; total: number; done: number; open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number }>();
+  const none = { total: 0, done: 0, open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 };
   return json(results.map((p) => {
     const states = [...sectionStates(sections.filter((s) => s.project_id === p.id)).values()];
-    const counts = Object.fromEntries(SECTION_STATES.map((k) => [k, states.filter((s) => s === k).length]));
-    const { project_id: _p, ...remaining } = open.find((r) => r.project_id === p.id) ?? { project_id: p.id, ...none };
-    return { ...p, estimate: estimateOf(p.estimate), remaining, sections: { total: states.length, ...counts } };
+    const sectionCounts = Object.fromEntries(SECTION_STATES.map((k) => [k, states.filter((s) => s === k).length]));
+    const { project_id: _p, total, done, ...remaining } = counts.find((r) => r.project_id === p.id) ?? { project_id: p.id, ...none };
+    return { ...p, estimate: estimateOf(p.estimate), remaining, jobs: { total, done }, sections: { total: states.length, ...sectionCounts } };
   }));
 }
 
