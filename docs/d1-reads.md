@@ -119,3 +119,41 @@ migration applied.
 | lease.ts skip check | SEARCH jobs USING INDEX jobs_state_updated (state=?) | reads every job in a leased state, every minute |
 | `/lane-query` | no SQL: `src/routes/lane-query.ts` only parses the `lane` query parameter | none |
 
+
+## After: seeded model
+
+Measured the same way at the end of the job. Total: **1,674,276 rows/day** on the seed (was 1,790,594), under the
+2M target; the bounds in `budget/d1-budget.json` now allow 3.51M (`ci_headroom` 0.74 -> 0.71).
+
+| Key | Runs/day before -> after | Rows/run before -> after | Rows/day before -> after | Change |
+|---|---:|---:|---:|---|
+| `loop:lease` | 1440 | 56 -> 1 | 80,640 -> 1,440 | skip check seeks the partial index `jobs_lease` (migration 0058, `INDEXED BY`) |
+| `GET /d/v1/jobs?state=draft` | 6 | 5,003 -> 2 | 30,018 -> 12 | the state filter spells out the stored state and the lane, so it seeks `jobs_lane_state_created` |
+| `loop:progress` | 1440 -> 288 | 2 | 2,880 -> 576 | every 5 minutes; looks back 24 hours, so no block is skipped |
+| `GET /v1/runs/summary?lane=work&days=1` | 96 | 357 -> 291 | 34,272 -> 27,936 | seed noise (window edge), no code change |
+| `POST /d/v1/heartbeat` | 4320 | 4 -> 5 | 17,280 -> 21,600 | also stamps `devices.last_seen_at` (one primary-key update) |
+| `loop:prune` | 24 | 657 -> 652 | 15,768 -> 15,648 | one set-based heartbeat DELETE a round, at most 3 rounds |
+| `loop:github` | 1440 | 2 -> 2 | 2,880 -> 2,880 | the `link_uses` prune moved to minute 0 (hourly) and seeks `link_uses_at` (migration 0058) instead of a SCAN; the delivery prune is hourly too; the seed has no `link_uses` rows, so the saving does not show here |
+| `GET /v1/runs*`, `loop:runs` | same | same | same | `devices.last_seen_at` (migration 0057) replaces the per-run heartbeat subquery; on the seed each was one cheap index seek, so the count barely moves, but no runs query reads heartbeats any more |
+
+Processed webhook deliveries are kept 2 days instead of 30, so `webhook_deliveries` stays small.
+
+Kept as they are (cheap per row, or the contract needs them):
+- `GET /v1/jobs` (367,712): the contract returns every job; the planner reads it every 30 minutes.
+- `GET /d/v1/jobs?open=1` (266,112): already on the `jobs_open` partial index; it reads only open jobs.
+- `GET /v1/runs/summary?lane=work&days=7` (239,264) and `loop:usage` (192,768): range sums over `agent_runs_lane_ended`.
+- `GET /d/v1/admin/health` (226,560): heartbeat_hourly per device, no scan.
+
+The hub's production total (about 5M a day before this job) is far above this model, so the real top consumers are
+not in the seed; `GET /admin/usage` `d1.top` names them a day after deploy. The per-minute `link_uses` scan (now an
+hourly index range) is one such cost the seed never had.
+
+## EXPLAIN QUERY PLAN after
+
+| Query | Plan after |
+|---|---|
+| listRuns, pruneRuns | `d.last_seen_at` from the joined devices row (listRuns) or a devices primary-key lookup (pruneRuns); no heartbeats access |
+| prune.ts heartbeat delete | SCAN d (devices, a handful); SEARCH h USING COVERING INDEX heartbeats_device_at (device_id=? AND at<?) |
+| lease.ts skip check | SEARCH jobs USING INDEX jobs_lease (lease_expires_at>? AND lease_expires_at<?) |
+| GET /jobs?state=draft | SEARCH jobs USING INDEX jobs_lane_state_created (lane=? AND state=?) |
+| github.ts `DELETE FROM link_uses` | SEARCH link_uses USING COVERING INDEX link_uses_at (at<?), once an hour instead of a SCAN every minute |

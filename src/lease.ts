@@ -15,7 +15,9 @@ const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FRO
  */
 export async function expireLeases(db: D1Database, nowMs: number): Promise<boolean> {
   const now = new Date(nowMs).toISOString();
-  if (!(await db.prepare(`SELECT 1 FROM jobs WHERE ${EXPIRED} LIMIT 1`).bind(now).first())) return false;
+  // a669afb0: the planner prefers jobs_state_updated (every leased job); the partial index reads only expired leases.
+  // INDEXED BY: https://www.sqlite.org/lang_indexedby.html
+  if (!(await db.prepare(`SELECT 1 FROM jobs INDEXED BY jobs_lease WHERE ${EXPIRED} LIMIT 1`).bind(now).first())) return false;
   const token = newToken();
   await db.batch([
     db.prepare(

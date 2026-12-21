@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.74,
+  "ci_headroom": 0.71,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -59,8 +59,8 @@
     {
       "name": "loop:lease",
       "runs_per_day": 1440,
-      "max_rows_read": 84,
-      "note": "every minute"
+      "max_rows_read": 3,
+      "note": "every minute; a669afb0: the skip check seeks the partial index jobs_lease (expired leases only), not every leased job through jobs_state_updated (was 56 a run on the seed, now 1)"
     },
     {
       "name": "loop:commands",
@@ -214,7 +214,7 @@
       "name": "POST /d/v1/heartbeat",
       "runs_per_day": 4320,
       "max_rows_read": 6,
-      "note": "3 listeners every 60 s"
+      "note": "3 listeners every 60 s; a669afb0: plus the devices.last_seen_at update by primary key (measured 5)"
     },
     {
       "name": "GET /v1/pc-agents",
@@ -431,9 +431,9 @@
     {
       "name": "GET /d/v1/jobs?state=draft",
       "runs_per_day": 6,
-      "max_rows_read": 5100,
-      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. allow_scan: the draft list reads every job (measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
-      "allow_scan": ["correlated:jobs", "scan:jobs"]
+      "max_rows_read": 20,
+      "note": "v3.69: hourly update posts + daily draft sweep (+~32k rows/day); ci_headroom 0.62 -> 0.63 approved by BigBossSteven (hub job c1fe0551, question aa84741c); projection ~3.13M of the 5M D1 limit. The update pass's leftover-notice sweep (cancel_notices), at most once a day per instance (about 3 devices x 2 instances); it clears legacy update drafts. a669afb0: the state filter seeks jobs_lane_state_created, so the draft list reads only the lane's drafts (was every job, measured 5002). correlated:jobs: a scheduled job's after-job by primary key, as for the other job lists.",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "GET /v1/updates?latest=1&lane=work",
