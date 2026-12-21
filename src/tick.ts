@@ -13,7 +13,7 @@ import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
 import { morningSummary } from "./loops/summary";
 import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
-import { d1Today } from "./d1-budget";
+import { d1Today, meter } from "./d1-budget";
 import { deliver, enqueue } from "./notify";
 import { loadSettings } from "./settings";
 import { projectsLoop } from "./projects";
@@ -34,41 +34,42 @@ export async function runLoops(loops: Loop[]): Promise<void> {
   }
 }
 
-/** The tick's loops in order; the D1 budget test (test/d1-budget-loops.test.ts) runs each one on its own. */
+/** The tick's loops in order, each counting its D1 rows under `loop:<name>`; the D1 budget test (test/d1-budget-loops.test.ts) runs each one on its own. */
 export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown>) => void): Loop[] {
   // v3.43: the heavier loops run every 5 minutes to stay under the D1 daily read limit.
   const fiveMin = new Date(nowMs).getUTCMinutes() % 5 === 0;
   // v3.43: loops that changed what pollers read bump the change stamp once, after all loops.
   let changed = false;
   const note = (did: boolean) => { changed ||= did; };
-  return [
-    ["progress", () => progressCheck(env, nowMs)],
-    ["warn", async () => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
-    ["summary", () => morningSummary(env, nowMs)],
-    ["checkin", () => eveningCheckin(env, nowMs, waitUntil)],
-    ["ops", async () => { if (fiveMin) await opsAlerts(env, nowMs); }],
-    ["github", async () => note(await processDeliveries(env, nowMs))],
-    ["lease", async () => note(await expireLeases(env.DB, nowMs))],
-    ["commands", async () => note(await sweepCommands(env.DB, nowMs))],
-    ["pcagents", async () => { if (fiveMin) note(await sweepPcAgentRuns(env.DB, nowMs)); }],
+  const loops: [string, (env: Env) => Promise<unknown>][] = [
+    ["progress", (env) => progressCheck(env, nowMs)],
+    ["warn", async (env) => { if (new Date(nowMs).getUTCMinutes() % WARN_EVERY_MIN === 0) await deadlineWarnings(env, nowMs); }],
+    ["summary", (env) => morningSummary(env, nowMs)],
+    ["checkin", (env) => eveningCheckin(env, nowMs, waitUntil)],
+    ["ops", async (env) => { if (fiveMin) await opsAlerts(env, nowMs); }],
+    ["github", async (env) => note(await processDeliveries(env, nowMs))],
+    ["lease", async (env) => note(await expireLeases(env.DB, nowMs))],
+    ["commands", async (env) => note(await sweepCommands(env.DB, nowMs))],
+    ["pcagents", async (env) => { if (fiveMin) note(await sweepPcAgentRuns(env.DB, nowMs)); }],
     // Before "runs": a day's totals are final before its raw runs are pruned.
-    ["usage", async () => {
+    ["usage", async (env) => {
       const min = new Date(nowMs).getUTCMinutes();
       if (min % 15 === 0) await rollupUsage(env.DB, nowMs);
       if (min === 0) await pruneUsage(env.DB, nowMs);
     }],
-    ["heartbeats", async () => { if (new Date(nowMs).getUTCMinutes() % 15 === 0) await rollupHeartbeats(env.DB, nowMs); }],
-    ["runs", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
-    ["prune", async () => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
-    ["projects", async () => { if (fiveMin) note(await projectsLoop(env.DB, nowMs)); }],
-    ["auditors", async () => { if (fiveMin) note(await auditorsLoop(env.DB, nowMs)); }],
-    ["scheduled", async () => { if (fiveMin) note(await scheduledLoop(env.DB, nowMs)); }],
-    ["afterfix", async () => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
+    ["heartbeats", async (env) => { if (new Date(nowMs).getUTCMinutes() % 15 === 0) await rollupHeartbeats(env.DB, nowMs); }],
+    ["runs", async (env) => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneRuns(env.DB, nowMs); }],
+    ["prune", async (env) => { if (new Date(nowMs).getUTCMinutes() === 0) await pruneHistory(env.DB, nowMs); }],
+    ["projects", async (env) => { if (fiveMin) note(await projectsLoop(env.DB, nowMs)); }],
+    ["auditors", async (env) => { if (fiveMin) note(await auditorsLoop(env.DB, nowMs)); }],
+    ["scheduled", async (env) => { if (fiveMin) note(await scheduledLoop(env.DB, nowMs)); }],
+    ["afterfix", async (env) => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
     // Delivery last, so this minute's notifications go out this minute.
-    ["deliver", () => deliver(env, nowMs)],
-    ["changes", async () => { if (changed) await bumpChanges(env.DB); }],
-    ["cron", () => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],
+    ["deliver", (env) => deliver(env, nowMs)],
+    ["changes", async (env) => { if (changed) await bumpChanges(env.DB); }],
+    ["cron", (env) => env.DB.prepare("INSERT INTO kv (key, value) VALUES ('cron_last_run', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(iso(nowMs)).run()],
   ];
+  return loops.map(([name, run]) => [name, () => run(meter(env, `loop:${name}`))]);
 }
 
 /** v3.45: the loops that keep jobs, leases, commands and notifications moving; they run even past the D1 guard. */
@@ -93,5 +94,5 @@ async function guarded(env: Env, nowMs: number, loops: Loop[]): Promise<Loop[]> 
 }
 
 export async function tick(env: Env, nowMs: number, _cron: string, waitUntil: (p: Promise<unknown>) => void): Promise<void> {
-  await runLoops(await guarded(env, nowMs, hubLoops(env, nowMs, waitUntil)));
+  await runLoops(await guarded(meter(env, "loop:guard"), nowMs, hubLoops(env, nowMs, waitUntil)));
 }
