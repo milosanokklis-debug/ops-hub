@@ -1,11 +1,12 @@
 /** Contract v3.16 device routes: the lane's device polls, claims a turn, streams its output and finishes it. */
-import { badTurnToken, hashTurnToken, newTurnToken } from "../auth";
+import { badTurnToken, hashTurnToken, newTurnToken, type ConsoleKey } from "../auth";
 import { consoleNotice, enqueue } from "../notify";
 import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { int, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { deviceId } from "./jobs/shared";
+import { wrongLane } from "./tasks";
 import {
   ARCHIVE_COLS, ARCHIVE_FROM, archiveMessages, consoleView, dueTurn, held, listArchives, consoleRow, consoleStmt, MSG_COLS, shapeMessage, stateOf, TURN_MAX_MS, TURN_MS,
   type ConsoleRow, type MessageRow,
@@ -17,18 +18,28 @@ const MAX_BATCH = 100;
 const MAX_BODY = 16 * 1024;
 const MAX_SPOKEN = 500;
 
+/** v3.92: the consoles a device runs: its lane's, and the Concierge's on the hub lane. */
+const ownKeys = (c: Ctx): ConsoleKey[] => (c.caller.lane === "hub" ? ["hub", "concierge"] : [c.caller.lane!]);
+
 /**
- * The console row of the turn the request's X-Console-Token names: the device's lane, signed by the device that
- * claimed it, held and not expired. 401 bad_turn_token otherwise.
+ * The console row of the turn the request's X-Console-Token names: one of the consoles `keys`, signed by the device
+ * that claimed it, held and not expired. 401 bad_turn_token otherwise.
  */
-export async function liveTurn(c: Ctx): Promise<ConsoleRow> {
+async function turnOf(c: Ctx, keys: ConsoleKey[]): Promise<ConsoleRow> {
   const token = c.caller.turnToken;
   if (!token || !c.caller.deviceId || !c.caller.lane) throw badTurnToken();
-  const row = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane = ? AND turn_token_hash = ? AND turn_device_id = ? AND turn_expires_at > ?")
-    .bind(c.caller.lane, await hashTurnToken(token), c.caller.deviceId, iso(c.now)).first<ConsoleRow>();
+  const row = await c.env.DB.prepare("SELECT * FROM consoles WHERE lane IN (?, ?) AND turn_token_hash = ? AND turn_device_id = ? AND turn_expires_at > ?")
+    .bind(keys[0], keys[1] ?? keys[0], await hashTurnToken(token), c.caller.deviceId, iso(c.now)).first<ConsoleRow>();
   if (!row) throw badTurnToken();
   return row;
 }
+
+/** The live turn of the device's lane console; a concierge turn is 401 here, so it never acts as the hub lane's console. */
+export const liveTurn = (c: Ctx) => turnOf(c, [c.caller.lane!]);
+/** v3.92: the live turn of the concierge console. */
+export const conciergeTurn = (c: Ctx) => turnOf(c, ["concierge"]);
+/** The live turn, of whichever console the device runs: for the routes that stream, renew and finish a turn. */
+const anyTurn = (c: Ctx) => turnOf(c, ownKeys(c));
 
 const stopOf = (r: ConsoleRow, now: number) => held(r, now) && r.state === "stopping";
 
@@ -38,6 +49,7 @@ const pendingOf = (r: ConsoleRow, now: number) =>
 /**
  * One read for every open lane terminal; the top-level fields are terminal 1's (v3.16 listeners read only those).
  * v3.76: a project console is listed only while busy (an owner message waiting or a turn held).
+ * v3.92: a hub-lane device also gets the concierge console's terminals, in `concierge`.
  */
 async function pending(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
@@ -45,9 +57,12 @@ async function pending(c: Ctx): Promise<Response> {
     `SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NULL
      UNION ALL
      SELECT * FROM consoles WHERE lane = ?1 AND closed_at IS NULL AND project_id IS NOT NULL AND (owner_waiting_at IS NOT NULL OR turn_id IS NOT NULL)
+     UNION ALL
+     SELECT * FROM consoles WHERE ?1 = 'hub' AND lane = 'concierge' AND closed_at IS NULL AND project_id IS NULL
      ORDER BY terminal`,
   ).bind(c.caller.lane!).all<ConsoleRow>();
-  return json({ ...pendingOf(results[0], c.now), terminals: results.map((r) => ({ terminal: r.terminal, project_id: r.project_id, ...pendingOf(r, c.now) })) });
+  const entries = (lane: ConsoleKey) => results.filter((r) => r.lane === lane).map((r) => ({ terminal: r.terminal, project_id: r.project_id, ...pendingOf(r, c.now) }));
+  return json({ ...pendingOf(results.find((r) => r.lane === c.caller.lane)!, c.now), terminals: entries(c.caller.lane!), ...(c.caller.lane === "hub" ? { concierge: entries("concierge") } : {}) });
 }
 
 /** Waiting-work columns recomputed from the messages after `seq`, so anything a claim leaves out stays pending. */
@@ -61,10 +76,12 @@ const NO_TURN = "turn_id = NULL, turn_kind = NULL, turn_device_id = NULL, turn_t
 
 async function claim(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["terminal"]);
+  onlyKeys(b, ["terminal", "console"]);
+  if (b.console !== undefined && b.console !== "concierge") throw bad("console must be \"concierge\"");
+  if (b.console && c.caller.lane !== "hub") throw wrongLane();
   const terminal = b.terminal === undefined ? 1 : int(b.terminal, "terminal", 1);
   const db = c.env.DB;
-  const lane = c.caller.lane!;
+  const lane: ConsoleKey = b.console ? "concierge" : c.caller.lane!;
   const me = deviceId(c.caller);
   const cur = await db.prepare("SELECT * FROM consoles WHERE lane = ? AND terminal = ? AND closed_at IS NULL").bind(lane, terminal).first<ConsoleRow>();
   // A closed or unknown terminal has nothing to hand out.
@@ -121,7 +138,7 @@ async function claim(c: Ctx): Promise<Response> {
 }
 
 async function append(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   const b = jsonBody(c);
   onlyKeys(b, ["messages"]);
   if (!Array.isArray(b.messages) || b.messages.length < 1 || b.messages.length > MAX_BATCH) throw bad(`messages must be an array of 1 to ${MAX_BATCH}`);
@@ -159,7 +176,7 @@ function sessionSet(b: Record<string, unknown>): { set: string; binds: unknown[]
 }
 
 async function setState(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   const b = jsonBody(c);
   onlyKeys(b, ["session_id", "status"]);
   const sess = sessionSet(b);
@@ -175,7 +192,7 @@ async function setState(c: Ctx): Promise<Response> {
 }
 
 async function finish(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   const b = jsonBody(c);
   onlyKeys(b, ["outcome", "session_id", "detail"]);
   const outcome = oneOf(b.outcome, "outcome", ["done", "error", "stopped"] as const);
@@ -205,7 +222,7 @@ async function finish(c: Ctx): Promise<Response> {
 }
 
 async function renew(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   onlyKeys(jsonBody(c), []);
   const expires = iso(Math.min(c.now + TURN_MS, Date.parse(t.turn_claimed_at!) + TURN_MAX_MS));
   const db = c.env.DB;
@@ -219,7 +236,7 @@ async function renew(c: Ctx): Promise<Response> {
 
 /** v3.22: archive the session the device is leaving, up to the last message handed to this turn. */
 async function archive(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   const b = jsonBody(c);
   onlyKeys(b, ["session_id", "reason", "note"]);
   const sid = reqStr(b.session_id, "session_id", 500);
@@ -245,13 +262,13 @@ async function archive(c: Ctx): Promise<Response> {
 }
 
 async function archives(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await listArchives(c.env.DB, t.lane));
 }
 
 async function archiveMsgs(c: Ctx): Promise<Response> {
-  const t = await liveTurn(c);
+  const t = await anyTurn(c);
   return json(await archiveMessages(c, t.lane, c.params[0]));
 }
 

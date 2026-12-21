@@ -29,6 +29,8 @@ export interface Caller {
   projectId?: string | null;
   /** v3.92: a person proven to be the owner: an OWNER_EMAILS email in a verified token. Never the owner-site fallback. */
   ownerVerified?: boolean;
+  /** v3.92: the Concierge acting in one lane inside a live turn (set with `console`): what its concierge.action event names. */
+  concierge?: { command: string; turnId: string; owner: string };
 }
 
 const MAX_SKEW_SEC = 60;
