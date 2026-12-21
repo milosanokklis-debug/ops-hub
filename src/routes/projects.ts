@@ -17,7 +17,7 @@ import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from ".
 
 const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
-/** v3.87: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
+/** v3.76: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
 const KINDS = ["coding", "workspace"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
@@ -100,7 +100,7 @@ async function proposeProject(c: Ctx): Promise<Response> {
 }
 
 /**
- * A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. v3.87: a
+ * A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. v3.76: a
  * workspace has no repos and no planning job; it is active at once with its console open.
  */
 async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key: string): Promise<Response> {
@@ -548,7 +548,7 @@ export async function stopSchedule(c: Ctx): Promise<Response> {
   return json(await scheduleOf(c, p, s.id));
 }
 
-/** GET /projects/:id/console (v3.87): the project console's view; 404 no_console when it has none. */
+/** GET /projects/:id/console (v3.76): the project console's view; 404 no_console when it has none. */
 async function getConsole(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const p = await head(c, c.params[0]);
@@ -557,7 +557,7 @@ async function getConsole(c: Ctx): Promise<Response> {
   return json(view(r, c.now, r.last_seq));
 }
 
-/** POST /projects/:id/console (v3.87): opens the project console once; 201 when new, 200 with the open one. */
+/** POST /projects/:id/console (v3.76): opens the project console once; 201 when new, 200 with the open one. */
 async function openConsole(c: Ctx): Promise<Response> {
   onlyKeys(jsonBody(c), []);
   const p = await head(c, c.params[0]);
@@ -573,7 +573,7 @@ function turnHead(c: Ctx): Promise<ProjectRow> {
   return head(c, c.caller.projectId);
 }
 
-/** GET /console/project (v3.87): the turn's project with its schedules and its last 50 changes. */
+/** GET /console/project (v3.76): the turn's project with its schedules and its last 50 changes. */
 export async function turnProject(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const p = await turnHead(c);
@@ -582,7 +582,7 @@ export async function turnProject(c: Ctx): Promise<Response> {
   return json({ ...f, changes: f.changes.slice(-50), schedules });
 }
 
-/** POST /console/project/changes (v3.87): a note in the turn's project log. */
+/** POST /console/project/changes (v3.76): a note in the turn's project log. */
 export async function turnNote(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["text"]);

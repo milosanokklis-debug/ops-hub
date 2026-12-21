@@ -250,9 +250,9 @@ export function deviceClient(o: DeviceClientOptions) {
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
         createProject: (p: ProjectInput) => t<Project>("POST", "/console/projects", p),
         listProjects: (q?: { state?: ProjectState }) => t<ProjectSummary[]>("GET", withQuery("/console/projects", q)),
-        /** v3.87, project console turns only (a lane terminal's turn is 409 not_project_console). */
+        /** v3.76, project console turns only (a lane terminal's turn is 409 not_project_console). */
         project: () => t<ConsoleProject>("GET", "/console/project"),
-        /** v3.87: a note in the turn's project log, by console:<lane>. */
+        /** v3.76: a note in the turn's project log, by console:<lane>. */
         projectNote: (text: string) => t<Project>("POST", "/console/project/changes", { text }),
         // v3.22 archives of the lane's console sessions
         archive: (a: ConsoleArchiveInput) => t<ConsoleArchive>("POST", "/console/archive", a),
@@ -318,9 +318,9 @@ export function personClient(o: PersonClientOptions) {
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
-    /** v3.87: the project's console (404 no_console before it is opened). */
+    /** v3.76: the project's console (404 no_console before it is opened). */
     getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
-    /** v3.87: opens the project's console once; then returns the open one. */
+    /** v3.76: opens the project's console once; then returns the open one. */
     openProjectConsole: (id: string) => send<Console>("POST", `/projects/${seg(id)}/console`, {}),
     /** v3.87: the owner's label (a preset or a short custom one), or null to clear it. */
     setProjectLabel: (id: string, label: string | null) => send<Project>("PATCH", `/projects/${seg(id)}`, { label }),
