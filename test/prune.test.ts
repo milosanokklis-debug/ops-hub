@@ -121,7 +121,9 @@ describe("a669afb0: set-based heartbeat prune", () => {
     const keep: number[] = [];
     let old = 0;
     for (const [k, dev] of devs.entries()) {
-      for (let i = 0; i < 100; i++, old++) await heartbeat(dev, now - 9 * D + i * 60_000);
+      const rows = Array.from({ length: 100 }, (_, i) => `('${dev}', '${iso(now - 9 * D + i * 60_000)}', '0')`);
+      await env.DB.prepare(`INSERT INTO heartbeats (device_id, at, running_jobs) VALUES ${rows.join(",")}`).run();
+      old += rows.length;
       // The third device went quiet 8 days ago: only its latest old heartbeat stays.
       if (k === 2) keep.push(await heartbeat(dev, now - 8 * D));
       else for (let i = 0; i < 3; i++) keep.push(await heartbeat(dev, now - i * H));
