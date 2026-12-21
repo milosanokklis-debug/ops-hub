@@ -2,7 +2,7 @@
  * The notification outbox (contract v2 Notification). A loop queues a row with a unique dedupe_key, so nothing is
  * sent twice; the tick delivers queued rows (and held rows whose hold_until has passed) through FCM.
  */
-import { parseServiceAccount, sendData } from "./fcm";
+import { parseServiceAccount, sendData, type PushTarget } from "./fcm";
 import { LINK_TTL_SEC, signLink, type LinkAction } from "./links";
 import { iso } from "./time";
 
@@ -36,7 +36,7 @@ export function enqueue(db: D1Database, n: NewNotification, nowMs: number): D1Pr
   ];
 }
 
-interface Row { id: string; kind: Kind; dedupe_key: string; title: string; body: string; actions: string; state: string; hold_until: string | null; created_at: string; sent_at: string | null; last_error: string | null; attempts: number }
+interface Row { id: string; kind: Kind; dedupe_key: string; title: string; body: string; actions: string; state: string; hold_until: string | null; created_at: string; sent_at: string | null; last_error: string | null; attempts: number; link: string | null }
 interface ItemRow { notification_id: string; task_id: string; title: string; answer: string | null; rolled_at: string | null }
 
 const baseUrl = (env: Env) => (env.PUBLIC_BASE_URL || "https://hub.example.com").replace(/\/+$/, "");
@@ -66,7 +66,7 @@ export async function render(env: Env, rows: Row[]) {
             actions: await Promise.all(PROGRESS_ACTIONS.map(async (s) => ({ label: s.label, url: await link(env, r.id, s.a, exp, { t: i.task_id }) }))),
           })),
         ),
-        state: r.state, hold_until: r.hold_until, created_at: r.created_at, sent_at: r.sent_at, last_error: r.last_error,
+        state: r.state, hold_until: r.hold_until, created_at: r.created_at, sent_at: r.sent_at, last_error: r.last_error, link: r.link,
       };
     }),
   );
@@ -86,6 +86,7 @@ export async function listNotifications(env: Env, q: { since?: string | null; st
 /** FCM data: every value a string; items dropped (items_truncated) when the message would pass the size cap. */
 function fcmData(n: Awaited<ReturnType<typeof render>>[number]): Record<string, string> {
   const data: Record<string, string> = { notification_id: n.id, kind: n.kind, title: n.title, body: n.body, actions: JSON.stringify(n.actions), items: JSON.stringify(n.items) };
+  if (n.link) data.link = n.link;
   if (new TextEncoder().encode(JSON.stringify(data)).length > MAX_DATA_BYTES) {
     data.items = "[]";
     data.items_truncated = "true";
@@ -107,7 +108,7 @@ export async function deliver(env: Env, nowMs: number): Promise<void> {
   const sa = parseServiceAccount(env.FCM_SERVICE_ACCOUNT);
   if (!sa) return void (await park("no_channel"));
   if (!env.LINK_SECRET) return void (await park("no_link_secret"));
-  const tokens = (await db.prepare("SELECT token FROM push_tokens ORDER BY created_at").all<{ token: string }>()).results.map((t) => t.token);
+  const tokens = (await db.prepare("SELECT token, platform FROM push_tokens ORDER BY created_at").all<PushTarget>()).results;
   if (tokens.length === 0) return void (await park("no_tokens"));
   for (const n of await render(env, results)) {
     let res: string[];
@@ -116,7 +117,7 @@ export async function deliver(env: Env, nowMs: number): Promise<void> {
     } catch (e) {
       res = tokens.map(() => `error:${e instanceof Error ? e.message : "send"}`);
     }
-    const gone = tokens.filter((_, i) => res[i] === "unregistered");
+    const gone = tokens.filter((_, i) => res[i] === "unregistered").map((t) => t.token);
     const stmts: D1PreparedStatement[] = gone.map((t) => db.prepare("DELETE FROM push_tokens WHERE token = ?").bind(t));
     if (res.includes("ok")) {
       stmts.push(
