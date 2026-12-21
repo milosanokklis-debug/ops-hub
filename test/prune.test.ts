@@ -115,7 +115,7 @@ describe("prune closes stale open runs", () => {
 });
 
 describe("a669afb0: set-based heartbeat prune", () => {
-  it("3 devices keep the same heartbeats (the newer than 7 days and each device's latest) and the prune reads about the rows it deletes", async () => {
+  it("3 devices keep the same heartbeats (the newer than 7 days and each device's latest) and the prune runs one heartbeats DELETE a round", async () => {
     const now = Math.floor(Date.now() / H) * H;
     const devs = [(await makeDevice("work")).id, (await makeDevice("work")).id, (await makeDevice("work")).id];
     const keep: number[] = [];
@@ -128,13 +128,19 @@ describe("a669afb0: set-based heartbeat prune", () => {
     }
     const { db, counter } = countingDb(env.DB);
     const spy = vi.spyOn(db, "batch");
+    const prep = vi.spyOn(env.DB, "prepare");
     await pruneHistory(db, now);
     const rounds = spy.mock.calls.length;
+    const deletes = prep.mock.calls.filter(([sql]) => /DELETE FROM heartbeats/.test(sql)).length;
     spy.mockRestore();
+    prep.mockRestore();
     const left = (await env.DB.prepare(`SELECT id FROM heartbeats WHERE device_id IN (?, ?, ?) ORDER BY id`).bind(...devs).all<{ id: number }>()).results;
     expect(left.map((r) => r.id)).toEqual(keep);
     expect(rounds).toBeLessThanOrEqual(3);
-    expect(counter.rows_read, `deleted ${old}`).toBeLessThan(2 * old + 50);
+    // Set-based: one heartbeats DELETE a round, however many devices (before: one per device a round).
+    expect(deletes).toBe(rounds);
+    // D1 reads about 4 rows per row a bounded (LIMIT) delete removes: the id list, the row and its index entry.
+    expect(counter.rows_read, `deleted ${old}`).toBeLessThan(4 * old + 50);
   });
 
   it("a large backlog is pruned in at most 3 rounds of at most 500 rows a statement", async () => {
