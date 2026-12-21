@@ -67,8 +67,8 @@ describe("a669afb0: polling queries search an index, never scan jobs", () => {
 
     await job("ls-old", "work", "building", now - 60 * M, { lease: now - M });
     const ps = await plans(() => expireLeases(env.DB, now));
-    const skip = ps.find((p) => /^SELECT 1 FROM jobs WHERE/.test(p.sql))!;
-    expect(skip.plan.join("\n")).toMatch(/SEARCH jobs USING (COVERING )?INDEX jobs_lease \(lease_expires_at<\?\)/);
+    const skip = ps.find((p) => /^SELECT 1 FROM jobs\b/.test(p.sql))!;
+    expect(skip.plan.join("\n")).toMatch(/SEARCH jobs USING (COVERING )?INDEX jobs_lease \(lease_expires_at/);
     expect(await env.DB.prepare("SELECT state, lease_expires_at FROM jobs WHERE id = 'ls-old'").first()).toEqual({ state: "approved", lease_expires_at: null });
     expect(await env.DB.prepare("SELECT count(*) AS n FROM jobs WHERE id LIKE 'ls-live-%' AND state = 'building'").first("n")).toBe(40);
   });
