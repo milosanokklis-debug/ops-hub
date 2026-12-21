@@ -75,13 +75,13 @@ describe("GET /jobs params", () => {
     expect(Object.keys(sum.jobs[0]).sort()).toContain("open_questions");
   });
 
-  it("without params: plain array of full jobs equal to GET /jobs/:id, no created_at", async () => {
+  it("without params: plain array of full jobs equal to GET /jobs/:id, with created_at (v3.90)", async () => {
     const d = await makeDevice("work");
     const j = await mk(d, uniq());
     const list = await get<(Job & { created_at?: string })[]>(d, "");
     expect(Array.isArray(list)).toBe(true);
     const item = list.find((x) => x.id === j.id)!;
-    expect(item).not.toHaveProperty("created_at");
+    expect(typeof item.created_at).toBe("string");
     expect(item).toHaveProperty("prompt");
     expect(item).toEqual(await (await deviceCall(d, "GET", `/jobs/${j.id}`)).json());
     expect((await get<Job[]>(d, "?state=draft")).some((x) => x.id === j.id)).toBe(true);

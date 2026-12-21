@@ -80,6 +80,8 @@ export interface Job {
   session_ref?: string | null;
   branch?: string | null;
   last_activity_at?: string | null;
+  /** v3.90: when the job was created (v3 jobs; absent from an older hub). */
+  created_at?: string;
   /** v3.11: who created the job (device:<id>, person:<email> or service:<name>); null for old jobs. */
   created_by?: string | null;
   flags?: Flag[];
@@ -529,6 +531,8 @@ export interface ProjectSummary {
   estimate?: Estimate | null;
   /** v3.37: open jobs (not plan, done, dead or cancelled) and the sum of the min/max minutes of those that have a range. */
   remaining?: { open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number };
+  /** v3.90: every non-plan job (section and change jobs) and how many of them are done (absent from an older hub). */
+  jobs?: { total: number; done: number };
 }
 
 /** v3.42: the claim stages of POST /queue/claim (`audit`: an approved audit job, hub-lane devices). */

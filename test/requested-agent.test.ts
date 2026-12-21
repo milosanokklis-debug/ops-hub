@@ -75,9 +75,9 @@ describe("requested_agent", () => {
     const jb = await json(b);
     expect([ja.requested_agent, jb.requested_agent]).toEqual([null, null]);
     const read = await json(await personCall("GET", `/jobs/${ja.id}`));
-    for (const j of [ja, jb, read]) expect(Object.keys(j).sort()).toEqual([...KEYS_BEFORE, "requested_agent"].sort());
+    for (const j of [ja, jb, read]) expect(Object.keys(j).sort()).toEqual([...KEYS_BEFORE, "requested_agent", "created_at"].sort());
     const q = await deviceCall(d, "POST", `/queue/${await qualifying(d)}/qualify`, QUALIFY);
     expect(q.status).toBe(200);
-    expect(Object.keys(await json(q)).sort()).toEqual([...KEYS_BEFORE, "requested_agent"].sort());
+    expect(Object.keys(await json(q)).sort()).toEqual([...KEYS_BEFORE, "requested_agent", "created_at"].sort());
   });
 });

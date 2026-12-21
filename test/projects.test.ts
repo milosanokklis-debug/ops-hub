@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { call, deviceCall, deviceReq, makeDevice, personCall } from "./helpers";
 import { tick } from "./loop-helpers";
 import { body, newProject, sec, type Project } from "./project-helpers";
+import { consoleCall, resetConsoles } from "./console-helpers";
 import { loadSections, sectionsQuery } from "../src/projects";
 
 interface Job { id: string; state: string; drive: string; project_id: string; project_role: string; repo: string; related_repos: string[]; title: string; prompt: string }
@@ -729,5 +730,34 @@ describe("GET /projects/:id reads in one round trip", () => {
     expect((got as unknown as { estimate: unknown }).estimate).toBeNull();
     expect(got.usage).toEqual({ runs: 1, cost_usd: 1.5, input_tokens: 10, output_tokens: 20 });
     expect(got.usage_manual).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
+  });
+});
+
+describe("26666eca: the project job counter on GET /projects rows", () => {
+  type Row = { id: string; jobs: { total: number; done: number } };
+  const listRow = async (id: string) => ((await (await personCall("GET", "/projects?lane=work")).json()) as Row[]).find((x) => x.id === id)!;
+
+  it("project jobs counter counts change jobs", async () => {
+    await resetConsoles();
+    const w = await makeDevice("work");
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    await startSection(p.id, "a", "building");
+    const { terminal } = (await (await personCall("POST", `/projects/${p.id}/console`, {})).json()) as { terminal: number };
+    await personCall("POST", `/consoles/work/messages?terminal=${terminal}`, { text: "a job please" });
+    const { token } = (await (await consoleCall(w, "POST", "/console/claim", { terminal })).json()) as { token: string };
+    const made = await consoleCall(w, "POST", "/console/jobs", { lane: "work", repo: "o/main", path: "-", title: "Change", prompt: "x", idempotency_key: `jc-${crypto.randomUUID()}` }, token);
+    expect(made.status).toBe(201);
+    const change = (await made.json()) as { id: string; project_role: string };
+    expect(change.project_role).toBe("change");
+
+    expect((await listRow(p.id)).jobs).toEqual({ total: 2, done: 0 });
+    const counted = (await getProject(p.id)).jobs.filter((j) => j.project_role !== "plan");
+    expect(counted.map((j) => j.state === "done")).toEqual([false, false]);
+
+    await setJobState(change.id, "done");
+    await setJobState(p.jobs[0].id, "done");
+    expect((await listRow(p.id)).jobs).toEqual({ total: 2, done: 1 });
+    expect((await getProject(p.id)).jobs.filter((j) => j.project_role !== "plan" && j.state === "done").length).toBe(1);
   });
 });

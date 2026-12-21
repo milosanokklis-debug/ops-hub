@@ -58,7 +58,7 @@ export async function list(c: Ctx): Promise<Response> {
            UNION ALL SELECT job_id FROM job_progress WHERE at >= ?8)`;
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${summary ? SUMMARY_COLS : JOB_COLS}, created_at FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}${held}
+      `SELECT ${summary ? `${SUMMARY_COLS}, created_at` : JOB_COLS} FROM jobs WHERE ${lane} AND (?2 IS NULL OR ${READ_STATE} = ?2)${open}${held}
          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM job_flags f WHERE f.job_id = jobs.id AND f.kind = ?3 AND f.cleared_at IS NULL))
          AND (?4 IS NULL OR created_at > ?4 OR (created_at = ?4 AND id > ?5)) AND (?7 IS NULL OR project_id = ?7)${changed}
        ORDER BY created_at, id LIMIT ?6`,
@@ -68,9 +68,8 @@ export async function list(c: Ctx): Promise<Response> {
   const more = paging && results.length > limit;
   const page = more ? results.slice(0, limit) : results;
   const last = page[page.length - 1];
-  const rows = page.map(({ created_at: _c, ...r }) => r as unknown as JobRow);
   const items = summary
-    ? (rows as unknown as { flags: string; estimate: unknown }[]).map((r) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
-    : await withQuestions(c.env.DB, rows, since, true);
+    ? (page as unknown as { created_at: string; flags: string; estimate: unknown }[]).map(({ created_at: _c, ...r }) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
+    : await withQuestions(c.env.DB, page, since, true);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }
