@@ -22,6 +22,16 @@ describe("GET /jobs/:id", () => {
     expect((await personCall("GET", `/jobs/${wjob.id}`)).status).toBe(200);
   });
 
+  it("26666eca v3.90: a v3 job carries created_at on GET /jobs and GET /jobs/:id", async () => {
+    const p = await makeDevice("personal");
+    const job = (await (await deviceCall(p, "POST", "/jobs", body("personal"))).json()) as Job & { created_at: string };
+    expect(job.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    const got = (await (await deviceCall(p, "GET", `/jobs/${job.id}`)).json()) as { created_at: string };
+    const list = (await (await deviceCall(p, "GET", "/jobs")).json()) as { id: string; created_at: string }[];
+    expect(got.created_at).toBe(job.created_at);
+    expect(list.find((j) => j.id === job.id)?.created_at).toBe(job.created_at);
+  });
+
   it("other lane and unknown id are 404 not_found", async () => {
     const p = await makeDevice("personal");
     const w = await makeDevice("work");
