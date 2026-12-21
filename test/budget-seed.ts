@@ -13,6 +13,9 @@ const device = `CASE i % 3 WHEN 0 THEN '${DEVICES[0]}' WHEN 1 THEN '${DEVICES[1]
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 
+/** devices.last_seen_at from the newest heartbeat, as POST /heartbeat keeps it (migration 0057's backfill). */
+export const STAMP_LAST_SEEN = "UPDATE devices SET last_seen_at = m.at FROM (SELECT device_id, max(at) AS at FROM heartbeats GROUP BY device_id) m WHERE m.device_id = devices.id";
+
 export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes): Promise<void> {
   const at = new Date(nowMs).toISOString();
   await db.batch([
@@ -48,6 +51,7 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
       SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ((i + 2) / 3) * ${HOUR}) / 1000, 'unixepoch'), 10, 50, 100, 0.5 FROM s`).bind(nowMs),
     db.prepare(`${series(n.usage_daily)} INSERT OR IGNORE INTO usage_daily (day, agent, role, lane, repo, model, runs, tokens, cost_usd)
       SELECT substr(${ago(365 * DAY, n.usage_daily)}, 1, 10), 'ops-builder', 'builder', ${lane}, 'o/repo' || (i % 12), 'opus', 3, 1000, 1.5 FROM s`).bind(nowMs),
+    db.prepare(STAMP_LAST_SEEN),
   ]);
 }
 
@@ -62,5 +66,6 @@ export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes
       SELECT ${ago(HOUR, ev)}, 'hub', CASE WHEN i % 2 = 0 THEN 'job.renewed' ELSE 'job.progress' END, 'job-' || (1 + i % ${n.jobs}), '{}' FROM s`).bind(endMs),
     db.prepare(`${series(DEVICES.length)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct)
       SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ${HOUR}) / 1000, 'unixepoch'), 10 FROM s`).bind(endMs),
+    db.prepare(STAMP_LAST_SEEN),
   ]);
 }
