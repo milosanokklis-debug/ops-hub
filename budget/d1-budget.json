@@ -84,10 +84,9 @@
       "name": "loop:runs",
       "runs_per_day": 24,
       "max_rows_read": 8,
-      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one heartbeats_device_at search per open run (measured 5 + 50%). allow_scan: those two correlated lookups are index searches, once per open run (the open runs only, not the table).",
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table).",
       "allow_scan": [
-        "correlated:jobs",
-        "correlated:heartbeats"
+        "correlated:jobs"
       ]
     },
     {
@@ -271,28 +270,19 @@
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
       "runs_per_day": 480,
       "max_rows_read": 2,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s; a device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/runs?lane=work&limit=30",
       "runs_per_day": 480,
       "max_rows_read": 135,
-      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per device row, for the listed runs only.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner Work Mode, 8 visible hours a day: usage panel every 60 s; a device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/runs?lane=hub&agent=ops-builder&limit=10",
       "runs_per_day": 50,
       "max_rows_read": 60,
-      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. allow_scan: the latest heartbeat per device, an index search on heartbeats (device_id, at) per listed run.",
-      "allow_scan": [
-        "correlated:heartbeats"
-      ]
+      "note": "planner agent detail page (v3.72): one read per page view, about 50 views a day; the agent_runs_agent (agent, started_at) index, newest first, filtered to the lane. A device's last heartbeat is devices.last_seen_at (a669afb0)."
     },
     {
       "name": "GET /v1/prs?lane=work&since={since}",
