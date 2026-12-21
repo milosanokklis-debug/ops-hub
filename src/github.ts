@@ -37,7 +37,8 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
   return json({ queued: true }, 202);
 }
 
-const KEEP_MS = 30 * 24 * 3_600_000;
+// a669afb0: 2 days, not 30: a processed delivery is only looked at again while debugging a recent merge.
+const KEEP_MS = 2 * 24 * 3_600_000;
 
 /** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. True when one was processed. */
 export async function processDeliveries(env: Env, nowMs: number): Promise<boolean> {
