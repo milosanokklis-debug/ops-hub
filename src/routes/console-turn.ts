@@ -114,6 +114,8 @@ async function claim(c: Ctx): Promise<Response> {
   }
   const upto = msgs[msgs.length - 1].seq;
   const kind = msgs.some((m) => m.role === "owner") ? "owner" : "event";
+  // v3.92: a message the Concierge relayed lends the turn no owner-only right, so the turn is stored as an event turn.
+  const stored = msgs.some((m) => (JSON.parse(m.body) as { actor?: unknown }).actor === "concierge" && m.role === "owner") ? "event" : kind;
   const token = newTurnToken();
   const turnId = crypto.randomUUID();
   const at = iso(c.now);
@@ -123,7 +125,7 @@ async function claim(c: Ctx): Promise<Response> {
       `UPDATE consoles SET state = 'running', turn_id = ?5, turn_kind = ?6, turn_device_id = ?7, turn_token_hash = ?8, turn_claimed_at = ?9,
          turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
        WHERE ${same("?11")} RETURNING session_id`,
-    ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, kind, me, await hashTurnToken(token), at, expires, terminal),
+    ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, stored, me, await hashTurnToken(token), at, expires, terminal),
     ...ended(turnId),
   ]);
   const got = (upd.results as { session_id: string | null }[])[0];

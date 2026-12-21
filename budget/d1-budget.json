@@ -467,6 +467,36 @@
       "max_rows_read": 90,
       "allow_scan": ["correlated:jobs"],
       "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day."
+    },
+    {
+      "name": "GET /d/v1/console/pending (hub lane, with the concierge)",
+      "runs_per_day": 4400,
+      "max_rows_read": 5,
+      "note": "v3.92: the hub listener's share of the pending polls (a third of 13,000, also counted in GET /d/v1/console/pending) reads the concierge console's row too: 2 rows more a poll (measured 5), about 9k rows a day."
+    },
+    {
+      "name": "GET /v1/consoles/concierge/messages?after=0",
+      "runs_per_day": 1200,
+      "max_rows_read": 2,
+      "note": "v3.92: the planner's Concierge pane polls only while its turn runs (every 2 s, visible tab, 10 min cap): about 20 turns a day of about 2 min."
+    },
+    {
+      "name": "GET /v1/consoles/concierge",
+      "runs_per_day": 1200,
+      "max_rows_read": 2,
+      "note": "v3.92: the same Concierge pane poll, paired with the messages read."
+    },
+    {
+      "name": "GET /d/v1/concierge/lanes/work/console?after=999999999",
+      "runs_per_day": 480,
+      "max_rows_read": 8,
+      "note": "v3.92: opsctl concierge relay --wait, every 5 s until the lane console replied (10 min cap): about 20 relays a day of about 2 min. It polls the state from the console's newest seq (the live turn, its owner message and the lane's console row, measured 7) and reads the reply once at the end, so a turn's tool messages are not read on every poll."
+    },
+    {
+      "name": "POST /d/v1/concierge/lanes/work/console/messages",
+      "runs_per_day": 20,
+      "max_rows_read": 40,
+      "note": "v3.92: about 20 relays a day: the live-turn check, then the owner message, the wake and the concierge.action event."
     }
   ]
 }

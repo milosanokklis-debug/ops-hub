@@ -117,6 +117,17 @@ export interface MessageRow { seq: number; lane: string; terminal: number; role:
 export const MSG_COLS = "seq, lane, terminal, role, kind, body, created_at";
 export const shapeMessage = (m: MessageRow) => ({ ...m, body: JSON.parse(m.body) as Record<string, unknown> });
 
+/** An owner message into an open terminal (no row when it is closed) and the wake of its console, for one batch. */
+export const ownerMessage = (db: D1Database, lane: string, terminal: number, body: Record<string, unknown>, at: string) => [
+  db.prepare(
+    `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
+     SELECT ?1, ?2, 'owner', 'text', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
+     RETURNING ${MSG_COLS}`,
+  ).bind(lane, terminal, JSON.stringify(body), at),
+  db.prepare("UPDATE consoles SET owner_waiting_at = COALESCE(owner_waiting_at, ?), updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL")
+    .bind(at, at, lane, terminal),
+];
+
 /** A hub note in a terminal of the lane's console. */
 export const systemMessage = (db: D1Database, lane: string, terminal: number, text: string, now: number) =>
   db.prepare("INSERT INTO console_messages (lane, terminal, role, kind, body, created_at) VALUES (?, ?, 'system', 'text', ?, ?)")
