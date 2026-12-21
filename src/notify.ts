@@ -4,6 +4,7 @@
  */
 import { parseServiceAccount, sendData, type PushTarget } from "./fcm";
 import { LINK_TTL_SEC, signLink, type LinkAction } from "./links";
+import type { Lane } from "./auth";
 import { iso } from "./time";
 
 export type Kind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead" | "console" | "helpmee";
@@ -20,15 +21,27 @@ const MAX_TRIES = 5;
 const MAX_DATA_BYTES = 3500;
 const STALE_MS = 24 * 3_600_000;
 
-/** Statements that queue `n` (nothing when its dedupe_key exists) with its items and one event. */
-export function enqueue(db: D1Database, n: NewNotification, nowMs: number): D1PreparedStatement[] {
+/**
+ * v3.87 per-lane content of a push: FCM is a third party, so a work-lane push carries a title and no text. A link is a
+ * website path the tap opens.
+ */
+const LANE_TITLE: Record<Lane, string> = { personal: "Personal", hub: "Hub", work: "Work" };
+const excerpt = (lane: Lane, md: string) =>
+  lane === "work" ? "" : md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*[#>]+\s*/gm, "").replace(/[*`~]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
+export const consoleNotice = (lane: Lane, text: string) => ({ title: `${LANE_TITLE[lane]} console replied`, body: excerpt(lane, text), link: "/ops/voice" });
+
+/**
+ * Statements that queue `n` (nothing when its dedupe_key exists) with its items and one event. `guard` is an SQL
+ * condition (with its binds) the insert also needs, e.g. that a row written earlier in the batch exists.
+ */
+export function enqueue(db: D1Database, n: NewNotification, nowMs: number, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
   const id = crypto.randomUUID();
   const at = iso(nowMs);
   return [
     db.prepare(
-      `INSERT INTO notifications (id, kind, dedupe_key, title, body, actions, state, hold_until, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO notifications (id, kind, dedupe_key, title, body, actions, state, hold_until, link, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard}
        ON CONFLICT (dedupe_key) DO NOTHING`,
-    ).bind(id, n.kind, n.dedupe_key, n.title, n.body, JSON.stringify(n.actions ?? []), n.hold_until ? "held" : "queued", n.hold_until ?? null, n.link ?? null, at),
+    ).bind(id, n.kind, n.dedupe_key, n.title, n.body, JSON.stringify(n.actions ?? []), n.hold_until ? "held" : "queued", n.hold_until ?? null, n.link ?? null, at, ...gb),
     ...(n.items ?? []).map((i) =>
       db.prepare("INSERT INTO notification_items (notification_id, task_id, title) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM notifications WHERE id = ?)").bind(id, i.task_id, i.title, id),
     ),
