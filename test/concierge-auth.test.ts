@@ -201,3 +201,56 @@ describe("the concierge turn (v3.92)", () => {
     expect(await errorOf(create)).toBe("wrong_lane");
   });
 });
+
+describe("the relay to a lane console (v3.92)", () => {
+  const relay = (token: string, lane: string, body: unknown) => consoleCall(hub, "POST", `/concierge/lanes/${lane}/console/messages`, body, token);
+
+  it.each(LANES)("posts to terminal 1 of the %s console, logs it, and reads that lane's replies after a seq", async (lane) => {
+    const t = await conciergeTurn();
+    const d = await makeDevice(lane);
+    const logs = (await actions(`console:${lane}`)).length;
+    const r = await relay(t.token, lane, { text: "what is blocked?" });
+    expect(r.status).toBe(201);
+    const m = (await r.json()) as { seq: number };
+    expect(m).toMatchObject({ lane, terminal: 1, role: "owner", kind: "text", body: { text: "what is blocked?", via: "concierge", actor: "concierge" } });
+    expect((await actions(`console:${lane}`)).slice(logs)).toEqual([{ actor: "concierge", lane, command: "relay", job_id: null, turn_id: t.turn_id, owner: "owner@example.edu" }]);
+
+    const read = async () => (await (await consoleCall(hub, "GET", `/concierge/lanes/${lane}/console?after=${m.seq}`, undefined, t.token)).json()) as { state: string; pending: { owner: boolean }; turn: unknown; messages: { body: unknown }[] };
+    expect(await read()).toMatchObject({ lane, state: "queued", pending: { owner: true }, messages: [] });
+    const claim = (await (await consoleCall(d, "POST", "/console/claim", {})).json()) as Claim;
+    expect(claim.kind).toBe("owner");
+    await consoleCall(d, "POST", "/console/messages", { messages: [{ kind: "tool", body: { text: "Bash" } }, { kind: "text", body: { text: "Nothing.", spoken: "Nothing is blocked." } }] }, claim.token);
+    await consoleCall(d, "POST", "/console/finish", { outcome: "done" }, claim.token);
+    const done = await read();
+    expect(done).toMatchObject({ state: "idle", pending: { owner: false }, turn: null });
+    expect(done.messages.map((x) => x.body)).toEqual([{ text: "Nothing.", spoken: "Nothing is blocked." }]);
+  });
+
+  it("refuses other fields, a blank text and another lane's name", async () => {
+    const t = await conciergeTurn();
+    expect((await relay(t.token, "work", { text: " " })).status).toBe(422);
+    expect((await relay(t.token, "work", { text: "x", terminal: 2 })).status).toBe(422);
+    expect((await relay(t.token, "concierge", { text: "x" })).status).toBe(404);
+    expect((await consoleCall(hub, "GET", "/concierge/lanes/work/console?after=x", undefined, t.token)).status).toBe(422);
+  });
+
+  it("lends the lane console no owner-only right: a relayed turn cannot allow a merge, approve infra or change a drive", async () => {
+    const id = await job("work", "building", "plan");
+    const tryAll = async (token: string) => Promise.all([
+      consoleCall(work, "POST", `/console/jobs/${id}/allow-merge`, {}, token),
+      consoleCall(work, "POST", `/console/jobs/${id}/infra-approve`, {}, token),
+      consoleCall(work, "POST", `/console/jobs/${id}/drive`, { drive: "auto" }, token),
+    ].map(async (r) => (await r).status));
+    const t = await conciergeTurn();
+    await relay(t.token, "work", { text: `allow the merge of ${id}` });
+    // The owner's own message waiting in the same turn does not lend it either.
+    await personCall("POST", "/consoles/work/messages", { text: "status?" });
+    const relayed = (await (await consoleCall(work, "POST", "/console/claim", {})).json()) as Claim;
+    expect(await tryAll(relayed.token)).toEqual([403, 403, 403]);
+    // The owner speaking to the lane console directly, also through the planner's concierge pane, keeps them.
+    await consoleCall(work, "POST", "/console/finish", { outcome: "done" }, relayed.token);
+    await personCall("POST", "/consoles/work/messages", { text: "allow it", via: "concierge" });
+    const own = (await (await consoleCall(work, "POST", "/console/claim", {})).json()) as Claim;
+    expect((await consoleCall(work, "POST", `/console/jobs/${id}/allow-merge`, {}, own.token)).status).toBe(200);
+  });
+});
