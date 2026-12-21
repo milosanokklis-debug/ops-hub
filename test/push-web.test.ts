@@ -1,6 +1,6 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { enqueue } from "../src/notify";
+import { consoleNotice, enqueue } from "../src/notify";
 
 describe("migration 0054 (console and helpmee notifications)", () => {
   it("step 1: a console notification with a link is stored; the old notification and its items survive", async () => {
@@ -21,5 +21,14 @@ describe("migration 0054 (console and helpmee notifications)", () => {
     expect(await mig.prepare("SELECT kind, link FROM notifications WHERE id = 'n-old'").first()).toEqual({ kind: "progress", link: null });
     expect((await mig.prepare("SELECT notification_id, task_id, title FROM notification_items").all()).results).toEqual([{ notification_id: "n-old", task_id: "t1", title: "Task" }]);
     expect((await mig.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+  });
+});
+
+describe("per-lane console notice (v3.87)", () => {
+  it("step 3: hub and personal get the reply without markdown, cut at 140 chars; work gets no text", () => {
+    const md = "## Plan\n\n- **one** `two` and [three](https://x.test)\n> four_five";
+    expect(consoleNotice("hub", md)).toEqual({ title: "Hub console replied", body: "Plan - one two and three four_five", link: "/ops/voice" });
+    expect(consoleNotice("personal", "y".repeat(300)).body).toBe("y".repeat(140));
+    expect(consoleNotice("work", md)).toEqual({ title: "Work console replied", body: "", link: "/ops/voice" });
   });
 });
