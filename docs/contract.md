@@ -2772,6 +2772,8 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
   job_done_at}]`, at most 20 unsettled PRs of done jobs without a `reopen_hold`, newest first,
   from the lane's 50 newest unsettled ones. The listener checks each on GitHub and settles it or reopens the job. Another value is 422.
 - **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first. Except `helpmee` on a project's plan job, which is done once the project starts.
+- **The Taskmaster (v3.97).** A dropped PR no longer counts for `confirmed`: it needs neither a tested version of its
+  repo nor to be closed.
 - **Migration 0064:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
   by job 9531b3d0); indexes `job_prs_job` and `job_prs_unsettled`.
 - **Client 0.48.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
