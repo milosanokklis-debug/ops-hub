@@ -29,8 +29,9 @@ const LANE_TITLE: Record<Lane, string> = { personal: "Personal", hub: "Hub", wor
 const excerpt = (lane: Lane, md: string) =>
   lane === "work" ? "" : md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*[#>]+\s*/gm, "").replace(/[*`~]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
 export const consoleNotice = (lane: Lane, text: string) => ({ title: `${LANE_TITLE[lane]} console replied`, body: excerpt(lane, text), link: "/ops/voice" });
+const IMAGE_TAIL = /(\s*\[image:[^\]]*\])+\s*$/;
 export const helpmeeNotice = (lane: Lane, jobId: string, reason: string) =>
-  ({ title: `${LANE_TITLE[lane]} job needs you`, body: excerpt(lane, reason), link: `/ops/jobs/${encodeURIComponent(jobId)}` });
+  ({ title: `${LANE_TITLE[lane]} job needs you`, body: excerpt(lane, reason.replace(IMAGE_TAIL, "")), link: `/ops/jobs/${encodeURIComponent(jobId)}` });
 
 /**
  * Statements that queue `n` (nothing when its dedupe_key exists) with its items and one event. `guard` is an SQL

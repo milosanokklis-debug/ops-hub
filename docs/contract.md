@@ -95,6 +95,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /d/v1/pc-agents/sync | The answer gains `lane`: the calling device's registered lane (`personal`, `work` or `hub`), on the full sync and `?agent=`. ops-pc keeps its config.json lane in step with it and runs Canvas and email only on `personal`. No new query; no client change; an older hub sends no `lane` and ops-pc keeps its config; see v3.93 | v3.93 |
 | POST /queue/:id/progress | A lane device may append `text` and `issue_url` to a `stalled` or `devops` flagged job that no device holds under a live lease; no job field moves. No migration, no client change; see v3.94 | v3.94 |
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
+| POST /questions/:id/answer | A device is 403 `forbidden` for an open owner question that starts with `ART DIRECTION (` or `HELPMEE (art direction`, in any state and with the lane's switch on. A `helpmee` notification leaves out trailing `[image:<id>]` lines. No migration, no client change; see v3.96 | v3.96 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2631,3 +2632,20 @@ markdown, for a voice client to read aloud instead of the full `text`.
 - **Client 0.45.0:** `closedJobs(filter)`, `ClosedJob`, `ClosedJobFilter`.
 - **D1 reads per day.** About 60,000 (at most 5 pages of 201 rows on about 60 Board page loads), through the
   `jobs_closed` index, plus about 60,000 for the same page's `GET /jobs?open=1`.
+
+## Contract v3.96: only the owner answers an art-direction question
+
+- **Rule.** `POST /d/v1/questions/:id/answer` from a device is 403 `forbidden` for an open owner question whose text
+  starts with `ART DIRECTION (` or `HELPMEE (art direction`. This holds in every job state and overrides v3.11, v3.13
+  and v3.17. An already answered one stays 422. Person, website, MCP and lane console routes are unchanged.
+- **Question text.** The website shows one card per option, 2 to 5, letters in order, image lines in the same order:
+
+  ```
+  ART DIRECTION (round 1): <one-line question>
+  A: <note>
+  B: <note>
+  [image:<id of A>]
+  [image:<id of B>]
+  ```
+- **Notification.** The body of a `helpmee` notification leaves out the `[image:<id>]` lines at the end of the reason.
+- **D1 reads per day.** None added: the answer route already reads the question's row.
