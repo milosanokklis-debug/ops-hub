@@ -2770,11 +2770,12 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
   job that are open on GitHub. From `done`, or from `review` by the device that holds it. The job goes to `approved`
   with no holder, `closed_at` null, `jobs.reopens` one up and its stalled, devops and usage flags cleared (event
   `job.reopened`, and a progress entry). After 2 reopens, or when its project is not active, it goes to `review` with no
-  holder and a `devops` flag instead. 409 `bad_state` when the job has a `reopen_hold`, a PR is not unsettled, or
+  holder and a `devops` flag instead. 409 `bad_state` when the job has a `reopen_hold`, was never approved (a plan job
+  closed by its project's start) or was rejected since, a PR is not unsettled, or
   another open job of the lane has one of the PRs or names it or this job in its prompt or handoff. One guarded
   UPDATE: of two devices one wins.
 - **GET /prs?unfinished=1** (device, person; `lane` as before): `[{url, job_id, job_title, repo, lane, opened_at, state,
-  job_done_at}]`, at most 20 unsettled PRs of done jobs without a `reopen_hold`, newest first,
+  job_done_at}]`, at most 20 unsettled PRs of done jobs without a `reopen_hold` (nor a plan job never approved), newest first,
   from the lane's 50 newest unsettled ones. The listener checks each on GitHub and settles it or reopens the job. Another value is 422.
 - **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first. Except `helpmee` on a project's plan job, which is done once the project starts.
 - **The Taskmaster (v3.97).** A dropped PR no longer counts for `confirmed`: it needs neither a tested version of its
@@ -2784,4 +2785,4 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Client 0.48.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
   `SettlePrInput`, `ReopenInput`.
 - **D1 reads per day.** The safety net: 3 listeners x 144 passes, each at most the lane's 50 newest unsettled PRs
-  and their jobs, through `job_prs_unsettled` (at most 47,520 rows a day). Reopen and settle: a few a day (`docs/d1-reads.md`).
+  and their jobs, through `job_prs_unsettled` (at most 71,280 rows a day). Reopen and settle: a few a day (`docs/d1-reads.md`).

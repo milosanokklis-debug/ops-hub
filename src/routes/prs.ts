@@ -4,7 +4,7 @@ import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { isoTime, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
-import { closeQuestions, JOB_DATA, jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
+import { APPROVED, closeQuestions, JOB_DATA, jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
 import { readLane } from "./lane-query";
 
 /** Records that a PR of the job merged, or that it is deliberately dropped (with the reason), so it no longer holds `done`. */
@@ -44,15 +44,16 @@ async function settle(c: Ctx): Promise<Response> {
 }
 
 /**
- * The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens.
+ * The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens. A plan
+ * job that its project's start closed without an approval is left out, since reopen refuses it.
  * shortcut: looks at the lane's 50 newest unsettled PRs, when cancelled or open jobs keep that many unsettled at once.
  */
 async function unfinishedPrs(c: Ctx) {
   const lane = readLane(c);
   const { results } = await c.env.DB.prepare(
-    `SELECT p.url, p.job_id, j.title AS job_title, p.repo, p.lane, p.opened_at, p.state, COALESCE(j.closed_at, j.updated_at) AS job_done_at
-     FROM (SELECT * FROM job_prs WHERE ${lane ? "lane = ?" : "1"} AND ${UNSETTLED} ORDER BY opened_at DESC LIMIT 50) p CROSS JOIN jobs j ON j.id = p.job_id
-     WHERE j.state = 'done' AND j.flow = 'v3' AND j.reopen_hold IS NULL
+    `SELECT p.url, p.job_id, jobs.title AS job_title, p.repo, p.lane, p.opened_at, p.state, COALESCE(jobs.closed_at, jobs.updated_at) AS job_done_at
+     FROM (SELECT * FROM job_prs WHERE ${lane ? "lane = ?" : "1"} AND ${UNSETTLED} ORDER BY opened_at DESC LIMIT 50) p CROSS JOIN jobs ON jobs.id = p.job_id
+     WHERE jobs.state = 'done' AND jobs.flow = 'v3' AND jobs.reopen_hold IS NULL AND (jobs.project_role IS NOT 'plan' OR ${APPROVED})
      ORDER BY p.opened_at DESC, p.url LIMIT 20`,
   ).bind(...(lane ? [lane] : [])).all();
   return results;

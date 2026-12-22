@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -156,7 +156,7 @@ export async function reopen(c: Ctx): Promise<Response> {
   const m = meta(c, "job.reopened");
   const mine = ["EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [id, token]] as const;
   const [upd] = await db.batch([
-    ...resetJob(db, id, token, m, "0", `flow = 'v3' AND (state = 'done' OR (state = 'review' AND claimed_by = ?)) AND reopen_hold IS NULL AND ${NOT_OPEN} = '[]' AND ${TAKEN_BY} IS NULL`,
+    ...resetJob(db, id, token, m, "0", `flow = 'v3' AND (state = 'done' OR (state = 'review' AND claimed_by = ?)) AND reopen_hold IS NULL AND ${APPROVED} AND ${NOT_OPEN} = '[]' AND ${TAKEN_BY} IS NULL`,
       `CASE WHEN ${PARKED} THEN 'review' ELSE 'approved' END, closed_at = NULL, reopens = reopens + 1`, [deviceId(c.caller), open, open]),
     ...["stalled", "devops", "usage"].flatMap((kind) => clearFlag(db, id, kind, { ...m, type: "flag.cleared" }, mine[0], [...mine[1]])),
     ...setFlag(db, id, "devops", `reopened with a PR still open and no Builder left to try: ${list.join(", ")}: ${reason}`, { ...m, type: "flag.set" },
@@ -164,9 +164,10 @@ export async function reopen(c: Ctx): Promise<Response> {
     auditRow(db, c, `reopened by ${c.caller.actor}: ${reason} (${list.join(", ")})`, "jobs", token),
   ]);
   if (upd.results.length === 0) {
-    const r = (await db.prepare(`SELECT state, reopen_hold, ${NOT_OPEN} AS settled, ${TAKEN_BY} AS other FROM jobs WHERE id = ?`).bind(open, open, id)
-      .first<{ state: string; reopen_hold: string | null; settled: string; other: string | null }>())!;
+    const r = (await db.prepare(`SELECT state, reopen_hold, ${APPROVED} AS approved, ${NOT_OPEN} AS settled, ${TAKEN_BY} AS other FROM jobs WHERE id = ?`).bind(open, open, id)
+      .first<{ state: string; reopen_hold: string | null; approved: number; settled: string; other: string | null }>())!;
     throw badState(r.reopen_hold ? `the job is not reopened: ${r.reopen_hold}`
+      : !r.approved ? "the job was never approved, or was rejected since"
       : r.settled !== "[]" ? `not open PRs of the job: ${(JSON.parse(r.settled) as string[]).join(", ")}`
       : r.other ? `job ${r.other} is open and has the PR or names this job`
       : `only a done job, or a review job this device holds, can be reopened (it is ${r.state})`);

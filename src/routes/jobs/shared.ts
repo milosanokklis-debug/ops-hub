@@ -236,8 +236,14 @@ export async function oneJob(db: D1Database, id: string) {
 /** v3.48: the read states from which the board or the console may retry a job. */
 export const RETRYABLE = `${READ_STATE} IN ('dead', 'failed')`;
 
+/** SQL on `jobs`: the type of the job's latest decision event, null without one. */
+const DECISION = "(SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1)";
+/** SQL on `jobs`: the job's handoff was approved; an audit or fix job is created `approved`, with no decision event. */
+export const APPROVED = `COALESCE(${DECISION},
+  (SELECT 'job.approved' FROM events WHERE subject_id = jobs.id AND type = 'job.created' AND json_extract(data, '$.state') = 'approved'), '') = 'job.approved'`;
+
 const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
-  WHEN (SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1) = 'job.approved' THEN 'approved'
+  WHEN ${DECISION} = 'job.approved' THEN 'approved'
   ELSE 'qualifying' END`;
 /**
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
@@ -377,7 +383,7 @@ export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS 
     json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open
   FROM (SELECT jobs.pr_url AS url UNION SELECT value FROM json_each(COALESCE(jobs.pr_urls, '[]')) UNION SELECT url FROM job_prs WHERE job_id = jobs.id
     UNION SELECT value FROM json_each(${given})) u
-  WHERE u.url LIKE 'https://github.com/%/pull/%'`;
+  WHERE u.url GLOB '*[0-9]' AND rtrim(u.url, '0123456789') LIKE 'https://github.com/%/pull/'`;
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
