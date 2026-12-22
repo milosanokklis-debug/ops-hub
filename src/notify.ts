@@ -31,7 +31,7 @@ const excerpt = (lane: ConsoleKey, md: string) =>
 export const consoleNotice = (lane: ConsoleKey, text: string) => lane === "concierge"
   ? { title: "Concierge replied", body: excerpt(lane, text), link: "/ops/work-mode/concierge" }
   : { title: `${LANE_TITLE[lane]} console replied`, body: excerpt(lane, text), link: "/ops/voice" };
-const IMAGE_TAIL = /(\s*\[image:[^\]]*\])+\s*$/;
+const IMAGE_TAIL = /(?:\[image:[^\]]*\]\s*)+$/;
 export const helpmeeNotice = (lane: Lane, jobId: string, reason: string) =>
   ({ title: `${LANE_TITLE[lane]} job needs you`, body: excerpt(lane, reason.replace(IMAGE_TAIL, "")), link: `/ops/jobs/${encodeURIComponent(jobId)}` });
 

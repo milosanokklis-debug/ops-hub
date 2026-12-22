@@ -10,8 +10,7 @@ import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbid
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
 
-/** v3.96: owner questions only a person answers, whatever the job's state or the lane's switch. */
-const OWNER_ONLY = ["ART DIRECTION (", "HELPMEE (art direction"];
+const OWNER_ONLY_PREFIXES = ["ART DIRECTION (", "HELPMEE (art direction"];
 
 export async function ask(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -96,7 +95,7 @@ export async function answer(c: Ctx): Promise<Response> {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
     if (q.audience !== "steven") {
-      if (!q.answered && OWNER_ONLY.some((p) => q.text.startsWith(p))) throw forbidden("only the owner answers an art-direction question");
+      if (!q.answered && OWNER_ONLY_PREFIXES.some((p) => q.text.startsWith(p))) throw forbidden("only the owner answers an art-direction question");
       const perm = c.caller.lane ? lanePermission(await loadSettings(db), c.caller.lane, "answer_owner") : null;
       if (perm?.on) audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
       else if (q.state === "needs_answers" || q.answered) audit = `answered qualifier question ${qid} as ${c.caller.actor} (BigBossSteven, v3.17)`;
