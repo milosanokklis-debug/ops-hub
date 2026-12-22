@@ -91,7 +91,7 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
   const lane = o.lane ? "r.lane = ?2" : "?2 IS NULL";
   const open = o.running ? " AND r.ended_at IS NULL" : "";
   const order = o.running ? "+started_at" : "started_at";
-  // POST's read-back: plain equalities seek UNIQUE(device_id, run_key), a `?4 IS NULL OR` scans every run.
+  // A `?4 IS NULL OR` term cannot use UNIQUE(device_id, run_key), so the one-run read-back drops it: https://www.sqlite.org/optoverview.html
   const one = o.deviceId && o.runKey ? "r.device_id = ?4 AND r.run_key = ?5" : "(?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)";
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM (

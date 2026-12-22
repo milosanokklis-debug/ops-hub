@@ -3,7 +3,7 @@ import type { Ctx } from "../../router";
 import { onlyKeys, repoName } from "../../validate";
 import { estimateOf } from "./shared";
 
-// INDEXED BY: D1 otherwise picks events_type_at and walks every event of the type.
+// D1 otherwise picks events_type_at and walks every event of the type: https://www.sqlite.org/lang_indexedby.html
 const ev = (types: string) => `FROM events e INDEXED BY events_subject_type WHERE e.subject_id = j.id AND e.type IN (${types})`;
 
 /**
