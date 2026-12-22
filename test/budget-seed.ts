@@ -52,6 +52,8 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
     db.prepare(`${series(n.usage_daily)} INSERT OR IGNORE INTO usage_daily (day, agent, role, lane, repo, model, runs, tokens, cost_usd)
       SELECT substr(${ago(365 * DAY, n.usage_daily)}, 1, 10), 'ops-builder', 'builder', ${lane}, 'o/repo' || (i % 12), 'opus', 3, 1000, 1.5 FROM s`).bind(nowMs),
     db.prepare(STAMP_LAST_SEEN),
+    // The Taskmaster's queue in steady state: its one-time backlog is seeded.
+    db.prepare("INSERT INTO kv (key, value) VALUES ('checks_cursor', ?)").bind(at),
   ]);
 }
 
