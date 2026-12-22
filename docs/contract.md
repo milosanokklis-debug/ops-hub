@@ -1,5 +1,9 @@
 # Shared contract v3
 
+This file is the changelog: the rules and shapes each version added, which stay in force. The current job states, flag
+kinds and routes are in [docs/api.md](api.md). A change to a route, state or flag kind adds a section here and runs
+`npm run docs:api`.
+
 Every repo builds against this API and these rules. ops-hub owns it: a change lands here first, then in the callers.
 v3 is v2.1 (below, unchanged) plus the v3 job additions in "Contract v3: coding jobs" at the end. No v1 or v2 route,
 field or state was removed or renamed. A caller that never sends the new fields sees v2 behaviour, with these changes:
