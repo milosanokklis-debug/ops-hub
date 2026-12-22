@@ -659,8 +659,8 @@ look like work. The watchdog reads it from `GET /d/v1/jobs`.
 ProgressEntry: `{id, job_id, at, actor, text, issue_url, pr_url, step, of}`. The log is append-only.
 - The job must be held by the device: qualifying or building under a live lease, or review (409 lease_lost).
   v3.14: also a `done` job whose `claimed_by` is the device (the webhook and complete keep it); that only appends the
-  entry; the state and the job's fields stay (only `updated_at` and `last_activity_at` move). Another device, and a failed or dead job, get 409 lease_lost, except for the v3.92 note on a stalled or devops
-  flagged job that no device holds.
+  entry; the state and the job's fields stay (only `updated_at` and `last_activity_at` move). Another device, and a failed
+  or dead job, get 409 lease_lost, except for the v3.92 note on a stalled or devops flagged job that no device holds.
 - text is 1 to 10,000 characters; urls up to 2,000; step and of are integers 1 to 10,000 with step <= of when both
   are given; session_ref and branch up to 500. Unknown fields are 422.
 - pr_url, session_ref and branch, when given, are also stored on the job (pr_url so the PR webhook matches it, v2.10).

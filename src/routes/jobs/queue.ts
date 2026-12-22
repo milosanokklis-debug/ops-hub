@@ -239,8 +239,7 @@ export async function progress(c: Ctx): Promise<Response> {
     const note = Object.keys(b).every((k) => k === "text" || k === "issue_url");
     if (!note || !(e instanceof HttpError && e.error === "lease_lost")) throw e;
   }
-  // v3.92 (786b1840): a lane device (leaseOp checked the lane) may note a stalled or devops job that nobody holds, so
-  // the Devops can record what it did. Only wtoken changes, to tie the entry and event to this write.
+  // v3.92: a lane device (leaseOp checked the lane) may note a flagged job nobody holds; only wtoken changes.
   const token = newToken();
   const [upd] = await db.batch([
     db.prepare(
