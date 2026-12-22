@@ -251,6 +251,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(runs["GET /v1/jobs/closed?lane=work&limit=200"]).toBe(300);
   });
 
+  it("v3.99: the Board's project timeline has a budget entry at its opens", () => {
+    expect(endpoints.find((e) => e.name.startsWith("GET /v1/jobs/closed?lane=work&group="))?.runs_per_day).toBe(60);
+  });
+
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });
