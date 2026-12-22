@@ -5,7 +5,7 @@ import { history } from "./jobs/history";
 import { approveInfra, grafanaUsage, putInfraReview } from "./jobs/infra";
 import { list } from "./jobs/list";
 import { addProof, listProofs } from "./jobs/proofs";
-import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, reopen, retry, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
 import { ask, answer } from "./jobs/questions";
 import { reschedule } from "./jobs/schedule";
@@ -21,6 +21,7 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/reject$/, bases: ["device", "person"], handler: reject },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/cancel$/, bases: ["device", "person"], handler: cancel },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/retry$/, bases: ["device", "person"], handler: retry },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/reopen$/, bases: ["device"], handler: reopen },
   { method: "PATCH", pattern: /^\/jobs\/([^/]+)\/schedule$/, bases: ["device", "person"], handler: reschedule },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/drive$/, bases: ["person"], handler: setDrive },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/allow-merge$/, bases: ["person"], handler: allowMerge },

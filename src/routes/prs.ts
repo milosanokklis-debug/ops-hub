@@ -2,7 +2,7 @@
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
-import { isoTime, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
+import { isoTime, LANES, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
 import { jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
 import { readLane } from "./lane-query";
 
@@ -30,12 +30,30 @@ async function settle(c: Ctx): Promise<Response> {
   return json(await oneJob(db, id));
 }
 
+/** The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens. */
+async function unfinishedPrs(c: Ctx) {
+  const lane = readLane(c);
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.url, p.job_id, j.title AS job_title, p.repo, p.lane, p.opened_at, p.state, COALESCE(j.closed_at, j.updated_at) AS job_done_at
+     FROM job_prs p JOIN jobs j ON j.id = p.job_id
+     WHERE p.lane IN (SELECT value FROM json_each(?)) AND p.state != 'merged' AND p.dropped_at IS NULL
+       AND j.state = 'done' AND j.flow = 'v3' AND j.reopen_hold IS NULL
+     ORDER BY p.opened_at DESC, p.url LIMIT 20`,
+  ).bind(JSON.stringify(lane ? [lane] : LANES)).all();
+  return results;
+}
+
 export const prRoutes: Route[] = [
   {
     method: "GET",
     pattern: /^\/prs$/,
     bases: ["device", "person"],
     handler: async (c) => {
+      const unfinished = c.url.searchParams.get("unfinished");
+      if (unfinished !== null) {
+        oneOf(unfinished, "unfinished", ["1"]);
+        return json(await unfinishedPrs(c));
+      }
       const s = c.url.searchParams.get("since");
       const since = s === null ? null : isoTime(s.replace(" ", "+"), "since");
       // A PR is in the window when it opened, merged or closed in it. job_state lets a reader fall back to the job

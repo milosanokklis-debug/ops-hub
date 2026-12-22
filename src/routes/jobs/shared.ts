@@ -236,22 +236,22 @@ export async function oneJob(db: D1Database, id: string) {
 /** v3.48: the read states from which the board or the console may retry a job. */
 export const RETRYABLE = `${READ_STATE} IN ('dead', 'failed')`;
 
+const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
+  WHEN (SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1) = 'job.approved' THEN 'approved'
+  ELSE 'qualifying' END`;
 /**
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
  * holds: v1 ready; v3 approved when its latest decision event is an approval (the handoff stands), else qualifying.
- * Attempts restart, the holder is cleared, `retries` sets auto_retries, and a job.retried event follows the row.
- * The section the job runs logs its next finish again.
+ * Attempts restart, the holder is cleared, `retries` sets auto_retries, and an event of `m` follows the row.
+ * The section the job runs logs its next finish again. `to` (an SQL state) replaces the start state, `gb` binds `guard`.
  */
-export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string): D1PreparedStatement[] {
+export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = CASE WHEN flow != 'v3' THEN 'ready'
-           WHEN (SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1) = 'job.approved' THEN 'approved'
-           ELSE 'qualifying' END,
-         attempts = 0, claimed_by = NULL, lease_expires_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
-    ).bind(m.at, token, id),
-    eventFor(db, "jobs", token, { ...m, type: "job.retried" }, JOB_DATA),
+    ).bind(m.at, token, id, ...gb),
+    eventFor(db, "jobs", token, m, JOB_DATA),
     db.prepare("UPDATE project_sections SET logged_state = NULL WHERE (project_id, key) IN (SELECT project_id, section_key FROM jobs WHERE id = ? AND wtoken = ?) AND job_id = ?").bind(id, token, id),
   ];
 }
