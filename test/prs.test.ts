@@ -49,8 +49,8 @@ describe("v3.18 PR record", () => {
     expect((await deviceCall(w, "POST", `/queue/${id}/report`, { note: "x", pr_url: "see chat" })).status).toBe(200);
     expect(await row("see chat")).toBeNull();
     const c = `https://github.com/o/third/pull/${n()}`;
-    expect((await deviceCall(w, "POST", `/queue/${id}/complete`, { result: "done", pr_urls: [a, b, c] })).status).toBe(200);
-    expect(await row(c)).toMatchObject({ repo: "o/third", state: "open" });
+    expect((await deviceCall(w, "POST", `/queue/${id}/complete`, { result: "done", pr_urls: [a, b, c], merged_prs: [a, b, c] })).status).toBe(200);
+    expect(await row(c)).toMatchObject({ repo: "o/third", state: "merged" });
   });
 
   it("a failed write records nothing", async () => {
