@@ -143,4 +143,14 @@ describe("flags on a done job", () => {
     expect((await deviceCall(d, "POST", `/jobs/${id}/flags/devops/clear`)).status).toBe(200);
     expect(await activeFlags(id)).toEqual([]);
   });
+
+  it("the owner can still be called on the plan job, which starting its project closed", async () => {
+    const { d, id } = await halfDone();
+    await update(id, "project_role = 'plan'");
+    const set = (kind: string) => deviceCall(d, "POST", `/jobs/${id}/flags`, { kind, reason: "manager: money needed" });
+    expect((await set("helpmee")).status).toBe(200);
+    expect((await set("helpmee")).status).toBe(200);
+    expect(await activeFlags(id)).toEqual(["helpmee"]);
+    expect((await set("devops")).status).toBe(409);
+  });
 });
