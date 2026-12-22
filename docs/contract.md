@@ -1591,9 +1591,9 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 
 ## Contract v3.43: D1 read limit
 
-- **503 `d1_quota`.** When a D1 call fails because the free-tier daily read limit is used up (the error text names
-  `rows_read` or `7500`, or both "read" and "limit", or its cause has code 7500; a SQL syntax error, a storage limit
-  or a rate limit stays 500 `internal`), every route
+- **503 `d1_quota`.** `d1_quota` means D1 itself refused the read: a D1 call failed because a daily read limit is used
+  up (the error text names `rows_read` or `7500`, or both "read" and "limit", or its cause has code 7500; a SQL syntax
+  error, a storage limit or a rate limit stays 500 `internal`), every route
   except /health answers 503 `{"error":"d1_quota","detail":"daily D1 read limit reached; retry after 00:00 UTC"}`
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
   max(300 s, Retry-After) before the next call and log one line, no traceback. `ops-hub call` prints the header as a
@@ -1631,7 +1631,8 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   `meta.rows_written`). Each Worker isolate adds its counts to table `d1_usage` (migration 0028, one row per UTC
   day) at most once a minute, and the tick adds its own at its end. Rows of an isolate that stops before its next
   write are lost, so the count is a floor.
-- **Settings.** `d1_daily_read_limit` (an integer >= 1, default 5000000, the D1 Free daily read limit) and
+- **Settings.** `d1_daily_read_limit` (an integer >= 1, default 500000000, a daily share of the Workers Paid allowance of 25 billion rows a
+  month; the default was 5000000, and migration 0063 raises a stored 5000000 to it, leaving any other value) and
   `d1_guard_pct` (50..100, default 80). Other values are 422.
 - **Guard.** Once today's `rows_read` reaches `d1_guard_pct` % of `d1_daily_read_limit`, the minute tick runs only
   its essential loops (GitHub deliveries, lease expiry, command sweep, notification delivery, change stamp, morning
@@ -1641,7 +1642,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **GET /admin/usage** adds `d1: {day, rows_read, rows_written, limit, guard_pct, paused}` for today (UTC).
 - **CI budget.** `budget/d1-budget.json` lists every tick loop and hot endpoint with its runs per day and its rows
   read per run; `test/d1-budget-loops.test.ts` fails a change that reads more than its bound or adds an unindexed
-  scan, and the projected total must stay under 60% of the daily limit.
+  scan, and the projected total must stay under the file's `ci_headroom` share of its `daily_limit` (5,000,000, not the setting).
 
 ## Contract v3.46: changed jobs only
 

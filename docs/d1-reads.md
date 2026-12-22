@@ -1,6 +1,8 @@
 # D1 rows read per loop and route (hub job a669afb0)
 
-The hub's D1 (Free plan) allows 5,000,000 rows read a day. This file ranks what reads them, before and after the
+The hub's default `d1_daily_read_limit` is 500,000,000 rows read a day (a daily share of the Workers Paid allowance, 25
+billion a month). The CI budget (`budget/d1-budget.json`) stays at 5,000,000 rows on purpose, so that a change which
+reads much more still fails CI. This file ranks what reads them, before and after the
 job's fixes. Numbers are rows read per call on the CI seed (`test/d1-budget-loops.test.ts`, `budget/d1-budget.json`
 seed: 20k heartbeats, 5k jobs, 20k agent runs, ...) times the modeled calls per day. The hub's production
 `d1_usage_keys` (migration 0056) has no rows yet: it fills once this change is deployed, and `GET /admin/usage`

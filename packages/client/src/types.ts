@@ -272,7 +272,7 @@ export interface Settings {
   device_self_approve_hub?: boolean;
   /** v3.38: the hub lane's project usage cap (0..100 %, default 50). */
   project_usage_cap_pct_hub?: number;
-  /** v3.45: the D1 rows the hub may read per UTC day (default 5000000). */
+  /** v3.45: the D1 rows the hub may read per UTC day (default 500000000). */
   d1_daily_read_limit?: number;
   /** v3.45: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
   d1_guard_pct?: number;

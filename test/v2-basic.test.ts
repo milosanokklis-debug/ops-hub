@@ -21,7 +21,7 @@ const DEFAULTS = {
   device_answer_hub: false,
   device_self_approve_hub: false,
   project_usage_cap_pct_hub: 50,
-  d1_daily_read_limit: 5_000_000,
+  d1_daily_read_limit: 500_000_000,
   d1_guard_pct: 80,
   taskmaster_daily: 24,
 };
