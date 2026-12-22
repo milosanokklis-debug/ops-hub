@@ -1,4 +1,5 @@
 import type { Route } from "../router";
+import { closed } from "./jobs/closed";
 import { create, get } from "./jobs/create";
 import { history } from "./jobs/history";
 import { approveInfra, grafanaUsage, putInfraReview } from "./jobs/infra";
@@ -13,6 +14,7 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
   { method: "GET", pattern: /^\/jobs\/history$/, bases: ["device", "person"], handler: history },
+  { method: "GET", pattern: /^\/jobs\/closed$/, bases: ["device", "person"], handler: closed },
   { method: "GET", pattern: /^\/jobs\/([^/]+)$/, bases: ["device", "person"], handler: get },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/submit$/, bases: ["device", "person"], handler: submit },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/approve$/, bases: ["device", "person"], handler: approve },

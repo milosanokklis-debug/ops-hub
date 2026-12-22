@@ -2,4 +2,5 @@
 ALTER TABLE jobs ADD COLUMN closed_at TEXT;
 UPDATE jobs SET closed_at = (SELECT MAX(e.at) FROM events e WHERE e.subject_id = jobs.id AND e.type = 'job.done') WHERE state = 'done';
 UPDATE jobs SET closed_at = (SELECT MAX(e.at) FROM events e WHERE e.subject_id = jobs.id AND e.type = 'job.cancelled') WHERE state = 'failed' AND note LIKE 'cancelled%';
-CREATE INDEX jobs_closed ON jobs (lane, closed_at, id) WHERE state IN ('done', 'failed');
+-- GET /jobs/closed spells the expression and the predicate literally to use it: https://www.sqlite.org/expridx.html
+CREATE INDEX jobs_closed ON jobs (lane, COALESCE(closed_at, ''), id) WHERE state IN ('done', 'failed');
