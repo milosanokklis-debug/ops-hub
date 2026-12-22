@@ -194,6 +194,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });
 
+  it("d0227580: GET /jobs/history and POST /runs have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/jobs/history", "POST /d/v1/runs"]));
+  });
+
   it("every tick loop has a budget entry", () => {
     const names = hubLoops(env, NOW, () => {}).map(([n]) => `loop:${n}`);
     expect(loops.map((e) => e.name).sort()).toEqual(names.sort());
