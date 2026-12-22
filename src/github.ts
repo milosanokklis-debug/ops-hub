@@ -1,6 +1,6 @@
 /** GitHub webhook (contract v2.10): verify, store once per delivery, process in the timer. */
 import { HttpError, json } from "./http";
-import { closeQuestions, JOB_DATA } from "./routes/jobs/shared";
+import { closeQuestions, JOB_DATA, jobPrs } from "./routes/jobs/shared";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
 import { badBody } from "./validate";
@@ -41,7 +41,7 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
 // a669afb0: 2 days, not 30: a processed delivery is only looked at again while debugging a recent merge.
 const KEEP_MS = 2 * 24 * 3_600_000;
 
-/** Processes stored deliveries: a merged pull_request marks its jobs done (actor github); v3.18 also keeps job_prs. True when one was processed. */
+/** Processes stored deliveries: a merged pull_request keeps job_prs (v3.18) and marks a job done with its last unsettled PR (actor github). True when one was processed. */
 export async function processDeliveries(env: Env, nowMs: number): Promise<boolean> {
   const db = env.DB;
   const now = iso(nowMs);
@@ -91,10 +91,15 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
       const token = newToken();
       const m = { at: now, actor: "github", type: "job.done" };
       stmts.push(
+        db.prepare("UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?), closed_at = COALESCE(closed_at, ?) WHERE url = ?").bind(now, now, url),
+        // A v3 job ends with its last unsettled PR; one still building with related repos may have a PR it has not reported yet.
         db.prepare(
-          `UPDATE jobs SET state = 'done', lease_expires_at = NULL, closed_at = ?, updated_at = ?, wtoken = ?
-           WHERE pr_url = ? AND state NOT IN ('done', 'dead')`,
-        ).bind(now, now, token, url),
+          `UPDATE jobs SET state = 'done', lease_expires_at = NULL, closed_at = ?1, updated_at = ?1, wtoken = ?2
+           WHERE state NOT IN ('done', 'dead')
+             AND (pr_url = ?3 OR (flow = 'v3' AND (instr(pr_urls, json_quote(?3)) > 0 OR id IN (SELECT job_id FROM job_prs WHERE url = ?3))))
+             AND (flow != 'v3' OR (NOT (state = 'building' AND COALESCE(related_repos, '[]') != '[]')
+               AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]'))`,
+        ).bind(now, token, url),
         eventFor(db, "jobs", token, m, JOB_DATA),
         ...closeQuestions(db, token, { ...m, type: "question.closed" }),
       );
@@ -102,13 +107,11 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
     }
     // v3.18: the PR record (job_prs). Only urls a job already reported have a row; others change nothing.
     if (d.event === "pull_request" && typeof url === "string") {
-      if (p.action === "closed" && p.pull_request?.merged === true) {
-        stmts.push(db.prepare("UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?), closed_at = COALESCE(closed_at, ?) WHERE url = ?").bind(now, now, url));
-      } else if (p.action === "closed") {
+      if (p.action === "closed" && p.pull_request?.merged !== true) {
         stmts.push(db.prepare("UPDATE job_prs SET state = 'closed', closed_at = ? WHERE url = ? AND state = 'open'").bind(now, url));
         result = "closed";
       } else if (p.action === "reopened" || p.action === "opened") {
-        stmts.push(db.prepare("UPDATE job_prs SET state = 'open', closed_at = NULL WHERE url = ? AND state = 'closed'").bind(url));
+        stmts.push(db.prepare("UPDATE job_prs SET state = 'open', closed_at = NULL, dropped_at = NULL, dropped_reason = NULL WHERE url = ? AND state = 'closed'").bind(url));
         result = p.action;
       }
     }

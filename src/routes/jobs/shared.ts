@@ -360,6 +360,18 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
   );
 }
 
+/** SQL over a job_prs row: the PR is not settled (neither merged nor dropped with a reason). */
+export const UNSETTLED = "state != 'merged' AND dropped_at IS NULL";
+/**
+ * SQL (one row, in a query on `jobs`): `total` PRs of the job (pr_url, pr_urls and its job_prs rows together) and `open`, a
+ * JSON list of those not settled. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
+ */
+export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS total,
+    json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open
+  FROM (SELECT jobs.pr_url AS url UNION SELECT value FROM json_each(COALESCE(jobs.pr_urls, '[]')) UNION SELECT url FROM job_prs WHERE job_id = jobs.id
+    UNION SELECT value FROM json_each(${given})) u
+  WHERE u.url LIKE 'https://github.com/%/pull/%'`;
+
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
 /** v3.67: still valid agents; the planner badges them. */
