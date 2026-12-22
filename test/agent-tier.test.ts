@@ -30,7 +30,7 @@ describe("job agent and tier", () => {
       const r = await post(d, id, "qualify", b);
       expect(r.status).toBe(422);
       const msg = JSON.stringify(await r.json());
-      expect(msg).toContain("ops-builder, ui-builder, local-builder, ui-forge, agent-researcher, agent-maker, ui-tokens, ui-components, ui-layout, ui-state, ui-qa");
+      expect(msg).toContain("ops-builder, local-builder, agent-researcher, agent-maker, ui-tokens, ui-components, ui-layout, ui-state, ui-qa");
     }
     expect(await stateOf(id)).toBe("qualifying");
     for (const agent of AGENTS) {

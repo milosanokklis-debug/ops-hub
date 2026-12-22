@@ -36,8 +36,7 @@ describe("requested_agent", () => {
     expect((await json(await consoleCall(d, "GET", `/console/jobs/${viaConsole.id}`, undefined, t))).requested_agent).toBe("ui-qa");
   });
 
-  it("a deprecated agent is accepted; no field reads null", async () => {
-    expect((await json(await personCall("POST", "/jobs", input({ requested_agent: "ui-forge" })))).requested_agent).toBe("ui-forge");
+  it("no field reads null", async () => {
     expect((await json(await personCall("POST", "/jobs", input()))).requested_agent).toBeNull();
   });
 

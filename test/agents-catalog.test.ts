@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 
-const ELEVEN = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"];
+const NINE = ["ops-builder", "local-builder", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"];
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "sonnet", mode: "light", reasoning: "Small." };
 let seq = 0;
 
@@ -18,27 +18,27 @@ async function held(d: TestDevice): Promise<string> {
 }
 
 describe("agent catalog", () => {
-  it("qualify accepts each new agent and the job reads it", async () => {
+  it("qualify accepts each agent and the job reads it", async () => {
     const d = await makeDevice("work");
-    for (const agent of ELEVEN.slice(4)) {
+    for (const agent of NINE) {
       const id = await held(d);
       expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, { ...QUALIFY, agent })).status).toBe(200);
       expect(((await (await personCall("GET", `/jobs/${id}`)).json()) as { agent: string }).agent).toBe(agent);
     }
   });
 
-  it("qualify with an unknown agent lists all eleven", async () => {
+  it("qualify with an unknown agent lists all nine", async () => {
     const d = await makeDevice("work");
     const r = await deviceCall(d, "POST", `/queue/${await held(d)}/qualify`, { ...QUALIFY, agent: "builder" });
     expect(r.status).toBe(422);
-    expect(JSON.stringify(await r.json())).toContain(ELEVEN.join(", "));
+    expect(JSON.stringify(await r.json())).toContain(NINE.join(", "));
   });
 
-  it("GET /agents returns the agents and the deprecated list; unauthenticated is 401", async () => {
+  it("GET /agents returns the agents and an empty deprecated list; unauthenticated is 401", async () => {
     const d = await makeDevice("work");
     for (const r of [await personCall("GET", "/agents"), await deviceCall(d, "GET", "/agents")]) {
       expect(r.status).toBe(200);
-      expect(await r.json()).toEqual({ agents: ELEVEN, deprecated: ["ui-builder", "ui-forge"] });
+      expect(await r.json()).toEqual({ agents: NINE, deprecated: [] });
     }
     expect((await personCall("GET", "/agents", undefined, null)).status).toBe(401);
   });
