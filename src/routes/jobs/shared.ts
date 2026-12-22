@@ -248,7 +248,7 @@ export function resetJob(db: D1Database, id: string, token: string, m: EventMeta
       `UPDATE jobs SET state = CASE WHEN flow != 'v3' THEN 'ready'
            WHEN (SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1) = 'job.approved' THEN 'approved'
            ELSE 'qualifying' END,
-         attempts = 0, claimed_by = NULL, lease_expires_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+         attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id),
     eventFor(db, "jobs", token, { ...m, type: "job.retried" }, JOB_DATA),
