@@ -29,10 +29,10 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
     db.prepare(`${series(n.heartbeats)} INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, load1)
       SELECT ${device}, ${ago(7 * DAY, n.heartbeats)}, '[]', 100, 10, 50, 0.5 FROM s`).bind(nowMs),
     // About 1% of jobs open, the rest done.
-    db.prepare(`${series(n.jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, handoff)
+    db.prepare(`${series(n.jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
       SELECT 'job-' || i, ${lane}, 'o/repo' || (i % 12), '.', 'Job ' || i, 'do the thing ' || i, 'idem-' || i,
         CASE WHEN i % 100 = 0 THEN 'building' WHEN i % 100 = 1 THEN 'awaiting_approval' ELSE 'done' END,
-        ${ago(180 * DAY, n.jobs)}, ${ago(180 * DAY, n.jobs)}, 'v3', '# handoff' FROM s`).bind(nowMs),
+        ${ago(180 * DAY, n.jobs)}, ${ago(180 * DAY, n.jobs)}, CASE WHEN i % 100 > 1 THEN ${ago(180 * DAY, n.jobs)} END, 'v3', '# handoff' FROM s`).bind(nowMs),
     db.prepare(`${series(n.agent_runs)} INSERT INTO agent_runs (device_id, lane, run_key, role, agent, job_id, repo, started_at, ended_at, outcome,
         model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms, updated_at)
       SELECT ${device}, ${lane}, 'run-' || i, 'builder', 'ops-builder', 'job-' || (1 + i % ${n.jobs}), 'o/repo' || (i % 12),

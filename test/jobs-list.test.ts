@@ -21,6 +21,18 @@ describe("GET /jobs params", () => {
     }
   });
 
+  it("a zero-padded limit is read as its decimal value", async () => {
+    const d = await makeDevice("personal");
+    const repo = uniq();
+    await mk(d, repo);
+    await mk(d, repo);
+    const r = await deviceCall(d, "GET", "/jobs?limit=00001");
+    expect(r.status).toBe(200);
+    const page = (await r.json()) as Page<Job>;
+    expect(page.jobs).toHaveLength(1);
+    expect(page.next_cursor).not.toBeNull();
+  });
+
   it("fields=summary: exact keys, active flags, open questions, lane isolation, state filter", async () => {
     const d = await makeDevice("personal");
     const w = await makeDevice("work");

@@ -158,3 +158,15 @@ hourly index range) is one such cost the seed never had.
 | lease.ts skip check | SEARCH jobs USING INDEX jobs_lease (lease_expires_at>? AND lease_expires_at<?) |
 | GET /jobs?state=draft | SEARCH jobs USING INDEX jobs_lane_state_created (lane=? AND state=?) |
 | github.ts `DELETE FROM link_uses` | SEARCH link_uses USING COVERING INDEX link_uses_at (at<?), once an hour instead of a SCAN every minute |
+
+## The planner's Board page (hub job c460cc0d)
+
+Two reads per page load, about 60 loads a day, never polled. Seed numbers, measured as above.
+
+| Key | Runs/day | Rows/run | Rows/day | Plan |
+|---|---:|---:|---:|---|
+| `GET /v1/jobs?open=1` | 60 | 1,001 | 60,060 | unchanged query |
+| `GET /v1/jobs/closed?lane=work&limit=200` | 300 (at most 5 pages a load) | 201 | 60,300 | SEARCH jobs USING INDEX jobs_closed (lane=? AND <expr>>? AND <expr><?), no sort |
+
+To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open=1` (measured 308) went from 668 to
+462, the usual 1.5 times its measured rows.

@@ -94,6 +94,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /admin/usage | `d1` gains `top`: today's 15 largest D1 readers by rows read, each `{key, rows_read, rows_written, calls}` with `key` `loop:<name>` or `route:<METHOD> <path pattern>`. Absent from an older hub. Migration 0056; no client change; see v3.91 | v3.91 |
 | GET /d/v1/pc-agents/sync | The answer gains `lane`: the calling device's registered lane (`personal`, `work` or `hub`), on the full sync and `?agent=`. ops-pc keeps its config.json lane in step with it and runs Canvas and email only on `personal`. No new query; no client change; an older hub sends no `lane` and ops-pc keeps its config; see v3.93 | v3.93 |
 | POST /queue/:id/progress | A lane device may append `text` and `issue_url` to a `stalled` or `devops` flagged job that no device holds under a live lease; no job field moves. No migration, no client change; see v3.94 | v3.94 |
+| New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2608,3 +2609,25 @@ markdown, for a voice client to read aloud instead of the full `text`.
 - **Order.** Post the note before clearing the flag: once no stalled or devops flag is active the note is refused.
 - **D1 reads per day.** The write runs only when a progress post would otherwise be refused: a few rows, a few times a
   day. The holder's path is unchanged.
+
+## Contract v3.95: closed jobs by completion date
+
+- **`jobs.closed_at`** (migration 0060): set when a job is completed (by its device, by its merged PR, or a plan job by
+  the start of its project) or cancelled. It moves only when a cancelled job's PR merges later: the job is then done, at
+  that time. Older jobs take their latest `job.done` or `job.cancelled` event's time; a job without that event keeps null. The job shape of the other routes is unchanged.
+- **GET /jobs/closed** (both bases, read-only) answers `{jobs, next_cursor}`: `done` jobs by `closed_at`, then id, both
+  descending, jobs without a date last. `next_cursor` is null on the last page. Any other param is 422 `bad_body`.
+
+  | Param | Meaning |
+  |---|---|
+  | lane | `personal`, `work` or `hub`. Required for a person; a device reads its own lane and gets 403 `wrong_lane` for another |
+  | since | ISO 8601 time with a zone: only jobs closed at or after it, so no undated ones |
+  | cancelled | `1` adds cancelled jobs. Failed and dead jobs are never listed |
+  | limit | 1 to 200, default 100 |
+  | cursor | `next_cursor` of the previous page |
+
+  Each job: `id`, `lane`, `repo`, `related_repos`, `title`, `state` (`done` or `cancelled`), `pr_url`, `pr_urls`,
+  `project_id`, `project_role`, `auditor`, `agent`, `created_at`, `closed_at`.
+- **Client 0.45.0:** `closedJobs(filter)`, `ClosedJob`, `ClosedJobFilter`.
+- **D1 reads per day.** About 60,000 (at most 5 pages of 201 rows on about 60 Board page loads), through the
+  `jobs_closed` index, plus about 60,000 for the same page's `GET /jobs?open=1`.

@@ -90,10 +90,10 @@ export async function cancel(c: Ctx): Promise<Response> {
   const m = meta(c, "job.cancelled");
   await db.batch([
     db.prepare(
-      `UPDATE jobs SET state = 'failed', note = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?,
+      `UPDATE jobs SET state = 'failed', note = ?, claimed_by = NULL, lease_expires_at = NULL, closed_at = ?, updated_at = ?, wtoken = ?,
          last_activity_at = COALESCE(?, last_activity_at)
        WHERE id = ? AND state NOT IN ('done', 'failed', 'dead')`,
-    ).bind(why ? `cancelled: ${why}` : "cancelled", m.at, token, activity(c), id),
+    ).bind(why ? `cancelled: ${why}` : "cancelled", m.at, m.at, token, activity(c), id),
     eventFor(db, "jobs", token, m, JOB_DATA),
     // Unlike a retry, a cancelled job (v1 or v3) is out of the run for good, so its open questions close.
     db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE answer IS NULL AND job_id = ? AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")

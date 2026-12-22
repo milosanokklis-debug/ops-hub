@@ -282,9 +282,9 @@ function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] 
   const m = meta(c, "job.done");
   return [
     db.prepare(
-      `UPDATE jobs SET state = 'done', note = 'project started', claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = 'done', note = 'project started', claimed_by = NULL, lease_expires_at = NULL, closed_at = ?, updated_at = ?, wtoken = ?
        WHERE project_id = ? AND project_role = 'plan' AND state NOT IN ('done', 'failed', 'dead') AND ${PROJECT_TOKEN}`,
-    ).bind(m.at, jtoken, id, token),
+    ).bind(m.at, m.at, jtoken, id, token),
     eventFor(db, "jobs", jtoken, m, JOB_DATA),
     ...closeQuestions(db, jtoken, { ...m, type: "question.closed" }),
   ];

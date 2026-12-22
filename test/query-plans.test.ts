@@ -22,19 +22,20 @@ async function statements(run: () => Promise<unknown>): Promise<string[]> {
   }
 }
 
+const paramNumbers = (sql: string) => [...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1));
+
 /**
  * The plan lines that read a whole table: a SCAN of anything but a constant row, a subquery, a CTE or a bound JSON
  * array (json_each). `devices` (alias d), `device_usage` (one row per device, alias u) and `projects` are the
  * exceptions: a few rows each, and opsAlerts needs every device's latest heartbeat; any other plan reads far more rows.
  */
 async function tableScans(sql: string): Promise<string[]> {
-  const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
-  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
+  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...paramNumbers(sql))).fill(null)).all<{ detail: string }>();
   return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d( USING .*)?$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
 }
 
 async function plan(sql: string): Promise<string[]> {
-  const n = (sql.match(/\?/g) ?? []).length;
+  const n = Math.max(0, ...paramNumbers(sql));
   return (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(n).fill(null)).all<{ detail: string }>()).results.map((r) => r.detail);
 }
 
@@ -66,6 +67,21 @@ describe("v3.43 hot queries never scan a table", () => {
     }
     await expectNoScans("GET /jobs?open=1 subselects", async () => deviceCall(d, "GET", "/jobs?open=1&progress_since=1"),
       [/FROM questions/, /FROM job_flags/, /FROM job_progress/]);
+  });
+
+  it("GET /jobs/closed seeks jobs_closed in order, first page and next, with and without since and cancelled", async () => {
+    await env.DB.batch([1, 2].map((i) => env.DB.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, closed_at)
+       VALUES (?1, 'work', 'o/r', '.', 't', 'p', ?1, 'done', ?2, ?2, 'v3', ?2)`).bind(`qp-closed-${i}`, `2026-05-0${i}T00:00:00.000Z`)));
+    const { next_cursor } = (await (await personCall("GET", "/jobs/closed?lane=work&limit=1")).json()) as { next_cursor: string };
+    for (const q of ["", `&cursor=${next_cursor}`, "&since=2026-01-01T00:00:00Z", "&cancelled=1"]) {
+      const run = async () => expect((await personCall("GET", `/jobs/closed?lane=work&limit=1${q}`)).status).toBe(200);
+      await expectNoScans(`GET /jobs/closed${q}`, run, [/FROM jobs WHERE/]);
+      const sql = (await statements(run)).find((s) => /FROM jobs WHERE/.test(s))!;
+      const lines = (await plan(sql)).join("\n");
+      expect(lines, sql).toMatch(/SEARCH jobs USING INDEX jobs_closed \(lane=\? AND <expr>/);
+      expect(lines, sql).not.toMatch(/TEMP B-TREE/);
+    }
   });
 
   it("GET /console/pending, console claim and renew (liveTurn and the remainder subselects)", async () => {
