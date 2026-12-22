@@ -124,6 +124,17 @@ describe("closed_at on every write that closes a job", () => {
     expect(await row(early.id)).toEqual({ state: "approved", closed_at: null });
   });
 
+  it("a lease that expires while the job waits on the owner never sets it", async () => {
+    const { id } = await building();
+    await lastAttempt(id);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET lease_expires_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(id),
+      env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, 'q', '2026-01-01T00:00:00.000Z', 'owner')").bind(crypto.randomUUID(), id),
+    ]);
+    await expireLeases(env.DB, Date.now());
+    expect(await row(id)).toEqual({ state: "approved", closed_at: null });
+  });
+
   it("complete sets it, and later flags and progress do not move it", async () => {
     const { d, id } = await building();
     expect((await deviceCall(d, "POST", `/queue/${id}/progress`, { text: "working" })).status).toBe(200);
