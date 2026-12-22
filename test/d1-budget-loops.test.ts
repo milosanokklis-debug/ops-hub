@@ -184,6 +184,12 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/projects/seed-auto/finish");
   });
 
+  it("the Board page's two job reads have budget entries at its page loads", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect(runs["GET /v1/jobs?open=1"]).toBe(60);
+    expect(runs["GET /v1/jobs/closed?lane=work&limit=200"]).toBe(300);
+  });
+
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });

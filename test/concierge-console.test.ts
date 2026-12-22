@@ -75,11 +75,11 @@ describe("concierge console (v3.92)", () => {
   });
 });
 
-describe("migration 0059 (concierge console)", () => {
+describe("migration 0059 (concierge console), applied after 0060 as in production", () => {
   it("keeps every console row, message, archive, index, trigger and seq counter, and adds the concierge console", async () => {
     const mig = env.MIG_DB;
     const all = env.TEST_MIGRATIONS;
-    await applyD1Migrations(mig, all.filter((m) => m.name < "0059"));
+    await applyD1Migrations(mig, all.filter((m) => !m.name.startsWith("0059")));
     const at = "2026-12-01T10:00:00.000Z";
     await mig.batch([
       mig.prepare(`UPDATE consoles SET session_id = 's1', consumed_seq = 2, resets = 3, state = 'running', turn_id = 't1', turn_kind = 'owner', turn_token_hash = 'h', turn_expires_at = '2999-01-01T00:00:00.000Z', urgent_waiting_at = ?1 WHERE lane = 'work'`).bind(at),
