@@ -499,9 +499,9 @@
     },
     {
       "name": "POST /d/v1/jobs/{half-done}/reopen",
-      "runs_per_day": 20,
+      "runs_per_day": 36,
       "max_rows_read": 393,
-      "note": "v3.97: at most one reopen per listener pass and 2 per job, refusals retried hourly (measured 262 + 50%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key.",
+      "note": "v3.97: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 262 + 50%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key.",
       "allow_scan": ["correlated:jobs"]
     },
     {
