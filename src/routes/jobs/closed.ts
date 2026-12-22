@@ -4,7 +4,7 @@ import type { Ctx } from "../../router";
 import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../../validate";
 import { checkLane } from "../tasks";
 import { decodeCursor, encodeCursor } from "./list";
-import { READ_STATE } from "./shared";
+import { READ_STATE, REPO_COL } from "./shared";
 
 /** The sort key as the jobs_closed index stores it (migration 0060): a job without a date sorts last. */
 const CLOSED_AT = "COALESCE(closed_at, '')";
@@ -25,7 +25,7 @@ export async function closed(c: Ctx): Promise<Response> {
   if (limit < 1 || limit > 200) throw badBody("limit must be an integer from 1 to 200");
   const [at, id] = q.cursor === undefined ? [AFTER_EVERY_DATE, ""] : decodeCursor(q.cursor);
   const { results } = await c.env.DB.prepare(
-    `SELECT id, lane, repo, related_repos, title, ${READ_STATE} AS state, pr_url, pr_urls, project_id, project_role, auditor, agent, created_at, closed_at
+    `SELECT id, lane, ${REPO_COL}, related_repos, title, ${READ_STATE} AS state, pr_url, pr_urls, project_id, project_role, auditor, agent, created_at, closed_at
      FROM jobs WHERE lane = ?1 AND state IN ('done', 'failed') AND ${READ_STATE} IN ('done', ?2)
        AND ${CLOSED_AT} >= ?3 AND ${CLOSED_AT} <= ?4 AND (${CLOSED_AT} < ?4 OR id < ?5)
      ORDER BY ${CLOSED_AT} DESC, id DESC LIMIT ?6`,
