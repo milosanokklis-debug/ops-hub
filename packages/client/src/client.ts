@@ -4,7 +4,7 @@ import type {
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
-  ConsoleArchive, ConsoleArchiveInput,
+  ConciergeConsole, ConciergeMessage, ConsoleArchive, ConsoleArchiveInput,
   Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
@@ -220,7 +220,7 @@ export function deviceClient(o: DeviceClientOptions) {
     /** Cheap poll (about every 2 s): whether a claim would get work now, and whether to stop the running turn. */
     consolePending: () => send<ConsolePending>("GET", "/console/pending"),
     /** Claims the next turn: its token, the session to resume and the waiting messages; null on 204. */
-    consoleClaim: (c: { terminal?: number } = {}) => send<ConsoleClaim | null>("POST", "/console/claim", c),
+    consoleClaim: (c: { terminal?: number; console?: "concierge" } = {}) => send<ConsoleClaim | null>("POST", "/console/claim", c),
     /** Calls of one claimed turn; each sends the turn token in X-Console-Token on top of the signature. */
     consoleTurn: (token: string) => {
       const t = sender({ "X-Console-Token": token });
@@ -261,6 +261,28 @@ export function deviceClient(o: DeviceClientOptions) {
         archives: () => t<ConsoleArchive[]>("GET", "/console/archives"),
         /** The archive's owner and console text messages, oldest first (limit default 200, max 500). */
         archiveMessages: (id: string, q?: { limit?: number }) => t<ConsoleMessage[]>("GET", withQuery(`/console/archives/${seg(id)}/messages`, q as Query)),
+      };
+    },
+    /** v3.92: what a live concierge turn (its token) may do in one lane; the hub logs every write as concierge.action. */
+    conciergeLane: (token: string, lane: Lane) => {
+      const t = sender({ "X-Console-Token": token });
+      const at = `/concierge/lanes/${lane}`;
+      const job = (id: string) => `${at}/jobs/${seg(id)}`;
+      return {
+        listJobs: (q?: JobFilter & { fields?: "summary"; limit?: number; cursor?: string }) => t<Job[]>("GET", withQuery(`${at}/jobs`, q as Query)),
+        getJob: (id: string) => t<Job>("GET", job(id)),
+        /** A draft; a drive or schedule field is 422. */
+        createJob: (j: JobInput) => t<Job>("POST", `${at}/jobs`, j),
+        submitJob: (id: string) => t<Job>("POST", `${job(id)}/submit`, {}),
+        answer: (jobId: string, questionId: string, answer: string) => t<Job>("POST", `${job(jobId)}/questions/${seg(questionId)}/answer`, { answer }),
+        approveJob: (id: string, note?: string) => t<Job>("POST", `${job(id)}/approve`, note === undefined ? {} : { note }),
+        rejectJob: (id: string, note: string) => t<Job>("POST", `${job(id)}/reject`, { note }),
+        retryJob: (id: string) => t<Job>("POST", `${job(id)}/retry`, {}),
+        cancelJob: (id: string, note?: string) => t<Job>("POST", `${job(id)}/cancel`, note === undefined ? {} : { note }),
+        /** An owner message into terminal 1 of the lane's console. */
+        relay: (text: string) => t<ConsoleMessage>("POST", `${at}/console/messages`, { text }),
+        /** The lane console's state and its text and error messages after a seq. */
+        console: (after: number) => t<Console & { messages: ConsoleMessage[] }>("GET", withQuery(`${at}/console`, { after })),
       };
     },
   };
@@ -345,6 +367,10 @@ export function personClient(o: PersonClientOptions) {
     /** v3.80: `via: "concierge"` marks a message sent through the concierge (short spoken replies). */
     postConsoleMessage: (lane: Lane, text: string, terminal?: number, opts: { via?: "concierge" } = {}) =>
       send<ConsoleMessage>("POST", withQuery(`/consoles/${lane}/messages`, { terminal }), { text, ...opts }),
+    /** v3.92: the Concierge's own console; only the verified owner posts (403 not_owner). */
+    postConciergeMessage: (text: string) => send<ConciergeMessage>("POST", "/consoles/concierge/messages", { text }),
+    conciergeConsole: () => send<ConciergeConsole>("GET", "/consoles/concierge"),
+    conciergeMessages: (q?: ConsoleMessagesQuery) => send<ConciergeMessage[]>("GET", withQuery("/consoles/concierge/messages", q as Query)),
     stopConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/stop`, { terminal }), {}),
     resetConsole: (lane: Lane, terminal?: number) => send<Console>("POST", withQuery(`/consoles/${lane}/reset`, { terminal }), {}),
     /** v3.59: the lane's open terminals, terminal 1 first. */

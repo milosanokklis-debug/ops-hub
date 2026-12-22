@@ -5,7 +5,7 @@ import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
 import { wrongLane } from "../tasks";
-import { activity, auditRow, badState, clearFlag, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
+import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
 
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
@@ -138,6 +138,7 @@ export async function answer(c: Ctx): Promise<Response> {
     db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
     // v3.11: a device answer to an owner question leaves an audit row, only when the answer was written.
     ...(audit ? [auditRow(db, c, audit, "questions", qtoken)] : []),
+    ...conciergeLog(db, c, "questions", qtoken),
   ]);
   if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
   return json(await oneJob(db, q.job_id));

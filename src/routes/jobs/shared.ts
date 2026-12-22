@@ -92,6 +92,17 @@ export const forbidden = (detail: string) => new HttpError(403, "forbidden", det
 export const auditRow = (db: D1Database, c: Ctx, text: string, table: "jobs" | "questions", token: string) =>
   db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ${table === "jobs" ? "id" : "job_id"}, ?, ?, ? FROM ${table} WHERE wtoken = ?`)
     .bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, token);
+/** v3.92: the concierge.action event of a Concierge write, for each row of `table` carrying `token`; nothing for any other caller. */
+export function conciergeLog(db: D1Database, c: Ctx, table: "jobs" | "questions", token: string): D1PreparedStatement[] {
+  if (!c.caller.concierge) return [];
+  const { command, turnId, owner } = c.caller.concierge;
+  const job = table === "jobs" ? "id" : "job_id";
+  const m = meta(c, "concierge.action");
+  return [db.prepare(
+    `INSERT INTO events (at, actor, type, subject_id, data)
+     SELECT ?, ?, ?, ${job}, json_object('lane', ?, 'command', ?, 'job_id', ${job}, 'turn_id', ?, 'owner', ?) FROM ${table} WHERE wtoken = ?`,
+  ).bind(m.at, m.actor, m.type, c.caller.lane, command, turnId, owner, token)];
+}
 export const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });
 /** Contract v3.7: device writes on a job set last_activity_at (bound value; null keeps the old one). */
 export const activity = (c: Ctx) => (c.caller.deviceId ? iso(c.now) : null);
@@ -283,6 +294,7 @@ export async function transition(c: Ctx, id: string, from: string | string[], se
     ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), own, own ? [c.caller.lane, c.caller.actor] : []),
     ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
     ...(extra?.(token) ?? []),
+    ...conciergeLog(db, c, "jobs", token),
   ]);
   if (upd.results.length === 0) throw badState(`the job is no longer ${froms.join(" or ")}`);
   return json(await oneJob(db, id));

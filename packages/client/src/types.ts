@@ -457,6 +457,9 @@ export interface Console {
   turn: { id: string; kind: TurnKind; device_id: string; claimed_at: string; expires_at: string } | null;
 }
 export interface ConsoleMessage { seq: number; lane: Lane; terminal: number; role: ConsoleRole; kind: ConsoleKind; body: Record<string, unknown>; created_at: string }
+/** v3.92: the Concierge's console, which belongs to no lane. */
+export type ConciergeConsole = Omit<Console, "lane"> & { lane: "concierge" };
+export type ConciergeMessage = Omit<ConsoleMessage, "lane"> & { lane: "concierge" };
 /** v3.22: an archived console session, its message range and carry-over note. */
 export interface ConsoleArchive { id: string; lane: Lane; terminal: number; session_id: string; reason: "idle" | "context" | "owner"; note: string | null; from_seq: number; to_seq: number; created_at: string }
 export interface ConsoleArchiveInput { session_id: string; reason: "idle" | "context"; note?: string }
@@ -464,7 +467,10 @@ export interface ConsoleMessagesQuery { terminal?: number; after?: number; befor
 export interface ConsolePendingTerminal { state: ConsoleState; turn: TurnKind | null; stop: boolean; turn_id: string | null; holder: string | null }
 /** The top-level fields are terminal 1's; v3.59 `terminals` lists every open terminal. */
 /** v3.76: a busy project console (owner waiting or a turn held) is listed too, with its `project_id` (null on lane terminals). */
-export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[] }
+export interface ConsolePending extends ConsolePendingTerminal { terminals: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[];
+  /** v3.92: the concierge console's terminals; hub-lane devices only. */
+  concierge?: (ConsolePendingTerminal & { terminal: number; project_id?: string | null })[];
+}
 export interface ConsoleClaim {
   turn_id: string; terminal: number; token: string; expires_at: string; kind: TurnKind; session_id: string | null; messages: ConsoleMessage[];
   /** v3.76: the project of a project console (null on lane terminals); absent from an older hub. */

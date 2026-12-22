@@ -6,7 +6,7 @@ import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../va
 import { assertHubRepos } from "../../hub-repos";
 import { wrongLane } from "../tasks";
 import { scheduleBody } from "./schedule";
-import { activity, AGENTS, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
+import { activity, AGENTS, conciergeLog, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -52,6 +52,7 @@ export async function create(c: Ctx): Promise<Response> {
       c.caller.projectId ?? null, c.caller.projectId ? "change" : null),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
+    ...conciergeLog(db, c, "jobs", token),
   ]);
   const { wtoken, ...row } = (sel.results as (JobRow & { wtoken: string })[])[0];
   if (c.caller.lane && row.lane !== c.caller.lane) throw wrongLane();

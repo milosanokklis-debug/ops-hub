@@ -23,7 +23,7 @@ export async function asConsole(c: Ctx): Promise<Ctx> {
   const t = await liveTurn(c);
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
-  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: t.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
+  return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: c.caller.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
 }
 
 /** v3.76: a project console's turn acts only on its own project; other projects and loose jobs are 403 wrong_project. */
@@ -54,8 +54,8 @@ const onProject = (h: Handler): Handler => async (c) => {
   return h(cc);
 };
 
-async function answerOnJob(c: Ctx): Promise<Response> {
-  const cc = await asConsole(c);
+/** The answer to question params[1] of job params[0], by a console caller. */
+export async function answerOnJob(cc: Ctx): Promise<Response> {
   const [id, qid] = cc.params;
   inProject(cc, (await jobHead(cc, id)).project_id);
   const q = await cc.env.DB.prepare("SELECT q.job_id, j.lane FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?").bind(qid)
@@ -81,7 +81,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/retry$/, bases: ["device"], handler: onJob(retry) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags$/, bases: ["device"], handler: onJob(setFlag) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/flags\/([^/]+)\/clear$/, bases: ["device"], handler: onJob(clearFlag) },
-  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: answerOnJob },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/questions\/([^/]+)\/answer$/, bases: ["device"], handler: anyJob(answerOnJob) },
   { method: "GET", pattern: /^\/console\/project$/, bases: ["device"], handler: anyJob(turnProject) },
   { method: "POST", pattern: /^\/console\/project\/changes$/, bases: ["device"], handler: anyJob(turnNote) },
   { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },

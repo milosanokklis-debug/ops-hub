@@ -92,6 +92,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /d/v1/console/messages, GET /consoles/:lane/messages, POST /d/v1/console/claim | Optional `spoken` in a `text` message's body (a non-blank string of at most 500 chars, 1-2 plain sentences): stored and returned with the body. A bad `spoken`, or one on another kind, is 422 `bad_body`. Absent field = unchanged. No migration, no client change; see v3.89 | v3.89 |
 | GET /projects | Each row gains `jobs: {total, done}`: every non-plan job of the project (section and change jobs, a project console's included) and how many are done. Read in the same aggregate as `remaining`; no new query. Absent from an older hub (a client falls back to `sections`). A v3 job on GET /jobs and GET /jobs/:id gains `created_at`. Client 0.43.0; see v3.90 | v3.90 |
 | GET /admin/usage | `d1` gains `top`: today's 15 largest D1 readers by rows read, each `{key, rows_read, rows_written, calls}` with `key` `loop:<name>` or `route:<METHOD> <path pattern>`. Absent from an older hub. Migration 0056; no client change; see v3.91 | v3.91 |
+| New `concierge` console key on GET /consoles/concierge and its messages, stop, reset, terminals and archives; POST /console/claim `{console: "concierge"}`; GET /console/pending `concierge`; new device routes `/concierge/lanes/:lane/...` | The Concierge's own console, messaged by the verified owner only (403 `not_owner`) and run by hub-lane devices. Its live turn acts in every lane and relays to a lane console; each write logs `concierge.action`. Migration 0059; client 0.46.0; see v3.92 | v3.92 |
 | GET /d/v1/pc-agents/sync | The answer gains `lane`: the calling device's registered lane (`personal`, `work` or `hub`), on the full sync and `?agent=`. ops-pc keeps its config.json lane in step with it and runs Canvas and email only on `personal`. No new query; no client change; an older hub sends no `lane` and ops-pc keeps its config; see v3.93 | v3.93 |
 | POST /queue/:id/progress | A lane device may append `text` and `issue_url` to a `stalled` or `devops` flagged job that no device holds under a live lease; no job field moves. No migration, no client change; see v3.94 | v3.94 |
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
@@ -2586,6 +2587,57 @@ markdown, for a voice client to read aloud instead of the full `text`.
   rows_written, calls}`, largest first. Absent from an older hub. All other fields are unchanged.
 - **D1 reads per day.** The flush adds one UPSERT per key that read (about 10 a minute, ~15k rows a day); `top`
   reads today's key rows (about 100) per GET /admin/usage.
+
+## Contract v3.92: the Concierge console
+
+The Concierge has a console of its own, above the three lanes. `concierge` is a console key only: `lane` on jobs,
+devices, tasks, projects and usage keeps its three values.
+
+- **Console.** GET /consoles/concierge and every other /consoles/:lane route take the key `concierge`; its rows and
+  messages carry `lane: "concierge"`. Migration 0059 widens the console tables' lane CHECK and seeds its terminal 1.
+- **Who may message it.** POST /consoles/concierge/messages takes the verified owner only: a person token whose
+  email is in `OWNER_EMAILS`, or the owner JWT the planner forwards (`X-Owner-Access-Jwt`, from a client in
+  `OWNER_FORWARD_CLIENT_IDS`). The owner fallback for a service token with no JWT does not count: 403 `not_owner`.
+  The stored body carries `owner` (that email).
+- **Device.** Only a hub-lane device runs it. GET /console/pending gives such a device `concierge: [...]`, shaped like
+  `terminals`; other devices get no such key. POST /console/claim takes `console: "concierge"` (403 `wrong_lane` off the
+  hub lane; any other value 422). Append, state, renew, finish and archive then work with the turn's token as before.
+  The turn is not a lane console's: /console/jobs and /console/projects answer it 401 `bad_turn_token`.
+- **Acting in a lane.** `/d/v1/concierge/lanes/:lane/...` needs the live concierge turn's `X-Console-Token` (401
+  `bad_turn_token`; 409 `bad_state` once it is stopping) and a turn an owner message started (403 `not_owner`). The
+  request then acts as `concierge` in that one lane: a job of another lane is 403 `wrong_lane`.
+
+| Command | Route under /d/v1/concierge/lanes/:lane | Body or query |
+|---|---|---|
+| `list` | GET /jobs | the GET /jobs filters |
+| `show` | GET /jobs/:id | |
+| `create` | POST /jobs | a job input; `drive`, `start_at`, `after` and `repeat` are 422 |
+| `submit` | POST /jobs/:id/submit | |
+| `answer` | POST /jobs/:id/questions/:qid/answer | `{answer}` |
+| `approve` | POST /jobs/:id/approve | `{note?}` |
+| `reject` | POST /jobs/:id/reject | `{note}` |
+| `retry` | POST /jobs/:id/retry | |
+| `cancel` | POST /jobs/:id/cancel | `{note?}` |
+| `relay` | POST /console/messages | `{text}` |
+| `read` | GET /console | `?after=<seq>` (required) |
+
+- **Not possible.** Merging, infra approval, drives, flags, projects, schedules, settings, `hub_repos`, devices, and
+  stopping, resetting or closing a lane console have no concierge route.
+- **Log.** Every write above adds one `concierge.action` event in its own D1 batch: actor `concierge`, subject the job
+  id (a relay: `console:<lane>`), data `{lane, command, job_id, turn_id, owner}`. A write that changes nothing logs
+  nothing; reads are not logged.
+- **Relay.** The message goes to terminal 1 as an owner message with body `{text, via: "concierge", actor: "concierge"}`.
+  A lane turn that holds one is claimed with `kind: "owner"` but stored as an event turn, so its token gets 403 on the
+  owner-only calls (drive, allow-merge, infra-approve). GET /console returns the console view plus `messages`: its text
+  and error messages after the seq, at most 200, oldest first.
+- **Push.** A done concierge turn sends a push titled "Concierge replied" with no body, linking to
+  `/ops/work-mode/concierge`.
+- **Order.** Hub, then controller, then planner. A hub before v3.92 answers 404 or 422 to the new calls.
+- **Client 0.46.0.** Person: `postConciergeMessage`, `conciergeConsole`, `conciergeMessages`. Device:
+  `consoleClaim({console: "concierge"})`, `conciergeLane(token, lane)`, `ConsolePending.concierge?`.
+- **D1 reads per day.** About 20k more, in `budget/d1-budget.json`: the concierge row on the hub listener's pending poll
+  (about 9k), the planner's poll while a concierge turn runs (about 5k) and the relay's wait (about 4k). The bounds stay under the
+  current `ci_headroom`.
 
 ## Contract v3.93: the device lane on the pc-agents sync
 

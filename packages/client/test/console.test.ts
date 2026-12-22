@@ -98,9 +98,9 @@ describe("console calls (v3.16)", () => {
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
   });
 
-  it("AC-6.3 the client package is version 0.45.0", () => {
+  it("AC-6.3 the client package is version 0.46.0", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.45.0");
+    expect(pkg.version).toBe("0.46.0");
   });
 });
 
@@ -177,5 +177,45 @@ describe("concierge messages (v3.80)", () => {
       ["/v1/consoles/work/messages", { text: "hi", via: "concierge" }],
       ["/v1/consoles/work/messages", { text: "plain" }],
     ]);
+  });
+});
+
+describe("concierge calls (v3.92)", () => {
+  it("person calls message and read the concierge console", async () => {
+    const { f, seen } = fakeFetch();
+    const c = personClient({ baseUrl: "https://hub.example", fetch: f });
+    await c.postConciergeMessage("cancel the canvas job");
+    await c.conciergeConsole();
+    await c.conciergeMessages({ after: 7 });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual(["POST /v1/consoles/concierge/messages", "GET /v1/consoles/concierge", "GET /v1/consoles/concierge/messages?after=7"]);
+    expect(seen[0].body).toEqual({ text: "cancel the canvas job" });
+  });
+
+  it("a hub device claims the concierge console and acts per lane with the turn token on every call", async () => {
+    const keys = await generateDeviceKeys();
+    const { f, seen } = fakeFetch();
+    const d = deviceClient({ baseUrl: "https://hub.example", deviceId: "dev-1", privateKey: keys.privateKey, fetch: f });
+    await d.consoleClaim({ console: "concierge" });
+    expect(seen[0].body).toEqual({ console: "concierge" });
+    seen.length = 0;
+    const w = d.conciergeLane("tok", "work");
+    await w.listJobs({ open: "1" });
+    await w.getJob("j1");
+    await w.createJob({ lane: "work", path: ".", title: "t", prompt: "p", idempotency_key: "k", flow: "v3" });
+    await w.submitJob("j1");
+    await w.answer("j1", "q1", "yes");
+    await w.approveJob("j1", "ok");
+    await w.rejectJob("j1", "no");
+    await w.retryJob("j1");
+    await w.cancelJob("j1", "old");
+    await w.relay("status?");
+    await w.console(12);
+    const at = "/d/v1/concierge/lanes/work";
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      `GET ${at}/jobs?open=1`, `GET ${at}/jobs/j1`, `POST ${at}/jobs`, `POST ${at}/jobs/j1/submit`, `POST ${at}/jobs/j1/questions/q1/answer`, `POST ${at}/jobs/j1/approve`,
+      `POST ${at}/jobs/j1/reject`, `POST ${at}/jobs/j1/retry`, `POST ${at}/jobs/j1/cancel`, `POST ${at}/console/messages`, `GET ${at}/console?after=12`,
+    ]);
+    expect(seen.every((s) => s.signed && s.token === "tok")).toBe(true);
+    expect([seen[4].body, seen[5].body, seen[7].body, seen[9].body]).toEqual([{ answer: "yes" }, { note: "ok" }, {}, { text: "status?" }]);
   });
 });
