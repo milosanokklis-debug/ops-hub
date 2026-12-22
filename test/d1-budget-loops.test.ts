@@ -115,6 +115,22 @@ async function seedApprovedBacklog(): Promise<void> {
   ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
 }
 
+const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
+/** v3.96: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
+async function seedHalfDone(): Promise<string> {
+  const id = crypto.randomUUID();
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff, pr_url)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Half done', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff', ?3)`).bind(id, at, HALF_DONE_PR),
+    env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, ?, 'o/repo1', 'work', ?, 'open')").bind(HALF_DONE_PR, id, at),
+    env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, merged_at, state) VALUES ('https://github.com/o/repo2/pull/2', ?1, 'o/repo2', 'work', ?2, ?2, 'merged')").bind(id, at),
+    env.DB.prepare(`INSERT OR IGNORE INTO job_prs (url, job_id, repo, lane, opened_at, closed_at, state)
+      SELECT 'https://github.com/o/old/pull/' || value, 'cancelled-' || value, 'o/old', 'work', ?1, ?1, 'closed' FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 200 }, (_, i) => i + 1))),
+  ]);
+  return id;
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -160,6 +176,9 @@ async function requestFor(name: string): Promise<Request> {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
+  if (path === "/d/v1/prs?unfinished=1") await seedHalfDone();
+  if (path === "/d/v1/jobs/{half-done}/reopen") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/reopen`, { reason: "PR open", open_prs: [HALF_DONE_PR] });
+  if (path === "/d/v1/jobs/{half-done}/prs/settle") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/prs/settle`, { url: HALF_DONE_PR, state: "merged" });
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -192,6 +211,12 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
+  });
+
+  it("v3.96: the unfinished PRs read, reopen and settle have budget entries, the read at 144 a day per listener", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect(runs["GET /d/v1/prs?unfinished=1"] % 144).toBe(0);
+    expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/jobs/{half-done}/reopen", "POST /d/v1/jobs/{half-done}/prs/settle"]));
   });
 
   it("every tick loop has a budget entry", () => {
