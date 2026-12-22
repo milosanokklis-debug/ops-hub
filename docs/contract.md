@@ -647,7 +647,7 @@ Claude usage limit, v3.28). A job has at most one active
 - A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
   devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE), unless the flag is stale (v3.85).
 - Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
-- Setting a flag on a `done` job is 409 `job_done` (v3.97): nobody acts on it. Clearing one still works.
+- Setting a flag on a `done` job is 409 `job_done` (v3.97): nobody acts on it. Clearing one still works, and so does `helpmee` on a project's plan job, which is done once the project starts.
 - An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
 - `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
   may be combined.
@@ -2710,7 +2710,7 @@ devices, tasks, projects and usage keeps its three values.
 - **GET /prs?unfinished=1** (device, person; `lane` as before): `[{url, job_id, job_title, repo, lane, opened_at, state,
   job_done_at}]`, at most 20 unsettled PRs of done jobs without a `reopen_hold`, newest first,
   from the lane's 60 newest unsettled ones. The listener checks each on GitHub and settles it or reopens the job. Another value is 422.
-- **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first.
+- **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first. Except `helpmee` on a project's plan job, which is done once the project starts.
 - **Migration 0061:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
   by job 9531b3d0); indexes `job_prs_job` and `job_prs_unsettled`.
 - **Client 0.47.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
