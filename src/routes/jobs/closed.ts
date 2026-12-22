@@ -1,8 +1,8 @@
-import type { Lane } from "../../auth";
 import { json } from "../../http";
 import type { Ctx } from "../../router";
-import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../../validate";
-import { checkLane } from "../tasks";
+import { isoTime, LANES, oneOf, onlyKeys } from "../../validate";
+import { seqParam } from "../console-shared";
+import { readLane } from "../lane-query";
 import { decodeCursor, encodeCursor } from "./list";
 import { READ_STATE, REPO_COL } from "./shared";
 
@@ -17,12 +17,10 @@ const AFTER_EVERY_DATE = "9999";
 export async function closed(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["lane", "since", "cancelled", "limit", "cursor"]);
-  const lane: Lane = q.lane === undefined && c.caller.lane ? c.caller.lane : oneOf(q.lane, "lane", LANES);
-  checkLane(c, lane);
+  const lane = readLane(c) ?? oneOf(q.lane, "lane", LANES);
   const since = q.since === undefined ? "" : isoTime(q.since, "since");
   const also = q.cancelled !== undefined && oneOf(q.cancelled, "cancelled", ["1"] as const) ? "cancelled" : "done";
-  const limit = q.limit === undefined ? 100 : /^\d{1,3}$/.test(q.limit) ? Number(q.limit) : 0;
-  if (limit < 1 || limit > 200) throw badBody("limit must be an integer from 1 to 200");
+  const limit = seqParam(q.limit, "limit", 1, 200) ?? 100;
   const [at, id] = q.cursor === undefined ? [AFTER_EVERY_DATE, ""] : decodeCursor(q.cursor);
   const { results } = await c.env.DB.prepare(
     `SELECT id, lane, ${REPO_COL}, related_repos, title, ${READ_STATE} AS state, pr_url, pr_urls, project_id, project_role, auditor, agent, created_at, closed_at

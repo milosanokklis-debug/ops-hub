@@ -2613,8 +2613,8 @@ markdown, for a voice client to read aloud instead of the full `text`.
 ## Contract v3.95: closed jobs by completion date
 
 - **`jobs.closed_at`** (migration 0060): set when a job is completed (by its device, by its merged PR, or a plan job by
-  the start of its project) or cancelled; no later write moves it. Older jobs take their latest `job.done` or
-  `job.cancelled` event's time; a job without that event keeps null. The job shape of the other routes is unchanged.
+  the start of its project) or cancelled. It moves only when a cancelled job's PR merges later: the job is then done, at
+  that time. Older jobs take their latest `job.done` or `job.cancelled` event's time; a job without that event keeps null. The job shape of the other routes is unchanged.
 - **GET /jobs/closed** (both bases, read-only) answers `{jobs, next_cursor}`: `done` jobs by `closed_at`, then id, both
   descending, jobs without a date last. `next_cursor` is null on the last page. Any other param is 422 `bad_body`.
 

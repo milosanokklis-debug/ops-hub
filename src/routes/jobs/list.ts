@@ -1,6 +1,7 @@
 import { json } from "../../http";
 import type { Ctx } from "../../router";
 import { badBody, isoTime, onlyKeys, oneOf } from "../../validate";
+import { seqParam } from "../console-shared";
 import { HELD } from "./schedule";
 import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
@@ -35,11 +36,7 @@ export async function list(c: Ctx): Promise<Response> {
   const openOnly = q.open !== undefined && oneOf(q.open, "open", ["1"] as const) === "1";
   const summary = q.fields !== undefined && oneOf(q.fields, "fields", ["summary"] as const) === "summary";
   const paging = q.limit !== undefined || q.cursor !== undefined;
-  let limit = 100;
-  if (q.limit !== undefined) {
-    limit = /^\d{1,4}$/.test(q.limit) ? Number(q.limit) : 0;
-    if (limit < 1 || limit > 1000) throw badBody("limit must be an integer from 1 to 1000");
-  }
+  const limit = seqParam(q.limit, "limit", 1, 1000) ?? 100;
   const [cAt, cId] = q.cursor === undefined ? [null, null] : decodeCursor(q.cursor);
   const take = paging ? limit + 1 : 1000;
   // open=1 spells out the lane and the jobs_open index predicate (migration 0020): SQLite uses a partial index only
