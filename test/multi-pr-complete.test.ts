@@ -53,9 +53,15 @@ describe("complete refuses done while a PR of the job is unsettled", () => {
     expect((await jobRow(id)).state).toBe("building");
   });
 
-  it("a pr_url that is not the exact PR url is no PR of its own", async () => {
+  it.each([
+    ["a page of the PR", (a: string) => `${a}/files`],
+    ["two urls in one text", (a: string, b: string) => `${a}, ${b}`],
+    ["a branch named like a PR", () => "https://github.com/o/a/tree/x/pull/7"],
+    ["a number too long for a PR", () => "https://github.com/o/a/pull/1234567890"],
+  ])("a pr_url that is not the exact PR url is no PR of its own: %s", async (_, text) => {
     const { d, id, a, b } = await twoPrs();
-    await env.DB.prepare("UPDATE jobs SET pr_url = ? WHERE id = ?").bind(`${a}/files`, id).run();
+    await deviceCall(d, "POST", `/queue/${id}/report`, { note: "PR", pr_url: text(a, b) });
+    expect((await jobRow(id)).pr_url).toBe(text(a, b));
     expect((await complete(d, id, { merged_prs: [a] })).status).toBe(409);
     expect((await complete(d, id, { merged_prs: [a, b] })).status).toBe(200);
     expect((await jobRow(id)).state).toBe("done");
