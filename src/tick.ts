@@ -7,6 +7,7 @@ import { pruneHistory } from "./prune";
 import { pruneRuns } from "./routes/runs";
 import { afterFixLoop } from "./loops/afterfix";
 import { auditorsLoop } from "./loops/auditors";
+import { checksLoop } from "./loops/checks";
 import { scheduledLoop } from "./loops/scheduled";
 import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
@@ -65,6 +66,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
     ["auditors", async (env) => { if (fiveMin) note(await auditorsLoop(env.DB, nowMs)); }],
     ["scheduled", async (env) => { if (fiveMin) note(await scheduledLoop(env.DB, nowMs)); }],
     ["afterfix", async (env) => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
+    ["checks", async (env) => { if (fiveMin) note(await checksLoop(env.DB, nowMs)); }],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", (env) => deliver(env, nowMs)],
     ["changes", async (env) => { if (changed) await bumpChanges(env.DB); }],

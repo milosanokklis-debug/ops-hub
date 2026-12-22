@@ -126,6 +126,12 @@
       "note": "every 5 minutes"
     },
     {
+      "name": "loop:checks",
+      "runs_per_day": 288,
+      "max_rows_read": 60,
+      "note": "v3.96, every 5 minutes: index seeks only. Per lane the jobs closed since the last run (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
+    },
+    {
       "name": "loop:deliver",
       "runs_per_day": 1440,
       "max_rows_read": 9,

@@ -34,6 +34,8 @@ export interface Settings {
   d1_daily_read_limit: number;
   /** v3.45: the share (50..100 %) of d1_daily_read_limit at which the tick pauses its non-essential loops. */
   d1_guard_pct: number;
+  /** v3.96: Taskmaster runs per lane and UTC day; 0 turns it off. */
+  taskmaster_daily: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   project_usage_cap_pct_hub: 50,
   d1_daily_read_limit: 5_000_000,
   d1_guard_pct: 80,
+  taskmaster_daily: 24,
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
@@ -150,6 +153,11 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     const n = int(b.d1_guard_pct, "d1_guard_pct", 50);
     if (n > 100) throw badBody("d1_guard_pct must be at most 100");
     out.d1_guard_pct = n;
+  }
+  if ("taskmaster_daily" in b) {
+    const n = int(b.taskmaster_daily, "taskmaster_daily");
+    if (n > 200) throw badBody("taskmaster_daily must be at most 200");
+    out.taskmaster_daily = n;
   }
   return out;
 }

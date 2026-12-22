@@ -1,0 +1,90 @@
+/** v3.96: the Taskmaster's queue. It queues finished jobs once, requeues a job after its fixes or a ticked to-do, and frees dead runs. */
+import type { Lane } from "../auth";
+import { enqueue } from "../notify";
+import { iso } from "../time";
+import { LANES } from "../validate";
+
+/** Runs that ended without a result before a check settles as cannot_verify. */
+export const MAX_TRIES = 2;
+const BACKLOG_PER_LANE = 20;
+const BACKLOG_MS = 7 * 86_400_000;
+/** The loop looks this far behind its cursor: a job's closed_at is set a moment before its row is committed. */
+const OVERLAP_MS = 10 * 60_000;
+
+/** SQL on `jobs j`: a finished job that gets a check. */
+const CHECKABLE = `j.state = 'done' AND j.flow = 'v3' AND COALESCE(j.handoff, '') != '' AND j.auditor IS NULL AND j.project_role IS NOT 'plan'
+  AND j.title NOT LIKE 'update notices: %' AND NOT EXISTS (SELECT 1 FROM check_fixes m WHERE m.fix_job_id = j.id AND m.created = 1)`;
+/** SQL on `jobs j`: this finish of the job has no check yet. */
+const NEW_FINISH = "NOT EXISTS (SELECT 1 FROM job_checks c WHERE c.job_id = j.id AND c.job_closed_at IS j.closed_at)";
+/** The partial index jobs_closed needs its predicate and expression spelled literally: https://www.sqlite.org/expridx.html */
+const CLOSED_JOBS = "jobs j INDEXED BY jobs_closed WHERE j.state IN ('done', 'failed')";
+export const ENDED = "('done', 'failed', 'dead')";
+
+/** Inserts one waiting check per job `from` (SQL after FROM, with the job as `j`) yields; a job with an open check keeps it. */
+function queue(db: D1Database, trigger: string, at: string, from: string, binds: unknown[]): D1PreparedStatement {
+  return db.prepare(
+    `INSERT INTO job_checks (id, job_id, lane, round, trigger, queued_at, job_closed_at)
+     SELECT lower(hex(randomblob(16))), j.id, j.lane, COALESCE((SELECT MAX(p.round) FROM job_checks p WHERE p.job_id = j.id), 0) + 1, ?, ?, j.closed_at
+     FROM ${from} ON CONFLICT DO NOTHING`,
+  ).bind(trigger, at, ...binds);
+}
+
+/** Queues the check of one job that finished again while its last check ran. */
+export const queueFinish = (db: D1Database, jobId: string, at: string) =>
+  queue(db, "done", at, `jobs j WHERE j.id = ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [jobId]);
+
+/** Queues a fresh check for each job with a ticked to-do no check has covered yet (claiming a check covers them). */
+export const queueTicked = (db: D1Database, at: string) =>
+  queue(db, "todo_ticked", at, `owner_todos t CROSS JOIN jobs j ON j.id = t.job_id WHERE t.recheck_due = 1 AND ${CHECKABLE} GROUP BY j.id`, []);
+
+const queueFixed = (db: D1Database, at: string) =>
+  queue(db, "fix_done", at, `check_fixes f CROSS JOIN jobs j ON j.id = f.job_id CROSS JOIN jobs x ON x.id = f.fix_job_id
+    WHERE f.recheck_due = 1 AND ${CHECKABLE} GROUP BY j.id HAVING SUM(x.state NOT IN ${ENDED}) = 0`, []);
+
+/** Once a lane's last backlog check settled: one notification with the counts (the dedupe key keeps it at one). */
+export async function backlogSummary(db: D1Database, lane: Lane, nowMs: number): Promise<void> {
+  const { results } = await db.prepare("SELECT COALESCE(outcome, 'open') AS outcome, COUNT(*) AS n FROM job_checks WHERE lane = ? AND trigger = 'backlog' GROUP BY 1")
+    .bind(lane).all<{ outcome: string; n: number }>();
+  const n = Object.fromEntries(results.map((r) => [r.outcome, r.n]));
+  if (results.length === 0 || n.open) return;
+  const total = results.reduce((sum, r) => sum + r.n, 0);
+  const body = `${n.confirmed ?? 0} confirmed, ${n.problems ?? 0} with problems, ${n.waits_owner ?? 0} waiting for you, ${n.cannot_verify ?? 0} could not be verified`;
+  await db.batch(enqueue(db, {
+    kind: "summary", dedupe_key: `checks-backlog:${lane}`, title: `Taskmaster checked ${total} older ${lane} jobs`,
+    // As in notify.ts: a work-lane push carries no text, FCM is a third party.
+    body: lane === "work" ? "" : body, link: "/ops/work-mode",
+  }, nowMs));
+}
+
+/** Ends the runs `where` selects: back to waiting, or cannot_verify after MAX_TRIES. */
+export async function endRuns(db: D1Database, why: string, where: string, binds: unknown[], nowMs: number) {
+  const at = iso(nowMs);
+  const { results } = await db.prepare(
+    `UPDATE job_checks SET state = CASE WHEN tries >= ${MAX_TRIES} THEN 'settled' ELSE 'waiting' END,
+       outcome = CASE WHEN tries >= ${MAX_TRIES} THEN 'cannot_verify' END, settled_at = CASE WHEN tries >= ${MAX_TRIES} THEN ? END,
+       reason = ?, token_hash = NULL, lease_expires_at = NULL
+     WHERE state = 'checking' AND ${where} RETURNING id, lane, trigger, state`,
+  ).bind(at, why, ...binds).all<{ id: string; lane: Lane; trigger: string; state: string }>();
+  for (const lane of new Set(results.filter((r) => r.state === "settled" && r.trigger === "backlog").map((r) => r.lane))) await backlogSummary(db, lane, nowMs);
+  return results;
+}
+
+/** Every 5 minutes. True when it changed a check. */
+export async function checksLoop(db: D1Database, nowMs: number): Promise<boolean> {
+  const at = iso(nowMs);
+  const ended = await endRuns(db, "the Taskmaster's run ended without a result", "lane IN ('personal', 'work', 'hub') AND lease_expires_at <= ?", [at], nowMs);
+  const { results: marks } = await db.prepare("SELECT key, value FROM kv WHERE key IN ('checks_from', 'checks_cursor')").all<{ key: string; value: string }>();
+  const kv = Object.fromEntries(marks.map((m) => [m.key, m.value]));
+  const from = kv.checks_from;
+  const since = kv.checks_cursor === undefined ? from : [from, iso(Date.parse(kv.checks_cursor) - OVERLAP_MS)].sort()[1];
+  const queued = await db.batch([
+    ...LANES.map((lane) => queue(db, "done", at, `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [lane, since])),
+    ...(kv.checks_cursor === undefined ? LANES.map((lane) => queue(db, "backlog", at,
+      `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND COALESCE(j.closed_at, '') < ? AND ${CHECKABLE} AND ${NEW_FINISH}
+       ORDER BY COALESCE(j.closed_at, '') DESC LIMIT ${BACKLOG_PER_LANE}`, [lane, iso(Date.parse(from) - BACKLOG_MS), from])) : []),
+    queueFixed(db, at),
+    queueTicked(db, at),
+    db.prepare("INSERT INTO kv (key, value) VALUES ('checks_cursor', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(at),
+  ]);
+  return ended.length > 0 || queued.slice(0, -1).some((r) => r.meta.changes > 0);
+}

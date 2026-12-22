@@ -170,3 +170,11 @@ Two reads per page load, about 60 loads a day, never polled. Seed numbers, measu
 
 To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open=1` (measured 308) went from 668 to
 462, the usual 1.5 times its measured rows.
+
+## The Taskmaster's queue (hub job cf35d363)
+
+| Key | Runs/day | Rows/run | Plan |
+|---|---:|---:|---|
+| `loop:checks` | 288 | at most 60 | SEARCH jobs USING INDEX jobs_closed per lane; the due fixes and ticked to-dos on their partial indexes |
+
+The one-time backlog run reads about 440 rows on the seed.
