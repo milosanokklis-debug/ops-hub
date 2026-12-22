@@ -659,7 +659,8 @@ look like work. The watchdog reads it from `GET /d/v1/jobs`.
 ProgressEntry: `{id, job_id, at, actor, text, issue_url, pr_url, step, of}`. The log is append-only.
 - The job must be held by the device: qualifying or building under a live lease, or review (409 lease_lost).
   v3.14: also a `done` job whose `claimed_by` is the device (the webhook and complete keep it); that only appends the
-  entry; the state and the job's fields stay (only `updated_at` and `last_activity_at` move). Another device, and a failed or dead job, still get 409 lease_lost.
+  entry; the state and the job's fields stay (only `updated_at` and `last_activity_at` move). Another device, and a failed or dead job, get 409 lease_lost, except for the v3.92 note on a stalled or devops
+  flagged job that no device holds.
 - text is 1 to 10,000 characters; urls up to 2,000; step and of are integers 1 to 10,000 with step <= of when both
   are given; session_ref and branch up to 500. Unknown fields are 422.
 - pr_url, session_ref and branch, when given, are also stored on the job (pr_url so the PR webhook matches it, v2.10).
@@ -2582,3 +2583,16 @@ markdown, for a voice client to read aloud instead of the full `text`.
   rows_written, calls}`, largest first. Absent from an older hub. All other fields are unchanged.
 - **D1 reads per day.** The flush adds one UPSERT per key that read (about 10 a minute, ~15k rows a day); `top`
   reads today's key rows (about 100) per GET /admin/usage.
+
+## Contract v3.92: a note on a flagged job no device holds (786b1840)
+
+- **Rule.** `POST /queue/:id/progress` also accepts a device of the job's lane that does not hold the job when the v3
+  job has an active stalled or devops flag (not question, helpmee or usage) and no live lease. A live lease is state
+  claimed, questions, running, qualifying or building with `lease_expires_at` in the future, so a review, approved,
+  done, failed or dead job is unheld. The body is `text` and optionally `issue_url`; any other field, no such flag or
+  a live lease stays 409 lease_lost. Another lane stays 403 wrong_lane.
+- **Effect.** It appends the entry (actor `device:<id>`) and a `job.progress` event. The job's state, lease, holder,
+  fields, `updated_at` and `last_activity_at` do not move (`updated_since` still lists it, by the entry's time).
+- **Order.** Post the note before clearing the flag: once no stalled or devops flag is active the note is refused.
+- **D1 reads per day.** The write runs only when a progress post would otherwise be refused: a few rows, a few times a
+  day. The holder's path is unchanged.
