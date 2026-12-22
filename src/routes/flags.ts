@@ -29,8 +29,8 @@ export async function set(c: Ctx): Promise<Response> {
   const kind = oneOf(b.kind, "kind", FLAG_KINDS);
   const reason = reqStr(b.reason, "reason", 2000);
   if ((await v3Job(c, id)).state === "done") throw jobDone();
-  await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }, "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state != 'done')", [id]));
-  if ((await jobHead(c, id)).state === "done") throw jobDone();
+  const [ins] = await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }, "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state != 'done')", [id]));
+  if (ins.meta.changes === 0 && (await jobHead(c, id)).state === "done") throw jobDone();
   return json(await oneJob(c.env.DB, id));
 }
 

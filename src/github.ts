@@ -96,7 +96,7 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
         db.prepare(
           `UPDATE jobs SET state = 'done', lease_expires_at = NULL, closed_at = ?1, updated_at = ?1, wtoken = ?2
            WHERE state NOT IN ('done', 'dead')
-             AND (pr_url = ?3 OR (flow = 'v3' AND (instr(pr_urls, json_quote(?3)) > 0 OR id IN (SELECT job_id FROM job_prs WHERE url = ?3))))
+             AND (pr_url = ?3 OR (flow = 'v3' AND state != 'failed' AND (instr(pr_urls, json_quote(?3)) > 0 OR id IN (SELECT job_id FROM job_prs WHERE url = ?3))))
              AND (flow != 'v3' OR (NOT (state = 'building' AND COALESCE(related_repos, '[]') != '[]')
                AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]'))`,
         ).bind(now, token, url),

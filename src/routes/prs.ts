@@ -1,9 +1,10 @@
 /** Contract v3.18: the PR record of a lane's jobs (opened when a job first reported the url; the webhook moves state). */
+import { eventFor, newToken } from "../events";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
-import { isoTime, LANES, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
-import { jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
+import { isoTime, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
+import { closeQuestions, JOB_DATA, jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
 import { readLane } from "./lane-query";
 
 /** Records that a PR of the job merged, or that it is deliberately dropped (with the reason), so it no longer holds `done`. */
@@ -17,29 +18,43 @@ async function settle(c: Ctx): Promise<Response> {
   await jobHead(c, id);
   const db = c.env.DB;
   const now = iso(c.now);
-  const known = await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND ? IN (SELECT value FROM json_each((SELECT p.urls FROM (${jobPrs()}) p)))`).bind(id, url).first();
+  const known = await db.prepare(
+    `SELECT 1 FROM jobs WHERE id = ?1 AND ?2 IN (SELECT value FROM json_each((SELECT p.urls FROM (${jobPrs()}) p)))
+       AND NOT EXISTS (SELECT 1 FROM job_prs o WHERE o.url = ?2 AND o.lane != jobs.lane)`,
+  ).bind(id, url).first();
   if (!known) throw notFound("the job has no such PR");
   const set = state === "merged" ? "state = 'merged', merged_at = ?1, closed_at = COALESCE(closed_at, ?1)" : "dropped_at = ?1, dropped_reason = ?3";
+  const token = newToken();
+  const m = { at: now, actor: c.caller.actor, type: "job.done" };
   await db.batch([
     db.prepare(`UPDATE job_prs SET ${set} WHERE url = ?2 AND ${UNSETTLED}`).bind(now, url, ...(state === "merged" ? [] : [reason])),
     db.prepare(
       `INSERT INTO events (at, actor, type, subject_id, data)
        SELECT ?, ?, 'pr.settled', ?, json_patch('{}', json_object('url', ?, 'settled', ?, 'reason', ?)) WHERE changes() > 0`,
     ).bind(now, c.caller.actor, id, url, state, reason),
+    // Nobody holds the job, so nobody would complete it.
+    db.prepare(
+      `UPDATE jobs SET state = 'done', closed_at = ?1, updated_at = ?1, wtoken = ?2
+       WHERE id = ?3 AND flow = 'v3' AND state = 'review' AND claimed_by IS NULL AND (SELECT p.open FROM (${jobPrs()}) p) = '[]'`,
+    ).bind(now, token, id),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    ...closeQuestions(db, token, { ...m, type: "question.closed" }),
   ]);
   return json(await oneJob(db, id));
 }
 
-/** The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens. */
+/**
+ * The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens.
+ * shortcut: looks at the lane's 60 newest unsettled PRs, when cancelled or open jobs keep that many unsettled at once.
+ */
 async function unfinishedPrs(c: Ctx) {
   const lane = readLane(c);
   const { results } = await c.env.DB.prepare(
     `SELECT p.url, p.job_id, j.title AS job_title, p.repo, p.lane, p.opened_at, p.state, COALESCE(j.closed_at, j.updated_at) AS job_done_at
-     FROM job_prs p JOIN jobs j ON j.id = p.job_id
-     WHERE p.lane IN (SELECT value FROM json_each(?)) AND p.state != 'merged' AND p.dropped_at IS NULL
-       AND j.state = 'done' AND j.flow = 'v3' AND j.reopen_hold IS NULL
+     FROM (SELECT * FROM job_prs WHERE ${lane ? "lane = ?" : "1"} AND ${UNSETTLED} ORDER BY opened_at DESC LIMIT 60) p CROSS JOIN jobs j ON j.id = p.job_id
+     WHERE j.state = 'done' AND j.flow = 'v3' AND j.reopen_hold IS NULL
      ORDER BY p.opened_at DESC, p.url LIMIT 20`,
-  ).bind(JSON.stringify(lane ? [lane] : LANES)).all();
+  ).bind(...(lane ? [lane] : [])).all();
   return results;
 }
 
