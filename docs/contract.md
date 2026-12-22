@@ -97,6 +97,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/progress | A lane device may append `text` and `issue_url` to a `stalled` or `devops` flagged job that no device holds under a live lease; no job field moves. No migration, no client change; see v3.94 | v3.94 |
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
 | POST /questions/:id/answer | A device is 403 `forbidden` for an open owner question that starts with `ART DIRECTION (` or `HELPMEE (art direction`, in any state and with the lane's switch on. A `helpmee` notification leaves out trailing `[image:<id>]` lines. No migration, no client change; see v3.96 | v3.96 |
+| New POST /checks/claim, /checks/:id/release, /result, /fix; GET /checks, /jobs/:id/check; POST /jobs/:id/owner-todos; GET /owner-todos, POST /owner-todos/:id/done, /dismiss; POST /runs role `taskmaster`; setting `taskmaster_daily` | The Taskmaster tests finished jobs: a queue of checks, their results, fix jobs, and steps only the owner can do. No job state or existing route changes. Migrations 0061, 0062; client 0.47.0; an older hub answers 404; see v3.97 | v3.97 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2701,3 +2702,45 @@ devices, tasks, projects and usage keeps its three values.
   ```
 - **Notification.** The body of a `helpmee` notification leaves out the `[image:<id>]` lines at the end of the reason.
 - **D1 reads per day.** None added: the answer route already reads the question's row.
+
+## Contract v3.97: the Taskmaster's checks
+
+A finished job gets a check: the Taskmaster tests it end to end and the hub stores the result. A job stays `done`;
+"checked" is a record beside it.
+
+**The queue** (`loop:checks`, every 5 minutes). A check is `waiting`, `checking` or `settled`; a job has at most one that
+is not settled. Its `trigger`: `done` (the job finished), `fix_done` (every fix job of its last check ended), `todo_ticked`
+(the owner did a step), `backlog` (once: at most 20 jobs per lane finished in the 7 days before migration 0061). No check:
+auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
+check filed. The waiting check of a job that is cancelled settles as `cannot_verify`. Setting `taskmaster_daily` (0..200, default 24) caps the runs per lane and UTC day; 0 turns them off.
+
+| Route | Who | Rule |
+|---|---|---|
+| POST /checks/claim `{idle}` | device | 200 the check with its one-time `token`, or 204: none ready, one is running in the lane, or the day's runs are used. Order: `fix_done`, `todo_ticked`, `done`, `backlog`; per trigger the one ready longest. `idle: false` gives only a check queued 6 hours ago or more. The lease is 90 minutes |
+| POST /checks/:id/release `{token, reason, failed?}` | holder | The job is not ready to test: waiting again, not before 1 hour, no try or run counted. `failed: true`: the run ended without a result; the second time it settles as `cannot_verify` (an expired lease does the same) |
+| POST /checks/:id/result `{token, outcome, reason?, versions, items, cleaned_up}` | holder | Settles the check. 422 `refused_outcome` names what is missing |
+| POST /checks/:id/fix `{token, fingerprint, title, evidence, fix_wanted, repo, related_repos?, existing_job_id?}` | holder | 201 `{linked: false, job}`: a new `qualifying` job in the checked job's lane, with the texts as fenced data. 200 `{linked: true, job}`: the open job with the same fingerprint, or `existing_job_id`. At most 3 new jobs per check (409). Once 2 earlier checks of the job have fix jobs, new or linked, every further problem, also one with `existing_job_id`: 201 `{linked: false, todo}`, one owner to-do |
+| GET /checks `?lane=&state=` | both | `{checks}` with `job_title`, at most 100 per lane and state: `waiting` longest waiting first, the others newest first |
+| GET /jobs/:id/check | both | `{job_id, checked, current, history, fixes, todos}` |
+| POST /jobs/:id/owner-todos `{fingerprint, title, steps, blocks}` | device | 201, or 200 with the stored one for a known fingerprint; one marked `done` opens again with the new text, a dismissed one stays dismissed. A fix job's to-do is stored on the job it fixes |
+| GET /owner-todos `?lane=&state=` | both | `{todos}` with `job_title`; state `open`, `done` or `dismissed` |
+| POST /owner-todos/:id/done | person | Queues a fresh check of the finished job. Also from `dismissed` |
+| POST /owner-todos/:id/dismiss | person | The job's last result becomes `cannot_verify` with that reason |
+
+- **Outcomes.** `confirmed`, `problems` (needs a fix job of this check), `waits_owner` (needs an open to-do),
+  `cannot_verify` (needs a `reason`).
+- **`items`** (at most 30): `{title, kind: e2e|check, status: pass|fail|skip, where: live|copy, proof?}`; `proof` has the
+  format of a finding's proof (v3.82). **`versions`**: `{"owner/name": "<commit>"}`, the tested commit per repo.
+- **`confirmed` is refused** unless every item passed with evidence (more than failing commands), one item is `e2e`, each
+  repo with a PR of the job (else its primary repo) has a version, `cleaned_up` is true, every PR of the job is known
+  merged or closed, no fix job is open, every to-do is done, and the job is still in the same finish.
+- **`checked`** is true only while the last check is `confirmed`, the job is `done` in that same finish (`closed_at`), and
+  each of its to-dos is done.
+- **The token** is stored hashed and never shown again. A missing or wrong token is 403; an ended check or lease is 409.
+  Consoles and console turns are 403, another lane is 403 `wrong_lane`. Any process on a registered device could claim a
+  check: the token guards against mistakes, not against a hostile process on that device.
+- **Client 0.47.0:** `claimCheck`, `releaseCheck`, `settleCheck`, `fixCheck`, `addOwnerTodo`, `listChecks`, `jobCheck`,
+  `listOwnerTodos`, `completeOwnerTodo`, `dismissOwnerTodo`.
+- **D1 reads per day.** The loop about 8,100, the claims about 37,000 and the other routes together about 10,300; each
+  route's runs and rows are in `docs/d1-reads.md`. `GET /checks` and `GET /owner-todos` read 2 rows per item, so at most
+  about 1,200 and 1,800 for a person without a filter: a page that polls one budgets it first.

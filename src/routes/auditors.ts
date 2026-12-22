@@ -344,9 +344,9 @@ const PROOF_ITEMS: Record<string, (i: Record<string, unknown>) => boolean> = {
   link: (i) => text(i.url),
 };
 
-/** v3.82: a finding's proof, 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
-function proofBody(v: unknown): string {
-  if (v === undefined || v === null) throw new HttpError(422, "proof_required", "a finding needs proof: 1 to 10 items of kind cmd, ref, metric or link", "proof");
+/** v3.82: a proof (of a finding, or v3.97 of a check's item), 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
+export function proofBody(v: unknown): string {
+  if (v === undefined || v === null) throw new HttpError(422, "proof_required", "proof is required: 1 to 10 items of kind cmd, ref, metric or link", "proof");
   const s = JSON.stringify(v);
   if (s.length > PROOF_MAX) throw new HttpError(422, "proof_too_large", `proof is ${s.length} characters, at most ${PROOF_MAX}`, "proof");
   const item = (i: unknown) => {

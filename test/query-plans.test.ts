@@ -188,4 +188,24 @@ describe("v3.43 hot queries never scan a table", () => {
     await env.DB.prepare("UPDATE jobs SET state = 'dead' WHERE id = ?").bind(id).run();
     await expectNoScans("POST /jobs/:id/retry", async () => expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200), [/job\.retried|UPDATE jobs SET state = CASE/]);
   });
+
+  it("the Taskmaster's claim, fix, result and reads scan nothing", async () => {
+    const d = await deviceWithJob();
+    const id = (await env.DB.prepare("SELECT id FROM jobs WHERE lane = 'work' ORDER BY created_at DESC LIMIT 1").first<string>("id"))!;
+    const at = new Date(Date.now() - 1000).toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET state = 'done', closed_at = ? WHERE id = ?").bind(at, id),
+      env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, queued_at) VALUES ('qp-check', ?, 'work', 1, 'backlog', ?)").bind(id, at),
+    ]);
+    await expectNoScans("the Taskmaster's routes", async () => {
+      const claim = await deviceCall(d, "POST", "/checks/claim", { idle: true });
+      expect(claim.status).toBe(200);
+      const { token } = (await claim.json()) as { token: string };
+      expect((await deviceCall(d, "POST", "/checks/qp-check/fix", { token, fingerprint: "f", title: "t", evidence: "e", fix_wanted: "w", repo: "owner/plans" })).status).toBe(201);
+      const todo = await deviceCall(d, "POST", `/jobs/${id}/owner-todos`, { fingerprint: "f", title: "t", steps: "s", blocks: "b" });
+      expect((await deviceCall(d, "POST", "/checks/qp-check/result", { token, outcome: "waits_owner", versions: {}, items: [], cleaned_up: true })).status).toBe(200);
+      expect((await personCall("POST", `/owner-todos/${((await todo.json()) as { id: string }).id}/done`, {})).status).toBe(200);
+      for (const path of ["/checks", "/owner-todos", `/jobs/${id}/check`]) expect((await personCall("GET", path)).status).toBe(200);
+    }, [/UPDATE job_checks SET state = 'checking'/, /INSERT INTO check_fixes/, /FROM owner_todos t JOIN jobs/]);
+  });
 });

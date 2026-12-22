@@ -2,6 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { beforeAll, describe, expect, it } from "vitest";
 import budget from "../budget/d1-budget.json";
 import { countingDb } from "../src/d1-budget";
+import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
@@ -115,6 +116,57 @@ async function seedApprovedBacklog(): Promise<void> {
   ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
 }
 
+/** v3.97: the Taskmaster's claim at its worst: 200 waiting checks after 24 runs today. */
+async function seedChecks(): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch(Array.from({ length: 224 }, (_, i) => [
+    env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Check', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff')`).bind(`check-${i}`, at),
+    env.DB.prepare(`INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, tries, queued_at, claimed_at) VALUES (?1, ?1, 'work', 1, 'backlog', ?2, ?3, ?4, ?5, ?6)`)
+      .bind(`check-${i}`, i < 200 ? "waiting" : "settled", i < 200 ? null : "confirmed", i < 200 ? 0 : 1, at, i < 200 ? null : at),
+  ]).flat());
+}
+
+/** v3.97: every list of GET /checks and GET /owner-todos over its cap of 100 per lane and state, and job check-0 after two
+ * fix rounds; seeded uncounted by the first list entry, so the claim before it does not read it. */
+async function seedCheckLists(): Promise<void> {
+  const at = new Date(NOW).toISOString();
+  const jobs = "FROM jobs j CROSS JOIN json_each(?2) s WHERE j.id LIKE 'job-%' AND CAST(substr(j.id, 5) AS INTEGER) <= 330";
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, queued_at)
+      SELECT 'list-' || s.value || j.id, j.id, j.lane, 1 + s.key, 'done', s.value, CASE s.value WHEN 'settled' THEN 'confirmed' END, ?1 ${jobs}`).bind(at, '["settled","waiting"]'),
+    env.DB.prepare(`INSERT INTO owner_todos (id, lane, job_id, fingerprint, title, steps, blocks, state, created_by, created_at)
+      SELECT 'todo-' || s.value || j.id, j.lane, j.id, s.value, 't', 's', 'b', s.value, 'seed', ?1 ${jobs}`).bind(at, '["open","done","dismissed"]'),
+    ...[2, 3].map((round) => env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, queued_at) VALUES (?1, 'check-0', 'work', ?2, 'fix_done', 'settled', 'problems', ?3)").bind(`check-0-${round}`, round, at)),
+    ...[2, 3].flatMap((round) => [1, 2, 3].map((n) => env.DB.prepare("INSERT INTO check_fixes (id, check_id, job_id, fix_job_id, fingerprint, created, recheck_due, created_at) VALUES (?1, ?2, 'check-0', ?3, ?1, 1, 0, ?4)")
+      .bind(`fix-${round}-${n}`, `check-0-${round}`, `job-${round * 10 + n}`, at))),
+    env.DB.prepare("INSERT INTO owner_todos (id, lane, job_id, fingerprint, title, steps, blocks, created_by, created_at) VALUES ('check-0-todo', 'work', 'check-0', 'f', 't', 's', 'b', 'seed', ?)").bind(at),
+  ]);
+}
+
+/** v3.97: a write of the Taskmaster on its running check, of a finished job with one merged PR. */
+const CHECK_WRITES: Record<string, Record<string, unknown>> = {
+  release: { reason: "the run ended", failed: true },
+  result: {
+    outcome: "confirmed", versions: { "o/repo1": "0123456789abcdef" }, cleaned_up: true,
+    items: [{ title: "it works", kind: "e2e", status: "pass", where: "live", proof: [{ kind: "cmd", command: "opsctl status", exit: 0 }] }],
+  },
+  fix: { fingerprint: "budget", title: "It fails", evidence: "ran it", fix_wanted: "fix it", repo: "o/repo1" },
+};
+async function checkWrite(what: string): Promise<Request> {
+  const id = `check-write-${what}`;
+  const url = `https://github.com/o/repo1/pull/${id.length}`;
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff, pr_urls)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Check', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff', json_array(?3))`).bind(id, at, url),
+    env.DB.prepare("INSERT INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, ?, 'o/repo1', 'work', ?, 'merged')").bind(url, id, at),
+    env.DB.prepare(`INSERT INTO job_checks (id, job_id, lane, round, trigger, state, tries, queued_at, claimed_at, job_closed_at, token_hash, lease_expires_at)
+      VALUES (?1, ?1, 'work', 1, 'done', 'checking', 2, ?2, ?2, ?2, ?3, ?4)`).bind(id, at, await hashTurnToken("budget"), new Date(Date.now() + HOUR).toISOString()),
+  ]);
+  return deviceReq(work, "POST", `/checks/${id}/${what}`, { token: "budget", ...CHECK_WRITES[what] });
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -161,6 +213,15 @@ async function requestFor(name: string): Promise<Request> {
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
+  if (path === "/d/v1/checks/claim") {
+    await personCall("PUT", "/settings", { taskmaster_daily: 25 });
+    await seedChecks();
+    return deviceReq(work, method, path.slice(5), { idle: true });
+  }
+  if (path.startsWith("/d/v1/checks/{id}/")) return checkWrite(path.split("/")[5]);
+  if (path === "/d/v1/checks") await seedCheckLists();
+  if (path.startsWith("/v1/owner-todos/{id}/")) return personReq(method, path.slice(3).replace("{id}", path.endsWith("/done") ? "todo-openjob-5" : "todo-openjob-8"), {});
+  if (path.endsWith("/owner-todos") && method === "POST") return deviceReq(work, method, path.slice(5), { fingerprint: "budget", title: "Add the secret", steps: "1. Open the page", blocks: "email" });
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -197,6 +258,14 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("d0227580: GET /jobs/history and POST /runs have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/jobs/history", "POST /d/v1/runs"]));
+  });
+
+  it("v3.97: every Taskmaster route has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
+      "POST /d/v1/checks/claim", "POST /d/v1/checks/{id}/release", "POST /d/v1/checks/{id}/result", "POST /d/v1/checks/{id}/fix",
+      "GET /d/v1/checks", "GET /v1/checks", "GET /v1/owner-todos", "GET /d/v1/jobs/check-0/check", "POST /d/v1/jobs/check-1/owner-todos",
+      "POST /v1/owner-todos/{id}/done", "POST /v1/owner-todos/{id}/dismiss",
+    ]));
   });
 
   it("every tick loop has a budget entry", () => {

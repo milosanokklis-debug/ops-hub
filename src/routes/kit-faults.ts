@@ -14,7 +14,7 @@ export const KIT_FAULT_DAILY_LIMIT = 10;
 const DAY_MS = 86_400_000;
 const CLOSED = "('done', 'failed', 'dead', 'cancelled')";
 
-function dataBlock(label: string, text: string): string {
+export function dataBlock(label: string, text: string): string {
   const nonce = newToken();
   return `<<<data:${label}:${nonce}>>>\n${text.replace(/<<<(data|end):/g, "< < <$1:")}\n<<<end:${nonce}>>>`;
 }
