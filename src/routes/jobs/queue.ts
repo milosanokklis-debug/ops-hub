@@ -128,7 +128,7 @@ export async function qualify(c: Ctx): Promise<Response> {
   // Until the Qualifier sends a mode, a missing one is light (what builders run as today); an unknown one is refused.
   const mode = b.mode === undefined ? "light" : oneOf(b.mode, "mode", MODES);
   const reasoning = reqStr(b.reasoning, "reasoning", 500);
-  if (/[\r\n]/.test(reasoning)) throw new HttpError(422, "bad_body", "reasoning must be one line");
+  if (/[\r\n]/.test(reasoning)) throw badBody("reasoning must be one line");
   // v3.32: optional, so an older controller still qualifies; stored as JSON text, null when not given.
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   // v3.64: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
@@ -207,12 +207,12 @@ export async function progress(c: Ctx): Promise<Response> {
   const num = (k: string) => {
     if (b[k] === undefined) return null;
     const n = int(b[k], k, 1);
-    if (n > 10_000) throw new HttpError(422, "bad_body", `${k} must be at most 10000`);
+    if (n > 10_000) throw badBody(`${k} must be at most 10000`);
     return n;
   };
   const step = num("step");
   const of = num("of");
-  if (step !== null && of !== null && step > of) throw new HttpError(422, "bad_body", "step must be <= of");
+  if (step !== null && of !== null && step > of) throw badBody("step must be <= of");
   const [id] = c.params;
   const db = c.env.DB;
   // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.

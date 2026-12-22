@@ -3,6 +3,7 @@ import { HttpError, json } from "./http";
 import { closeQuestions, JOB_DATA } from "./routes/jobs/shared";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
+import { badBody } from "./validate";
 
 const enc = new TextEncoder();
 
@@ -28,7 +29,7 @@ export async function githubHook(env: Env, request: Request, raw: Uint8Array<Arr
   if (!(await verify(env.GITHUB_WEBHOOK_SECRET, request.headers.get("X-Hub-Signature-256"), raw))) throw badSig();
   const event = request.headers.get("X-GitHub-Event") ?? "";
   const delivery = request.headers.get("X-GitHub-Delivery") ?? "";
-  if (!event || !delivery || delivery.length > 200) throw new HttpError(422, "bad_body", "X-GitHub-Event and X-GitHub-Delivery are required");
+  if (!event || !delivery || delivery.length > 200) throw badBody("X-GitHub-Event and X-GitHub-Delivery are required");
   if (event === "ping") return json({ ok: true });
   // Only pull_request and (v3.41) workflow_run events are ever used; others are acknowledged and not stored.
   if (event !== "pull_request" && event !== "workflow_run") return json({ queued: false }, 202);

@@ -1,22 +1,21 @@
-import { HttpError, json } from "../../http";
+import { json } from "../../http";
 import type { Ctx } from "../../router";
-import { isoTime, onlyKeys, oneOf } from "../../validate";
+import { badBody, isoTime, onlyKeys, oneOf } from "../../validate";
 import { HELD } from "./schedule";
 import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
-const bad = (detail: string) => new HttpError(422, "bad_body", detail);
 export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 
-export const encodeCursor = (createdAt: string, id: string) => btoa(JSON.stringify([createdAt, id])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const encodeCursor = (at: string, id: string) => btoa(JSON.stringify([at, id])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 export function decodeCursor(s: string): [string, string] {
   try {
     const v = JSON.parse(atob(s.replace(/-/g, "+").replace(/_/g, "/")));
     if (Array.isArray(v) && v.length === 2 && typeof v[0] === "string" && typeof v[1] === "string") return [v[0], v[1]];
   } catch { /* falls through */ }
-  throw bad("cursor is not a valid cursor");
+  throw badBody("cursor is not a valid cursor");
 }
 
 /**
@@ -39,7 +38,7 @@ export async function list(c: Ctx): Promise<Response> {
   let limit = 100;
   if (q.limit !== undefined) {
     limit = /^\d{1,4}$/.test(q.limit) ? Number(q.limit) : 0;
-    if (limit < 1 || limit > 1000) throw bad("limit must be an integer from 1 to 1000");
+    if (limit < 1 || limit > 1000) throw badBody("limit must be an integer from 1 to 1000");
   }
   const [cAt, cId] = q.cursor === undefined ? [null, null] : decodeCursor(q.cursor);
   const take = paging ? limit + 1 : 1000;
