@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { STATES, FLAG_KINDS } from "../src/routes/jobs/shared";
 import { publicKey } from "../src/routes/public";
@@ -52,5 +54,21 @@ describe("docs/api.md", () => {
     const paths = [...render().matchAll(/`(?:GET )?POST (\/p\/[^`]+)`/g)].map((m) => m[1]);
     expect(paths.length).toBeGreaterThanOrEqual(3);
     for (const path of paths) expect(publicKey("POST", path.replace(":token", "x")), path).not.toBe("route:other");
+  });
+});
+
+describe("the changelog points to docs/api.md", () => {
+  const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
+
+  it("contract.md says at the top that it is the changelog", () => {
+    const top = read("docs/contract.md").split("\n").slice(0, 8).join("\n");
+    expect(top).toContain("changelog");
+    expect(top).toContain("docs/api.md");
+  });
+
+  it("README.md names the page and the command", () => {
+    const readme = read("README.md");
+    expect(readme).toContain("docs/api.md");
+    expect(readme).toContain("npm run docs:api");
   });
 });
