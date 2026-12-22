@@ -92,6 +92,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /d/v1/console/messages, GET /consoles/:lane/messages, POST /d/v1/console/claim | Optional `spoken` in a `text` message's body (a non-blank string of at most 500 chars, 1-2 plain sentences): stored and returned with the body. A bad `spoken`, or one on another kind, is 422 `bad_body`. Absent field = unchanged. No migration, no client change; see v3.89 | v3.89 |
 | GET /projects | Each row gains `jobs: {total, done}`: every non-plan job of the project (section and change jobs, a project console's included) and how many are done. Read in the same aggregate as `remaining`; no new query. Absent from an older hub (a client falls back to `sections`). A v3 job on GET /jobs and GET /jobs/:id gains `created_at`. Client 0.43.0; see v3.90 | v3.90 |
 | GET /admin/usage | `d1` gains `top`: today's 15 largest D1 readers by rows read, each `{key, rows_read, rows_written, calls}` with `key` `loop:<name>` or `route:<METHOD> <path pattern>`. Absent from an older hub. Migration 0056; no client change; see v3.91 | v3.91 |
+| GET /d/v1/pc-agents/sync | The answer gains `lane`: the calling device's registered lane (`personal`, `work` or `hub`), on the full sync and `?agent=`. ops-pc keeps its config.json lane in step with it and runs Canvas and email only on `personal`. No new query; no client change; an older hub sends no `lane` and ops-pc keeps its config; see v3.93 | v3.93 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2582,3 +2583,13 @@ markdown, for a voice client to read aloud instead of the full `text`.
   rows_written, calls}`, largest first. Absent from an older hub. All other fields are unchanged.
 - **D1 reads per day.** The flush adds one UPSERT per key that read (about 10 a minute, ~15k rows a day); `top`
   reads today's key rows (about 100) per GET /admin/usage.
+
+## Contract v3.93: the device lane on the pc-agents sync
+
+- **GET /d/v1/pc-agents/sync** (full and `?agent=`) answers `{lane, agents, run_requests}`. `lane` is the calling
+  device's registered lane (`personal`, `work` or `hub`), read from the device row the signature check already loads.
+- **The PC.** `ops-pc sync` writes a valid `lane` to its config.json; Canvas and email (timers, sign-ins, health,
+  connections, commands) run only when it is `personal`. An answer without `lane` (an older hub) leaves config.json
+  as it is.
+- **Optional.** No client change; every other field is unchanged.
+- **D1 reads per day.** None added: the lane comes from the caller, no new query.
