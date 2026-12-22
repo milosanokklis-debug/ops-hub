@@ -113,4 +113,14 @@ describe("the Taskmaster's queue (loop:checks)", () => {
     expect(await checksOf("old")).toMatchObject([{ state: "settled", outcome: "cannot_verify" }]);
     expect(await countRows("notifications", "dedupe_key = 'checks-backlog:hub'")).toBe(1);
   });
+
+  it("queues a job that finished again during a run whose last try expired", async () => {
+    await job("again", 60_000);
+    await checksLoop(env.DB, NOW);
+    await env.DB.prepare("UPDATE job_checks SET state = 'checking', tries = 2, token_hash = 'h', claimed_at = ?, lease_expires_at = ? WHERE job_id = 'again'").bind(ago(0), ago(-3_600_000)).run();
+    await env.DB.prepare("UPDATE jobs SET closed_at = ? WHERE id = 'again'").bind(ago(-60_000)).run();
+    await checksLoop(env.DB, NOW + 1_800_000);
+    await checksLoop(env.DB, NOW + 3_600_000);
+    expect(await checksOf("again")).toMatchObject([{ state: "settled", outcome: "cannot_verify" }, { round: 2, trigger: "done", state: "waiting" }]);
+  });
 });
