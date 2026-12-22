@@ -114,6 +114,30 @@ describe("the Taskmaster's queue (loop:checks)", () => {
     expect(await countRows("notifications", "dedupe_key = 'checks-backlog:hub'")).toBe(1);
   });
 
+  it("settles the waiting check of a cancelled job, also one a run gave back after the cancel, and sends the backlog summary", async () => {
+    const cancel = (id: string, at: number) =>
+      env.DB.prepare("UPDATE jobs SET state = 'failed', note = 'cancelled: not needed', closed_at = ? WHERE id = ?").bind(new Date(at).toISOString(), id).run();
+    for (const id of ["waits", "runs"]) await job(id, DAY);
+    await job("failed", DAY, { lane: "work" });
+    await checksLoop(env.DB, NOW);
+    await env.DB.prepare("UPDATE job_checks SET state = 'checking', tries = 1, token_hash = 'h', lease_expires_at = ? WHERE job_id = 'runs'").bind(ago(-5_400_000)).run();
+    await cancel("waits", NOW + 60_000);
+    await cancel("runs", NOW + 60_000);
+    await env.DB.prepare("UPDATE jobs SET state = 'failed', note = 'the build broke', closed_at = ? WHERE id = 'failed'").bind(ago(-60_000)).run();
+    await checksLoop(env.DB, NOW + 300_000);
+    expect(await checksOf("waits")).toMatchObject([{ state: "settled", outcome: "cannot_verify" }]);
+    expect(await checksOf("runs")).toMatchObject([{ state: "checking" }]);
+    expect(await countRows("notifications", "dedupe_key = 'checks-backlog:hub'")).toBe(0);
+
+    await checksLoop(env.DB, NOW + 5_350_000);
+    await env.DB.prepare("UPDATE job_checks SET state = 'waiting', token_hash = NULL, lease_expires_at = NULL WHERE job_id = 'runs'").run();
+    await checksLoop(env.DB, NOW + 5_650_000);
+    expect(await checksOf("runs")).toMatchObject([{ state: "settled", outcome: "cannot_verify" }]);
+    expect(await env.DB.prepare("SELECT reason FROM job_checks WHERE job_id = 'runs'").first("reason")).toBe("the job was cancelled");
+    expect(await countRows("notifications", "dedupe_key = 'checks-backlog:hub'")).toBe(1);
+    expect(await checksOf("failed")).toMatchObject([{ state: "waiting" }]);
+  });
+
   it("queues a job that finished again during a run whose last try expired", async () => {
     await job("again", 60_000);
     await checksLoop(env.DB, NOW);

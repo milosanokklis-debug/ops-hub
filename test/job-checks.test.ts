@@ -323,10 +323,48 @@ describe("POST /checks/:id/fix", () => {
     expect(await claim()).toBeNull();
   });
 
+  it.each([["existing_job_id", { existing_job_id: "open-3" }], ["a fingerprint open elsewhere", { fingerprint: "elsewhere" }]])(
+    "rounds that only linked open jobs count: after 2 of them %s gives the owner to-do", async (_, third) => {
+      let c = await claimed();
+      for (const round of [1, 2]) {
+        const open = await job(`open-${round}`, { state: "building", closed_at: null });
+        for (let again = 0; again < 2; again++) {
+          const r = await send(c, "fix", { ...PROBLEM, fingerprint: `r${round}`, ...(again ? {} : { existing_job_id: open }) });
+          expect([r.status, r.body.job?.id]).toEqual([200, open]);
+        }
+        expect((await send(c, "result", { ...VALID, outcome: "problems" })).status).toBe(200);
+        await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(open).run();
+        await checksLoop(env.DB, Date.now());
+        c = (await claim())!;
+        expect(c).toMatchObject({ job_id: "j", round: round + 1, trigger: "fix_done" });
+      }
+      await job("open-3", { state: "building", closed_at: null });
+      await env.DB.prepare("INSERT INTO check_fixes (id, check_id, job_id, fix_job_id, fingerprint, created, created_at) VALUES ('x', 'other', 'other', 'open-3', 'elsewhere', 1, ?)").bind(ago(0)).run();
+      const r = await send(c, "fix", { ...PROBLEM, ...third });
+      expect(r.status).toBe(201);
+      expect(r.body.todo).toMatchObject({ job_id: "j", state: "open" });
+      expect(await countRows("check_fixes", "job_id = 'j' AND fix_job_id = 'open-3'")).toBe(0);
+      expect((await send(c, "result", { ...VALID, outcome: "waits_owner" })).status).toBe(200);
+    });
+
   it("needs the token", async () => {
     const c = await claimed();
     expect((await send({ ...c, token: "nope" }, "fix", PROBLEM)).status).toBe(403);
     expect(await countRows("jobs")).toBe(1);
+  });
+});
+
+describe("GET /checks", () => {
+  it("lists waiting checks longest waiting first, so the oldest shows above 100", async () => {
+    for (const [id, age] of [["oldest", 3 * HOUR], ["newest", 60_000], ["middle", HOUR]] as const) {
+      await job(id);
+      await waiting(id, "done", age);
+    }
+    const { checks } = (await (await personCall("GET", "/checks?lane=hub&state=waiting")).json()) as { checks: { job_id: string }[] };
+    expect(checks.map((c) => c.job_id)).toEqual(["oldest", "middle", "newest"]);
+    await env.DB.prepare("UPDATE job_checks SET state = 'settled', outcome = 'confirmed'").run();
+    const settled = (await (await personCall("GET", "/checks?lane=hub&state=settled")).json()) as { checks: { job_id: string }[] };
+    expect(settled.checks.map((c) => c.job_id)).toEqual(["newest", "middle", "oldest"]);
   });
 });
 
