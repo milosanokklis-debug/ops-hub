@@ -173,7 +173,8 @@ const NEWEST = (n: number) => `SELECT * FROM (SELECT * FROM pc_agent_settings WH
 
 /** The current version of each agent (one primary-key seek each), then the pending run requests claimed in one UPDATE.
  * `?agent=` reads one agent and claims nothing (a feed reading its settings at run start).
- * Login requests go only to a sync that sends `?login=1`, so an older ops-pc never runs one as a timer run. */
+ * Login requests go only to a sync that sends `?login=1`, so an older ops-pc never runs one as a timer run.
+ * `lane` is the device's registered lane; ops-pc keeps its config.json lane in step with it. */
 async function deviceSync(c: Ctx): Promise<Response> {
   const dev = c.caller.deviceId!;
   const one = c.url.searchParams.get("agent");
@@ -185,7 +186,7 @@ async function deviceSync(c: Ctx): Promise<Response> {
     `UPDATE pc_agent_run_requests SET state = 'claimed', claimed_at = ?1
      WHERE device_id = ?2 AND state = 'pending' AND (action = 'run' OR ?3) RETURNING *`,
   ).bind(new Date(c.now).toISOString(), dev, c.url.searchParams.get("login") === "1" ? 1 : 0).all()).results;
-  return json({ agents: results.map(toVersion), run_requests: claimed });
+  return json({ lane: c.caller.lane, agents: results.map(toVersion), run_requests: claimed });
 }
 
 async function deviceSeed(c: Ctx): Promise<Response> {

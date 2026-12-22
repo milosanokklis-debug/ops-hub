@@ -7,7 +7,7 @@ import { jsonBody, type Ctx } from "../../router";
 import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
-import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -195,7 +195,7 @@ function minutes(v: unknown, name: string): number {
   return n;
 }
 
-export function progress(c: Ctx): Promise<Response> {
+export async function progress(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["text", "issue_url", "pr_url", "pr_urls", "step", "of", "session_ref", "branch"]);
   const text = reqStr(b.text, "text", 10_000);
@@ -217,23 +217,42 @@ export function progress(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   // v3.8: an append-only entry; pr_url, session_ref and branch also go on the job so a fresh session can resume.
   // v3.14: the holder may also append to its done job (say, the update after a merge); that changes nothing else.
-  return leaseOp(c, "job.progress", (cur) => {
+  const entry = (token: string) =>
+    db.prepare(
+      `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
+       SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
+    ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token);
+  const held = () => leaseOp(c, "job.progress", (cur) => {
     if (cur.flow !== "v3") throw badState("the progress log is for v3 jobs");
     const urls = prUrlsParam(b, cur.flow);
-    const insert = (token: string) => [
-      db.prepare(
-        `INSERT INTO job_progress (id, job_id, at, actor, text, issue_url, pr_url, step, of)
-         SELECT ?, id, ?, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`,
-      ).bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, issue, pr, step, of, id, token),
-    ];
-    if (cur.state === "done") return { set: "state = state", binds: [], extra: insert };
+    if (cur.state === "done") return { set: "state = state", binds: [], extra: (token) => [entry(token)] };
     const prs = [pr, ...(urls ? (JSON.parse(urls.binds[0] as string) as string[]) : [])];
     return {
       set: "pr_url = COALESCE(?, pr_url), session_ref = COALESCE(?, session_ref), branch = COALESCE(?, branch)" + (urls ? `, ${urls.set}` : ""),
       binds: [pr, session, branch, ...(urls?.binds ?? [])],
-      extra: (token) => [...insert(token), ...recordPrs(db, id, token, iso(c.now), prs)],
+      extra: (token) => [entry(token), ...recordPrs(db, id, token, iso(c.now), prs)],
     };
   }, true);
+  try {
+    return await held();
+  } catch (e) {
+    const note = Object.keys(b).every((k) => k === "text" || k === "issue_url");
+    if (!note || !(e instanceof HttpError && e.error === "lease_lost")) throw e;
+  }
+  // v3.94: a lane device (leaseOp checked the lane) may note a flagged job nobody holds; only wtoken changes.
+  const token = newToken();
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET wtoken = ? WHERE id = ?
+         AND NOT (state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND COALESCE(lease_expires_at, '') > ?)
+         AND EXISTS (SELECT 1 FROM job_flags WHERE job_id = jobs.id AND kind IN ('stalled', 'devops') AND cleared_at IS NULL)
+       RETURNING id`,
+    ).bind(token, id, iso(c.now)),
+    eventFor(db, "jobs", token, meta(c, "job.progress"), JOB_DATA),
+    entry(token),
+  ]);
+  if (upd.results.length === 0) throw leaseLost();
+  return json(await oneJob(db, id));
 }
 
 /** The holder raises its job's mode to critical (never lowers it); the reason goes in the progress log. */
