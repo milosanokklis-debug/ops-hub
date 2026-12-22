@@ -91,9 +91,9 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
       const m = { at: now, actor: "github", type: "job.done" };
       stmts.push(
         db.prepare(
-          `UPDATE jobs SET state = 'done', lease_expires_at = NULL, updated_at = ?, wtoken = ?
+          `UPDATE jobs SET state = 'done', lease_expires_at = NULL, closed_at = ?, updated_at = ?, wtoken = ?
            WHERE pr_url = ? AND state NOT IN ('done', 'dead')`,
-        ).bind(now, token, url),
+        ).bind(now, now, token, url),
         eventFor(db, "jobs", token, m, JOB_DATA),
         ...closeQuestions(db, token, { ...m, type: "question.closed" }),
       );

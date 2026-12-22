@@ -106,7 +106,7 @@ export function complete(c: Ctx): Promise<Response> {
     if (urls) { sets.push(urls.set); binds.push(...urls.binds); }
     // A Qualifier cannot finish a job: building needs the owner's approval (v3.3).
     if (result === "done" && cur.flow === "v3" && cur.state === "qualifying") throw badState("a qualifying job is qualified, not completed");
-    if (result === "done") sets.push("state = 'done'");
+    if (result === "done") { sets.push("state = 'done'", "closed_at = ?"); binds.push(iso(c.now)); }
     else {
       // v1 retries from ready; v3 retries its stage (v3.3).
       const retry = cur.flow !== "v3" ? "ready" : cur.state === "qualifying" ? "qualifying" : "approved";
