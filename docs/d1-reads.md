@@ -170,3 +170,16 @@ Two reads per page load, about 60 loads a day, never polled. Seed numbers, measu
 
 To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open=1` (measured 308) went from 668 to
 462, the usual 1.5 times its measured rows.
+
+## Jobs with several PRs (hub job d781c49c, v3.97)
+
+Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jobs).
+
+| Key | Runs/day | Bound | Rows/day | Plan |
+|---|---:|---:|---:|---|
+| `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 130 | 56,160 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 60; SEARCH jobs by primary key |
+| `POST /d/v1/jobs/:id/reopen` | 20 | 393 | 7,860 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
+| `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
+
+To fit them under the unchanged `ci_headroom`, the bound of `loop:usage` (measured 2,008) went from 3,765 to 3,012,
+the usual 1.5 times its measured rows.

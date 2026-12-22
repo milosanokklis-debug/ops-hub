@@ -8,7 +8,7 @@ import type {
   Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
-  AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
+  AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, SettlePrInput, UnfinishedPr, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
@@ -123,6 +123,10 @@ function taskCalls(send: Send) {
     runSummary: (q: { lane?: Lane; days: 1 | 7 } | { lane?: Lane; since: string }) => send<RunSummary>("GET", withQuery("/runs/summary", q)),
     /** The PR record: PRs that opened, merged or closed since `since` (all when not given). */
     listPrs: (q?: { lane?: Lane; since?: string }) => send<JobPr[]>("GET", withQuery("/prs", q)),
+    /** v3.97: the newest 20 unsettled PRs of done jobs. */
+    unfinishedPrs: (q?: { lane?: Lane }) => send<UnfinishedPr[]>("GET", withQuery("/prs", { ...q, unfinished: "1" })),
+    /** v3.97: records that a PR of the job merged, or is dropped with a reason, so it no longer holds `done`. */
+    settlePr: (id: string, p: SettlePrInput) => send<Job>("POST", `/jobs/${seg(id)}/prs/settle`, p),
     // v3.27 projects (a device reads and writes only its own lane's)
     /** A project in PLAN drive with its planning job (qualifying, PLAN); a replay of the key returns the same project. */
     createProject: (p: ProjectInput) => send<Project>("POST", "/projects", p),
@@ -195,6 +199,9 @@ export function deviceClient(o: DeviceClientOptions) {
     addJobProof: (id: string, p: JobProofInput) => send<JobProof>("POST", `/jobs/${seg(id)}/proofs`, p),
     /** v3.78: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
+    /** v3.97: a done job (or this device's review job) with an open PR goes back to a Builder; 409 when it may not. */
+    reopenJob: (id: string, r: ReopenInput) => send<Job>("POST", `/jobs/${seg(id)}/reopen`, r),
+    /** v3.97: 409 `prs_open` for done while one of several PRs is neither merged nor dropped. */
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
     appendJobChat: (id: string, messages: JobChatInput[]) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat`, { messages }),

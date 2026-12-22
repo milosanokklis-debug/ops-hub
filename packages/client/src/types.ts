@@ -191,7 +191,11 @@ export interface JobProgressInput { text: string; issue_url?: string; pr_url?: s
 export interface RaiseModeInput { mode: "critical"; reason: string }
 export interface FlagInput { kind: FlagKind; reason: string }
 export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string; pr_urls?: string[] }
-export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; note?: string }
+export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; /** v3.97: the PRs the holder saw merged on GitHub */ merged_prs?: string[]; note?: string }
+/** v3.97: open_prs: the job's PRs still open on GitHub, at least one. */
+export interface ReopenInput { reason: string; open_prs: string[] }
+/** v3.97: a drop needs a reason. */
+export type SettlePrInput = { url: string; state: "merged"; reason?: string } | { url: string; state: "dropped"; reason: string };
 
 /** v3.41: PC metrics on a heartbeat; each optional. */
 export interface HeartbeatMetrics { cpu_pct?: number; mem_pct?: number; swap_pct?: number; disk_free_gb?: number; load1?: number }
@@ -411,6 +415,8 @@ export interface JobPr {
   closed_at: string | null;
   state: PrState;
 }
+/** v3.97: a PR of a done job that neither merged nor was dropped. */
+export interface UnfinishedPr extends Omit<JobPr, "job_state" | "merged_at" | "closed_at"> { job_done_at: string }
 
 export interface BlockInput { id: string; start_at: string; end_at: string; title: string; task_ids: string[]; job_id: string | null }
 export interface Block extends BlockInput { lane: Lane; checked_at: string | null }
