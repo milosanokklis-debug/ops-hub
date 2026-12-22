@@ -175,6 +175,9 @@ To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open
 
 | Key | Runs/day | Rows/run | Plan |
 |---|---:|---:|---|
-| `loop:checks` | 288 | at most 60 | SEARCH jobs USING INDEX jobs_closed per lane; the due fixes and ticked to-dos on their partial indexes |
+| `loop:checks` | 288 | 22 (bound 33) | SEARCH jobs USING INDEX jobs_closed per lane; the due fixes and ticked to-dos on their partial indexes |
 
 The one-time backlog run reads about 440 rows on the seed.
+
+To fit it under the unchanged `ci_headroom`, the bound of `loop:usage` (measured 2008) went from 3765 to 3012, the usual
+1.5 times its measured rows.

@@ -71,8 +71,8 @@
     {
       "name": "loop:usage",
       "runs_per_day": 96,
-      "max_rows_read": 3765,
-      "note": "rollup every 15 minutes (measured at minute 0, with the hourly prune)"
+      "max_rows_read": 3012,
+      "note": "rollup every 15 minutes (measured 2008 at minute 0, with the hourly prune)"
     },
     {
       "name": "loop:heartbeats",
@@ -128,7 +128,7 @@
     {
       "name": "loop:checks",
       "runs_per_day": 288,
-      "max_rows_read": 60,
+      "max_rows_read": 33,
       "note": "v3.96, every 5 minutes: index seeks only. Per lane the jobs closed since the last run (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
     },
     {
