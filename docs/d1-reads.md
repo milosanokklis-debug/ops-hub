@@ -191,12 +191,26 @@ To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open
 | `POST /v1/owner-todos/{id}/dismiss` | 10 | 10 (bound 15) | by key |
 
 The three lists are capped at 100 per lane and state, so their bound is the most they can read. Part 2's website page
-must raise the runs of the lists it loads and make room for them: the projection is 3,548,634 of 3,550,000.
+must raise the runs of the lists it loads and make room for them.
 
 The one-time backlog run reads about 440 rows on the seed.
 
 To fit it under the unchanged `ci_headroom`, the bound of `loop:usage` (measured 2008) went from 3765 to 3012, the usual
 1.5 times its measured rows.
+
+## Jobs with several PRs (hub job d781c49c, v3.98)
+
+Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jobs).
+
+| Key | Runs/day | Bound | Rows/day | Plan |
+|---|---:|---:|---:|---|
+| `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 165 | 71,280 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 50; SEARCH jobs by primary key; for a plan job, events_subject_type |
+| `POST /d/v1/jobs/:id/reopen` | 36 | 393 | 14,148 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
+| `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
+
+To fit them under the unchanged `ci_headroom`, `GET /v1/runs/summary?lane=work&days=7` (measured 15,603) went from 23,405
+to 19,800, 1.27 times its measured rows. With the project timeline and the history and run posts below, the projection is
+3,548,594 of 3,550,000.
 
 ## The Board's project timeline (hub job f7e841a7)
 

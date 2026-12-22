@@ -201,6 +201,18 @@ describe("POST /checks/:id/result", () => {
     expect((await send(c, "result", VALID)).status, "a PR the hub does not know").toBe(422);
   });
 
+  it("confirms a job whose other PR was dropped, with no tested version of that PR's repo", async () => {
+    const c = await claimed();
+    const [merged, other] = [(await env.DB.prepare("SELECT url FROM job_prs").first<{ url: string }>())!.url, "https://github.com/milosanokklis-debug/ops-controller/pull/5"];
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET pr_urls = ? WHERE id = 'j'").bind(JSON.stringify([merged, other])),
+      env.DB.prepare("INSERT INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, 'j', 'milosanokklis-debug/ops-controller', 'hub', ?, 'open')").bind(other, ago(HOUR)),
+    ]);
+    expect((await send(c, "result", VALID)).body.detail).toContain("no tested version of milosanokklis-debug/ops-controller");
+    expect((await deviceCall(d, "POST", "/jobs/j/prs/settle", { url: other, state: "dropped", reason: "the other PR covers it" })).status).toBe(200);
+    expect(await send(c, "result", VALID)).toMatchObject({ status: 200, body: { outcome: "confirmed" } });
+  });
+
   it("the mark stops counting when the job is reopened, finished again or gets a to-do", async () => {
     const c = await claimed();
     await send(c, "result", VALID);

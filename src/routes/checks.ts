@@ -155,8 +155,15 @@ function versionsBody(v: unknown): Record<string, string> {
   }));
 }
 
-/** The job's pull requests; a free-text pr_url (a commit, a note) is none, as in recordPrs. */
-const jobPrs = (job: JobRow): string[] => [...new Set([...(job.pr_urls ? JSON.parse(job.pr_urls) as string[] : []), job.pr_url ?? ""])].filter((u) => PR_URL.test(u));
+/** The job's pull requests that count, and one of them not known merged or closed. A free-text pr_url (a commit, a note) is none, as in recordPrs; a dropped one (v3.98) no longer counts. */
+async function countedPrs(db: D1Database, job: JobRow): Promise<{ prs: string[]; open?: string }> {
+  const urls = [...new Set([...(job.pr_urls ? JSON.parse(job.pr_urls) as string[] : []), job.pr_url ?? ""])].filter((u) => PR_URL.test(u));
+  const { results } = await db.prepare("SELECT url, state, dropped_at FROM job_prs WHERE url IN (SELECT value FROM json_each(?))").bind(JSON.stringify(urls))
+    .all<{ url: string; state: string; dropped_at: string | null }>();
+  const known = new Map(results.map((r) => [r.url, r]));
+  const prs = urls.filter((u) => !known.get(u)?.dropped_at);
+  return { prs, open: prs.find((u) => !["merged", "closed"].includes(known.get(u)?.state ?? "")) };
+}
 const prRepo = (url: string) => url.slice("https://github.com/".length, url.indexOf("/pull/")).toLowerCase();
 
 /** Why the evidence of this run does not prove the job works; null when it does. */
@@ -174,15 +181,12 @@ function weakEvidence(items: Item[], versions: Record<string, string>, cleanedUp
 }
 
 /** What of the job is still open, so it cannot be confirmed; null when nothing is. */
-async function unfinished(db: D1Database, check: CheckRow, job: JobRow, prs: string[]): Promise<string | null> {
+async function unfinished(db: D1Database, check: CheckRow, job: JobRow, open?: string): Promise<string | null> {
   if (job.state !== "done" || job.closed_at !== check.job_closed_at) return "the job was reopened or finished again during this check";
-  const [closed, fix, todo] = await db.batch([
-    db.prepare("SELECT url FROM job_prs WHERE url IN (SELECT value FROM json_each(?)) AND state IN ('merged', 'closed')").bind(JSON.stringify(prs)),
+  const [fix, todo] = await db.batch([
     db.prepare(`SELECT f.fix_job_id AS id FROM check_fixes f JOIN jobs x ON x.id = f.fix_job_id WHERE f.job_id = ? AND x.state NOT IN ${ENDED} LIMIT 1`).bind(check.job_id),
     db.prepare("SELECT title, state FROM owner_todos WHERE job_id = ? AND state != 'done' LIMIT 1").bind(check.job_id),
   ]);
-  const done = new Set((closed.results as { url: string }[]).map((r) => r.url));
-  const open = prs.find((u) => !done.has(u));
   if (open) return `${open} is not merged or closed`;
   if (fix.results.length) return `fix job ${(fix.results[0] as { id: string }).id} is open`;
   const t = todo.results[0] as { title: string; state: string } | undefined;
@@ -209,8 +213,8 @@ async function result(c: Ctx): Promise<Response> {
   let refused = await refuseOutcome(db, outcome, check, reason);
   if (outcome === "confirmed") {
     const job = (await db.prepare("SELECT repo, state, closed_at, pr_url, pr_urls FROM jobs WHERE id = ?").bind(check.job_id).first<JobRow>())!;
-    const prs = jobPrs(job);
-    refused = weakEvidence(items, versions, cleanedUp, job, prs) ?? await unfinished(db, check, job, prs);
+    const { prs, open } = await countedPrs(db, job);
+    refused = weakEvidence(items, versions, cleanedUp, job, prs) ?? await unfinished(db, check, job, open);
   }
   if (refused) throw new HttpError(422, "refused_outcome", `not ${outcome}: ${refused}`);
   const at = iso(c.now);

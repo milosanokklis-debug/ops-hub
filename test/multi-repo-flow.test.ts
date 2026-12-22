@@ -93,7 +93,7 @@ describe("pr_urls", () => {
     const d = await makeDevice("work");
     const j = await building(d);
     await post(d, j.id, "report", { note: "r", state: "review" });
-    const out = (await (await post(d, j.id, "complete", { result: "done", pr_url: PR1, pr_urls: [PR1, PR2] })).json()) as Job;
+    const out = (await (await post(d, j.id, "complete", { result: "done", pr_url: PR1, pr_urls: [PR1, PR2], merged_prs: [PR1, PR2] })).json()) as Job;
     expect(out).toMatchObject({ state: "done", pr_url: PR1, pr_urls: [PR1, PR2] });
     const listed = ((await (await personCall("GET", "/jobs")).json()) as Job[]).find((x) => x.id === j.id);
     expect(listed?.pr_urls).toEqual([PR1, PR2]);

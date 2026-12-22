@@ -43,7 +43,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - heartbeat: `POST[d] /heartbeat`
 - infra: `GET /infra/grafana-usage`
 - intake: `GET /intake`
-- jobs: `GET POST /jobs`, `GET /jobs/:id`, `POST[p] /jobs/:id/allow-merge`, `POST /jobs/:id/approve`, `POST /jobs/:id/cancel`, `GET POST[p] /jobs/:id/chat`, `GET /jobs/:id/check`, `POST[p] /jobs/:id/drive`, `POST /jobs/:id/flags`, `POST /jobs/:id/flags/:id/clear`, `POST /jobs/:id/infra-approve`, `PUT[d] /jobs/:id/infra-review`, `POST[d] /jobs/:id/owner-todos`, `GET POST /jobs/:id/proofs`, `POST /jobs/:id/reject`, `POST /jobs/:id/retry`, `PATCH /jobs/:id/schedule`, `POST /jobs/:id/submit`, `GET /jobs/closed`, `GET /jobs/history`
+- jobs: `GET POST /jobs`, `GET /jobs/:id`, `POST[p] /jobs/:id/allow-merge`, `POST /jobs/:id/approve`, `POST /jobs/:id/cancel`, `GET POST[p] /jobs/:id/chat`, `GET /jobs/:id/check`, `POST[p] /jobs/:id/drive`, `POST /jobs/:id/flags`, `POST /jobs/:id/flags/:id/clear`, `POST /jobs/:id/infra-approve`, `PUT[d] /jobs/:id/infra-review`, `POST[d] /jobs/:id/owner-todos`, `GET POST /jobs/:id/proofs`, `POST /jobs/:id/prs/settle`, `POST /jobs/:id/reject`, `POST[d] /jobs/:id/reopen`, `POST /jobs/:id/retry`, `PATCH /jobs/:id/schedule`, `POST /jobs/:id/submit`, `GET /jobs/closed`, `GET /jobs/history`
 - kit-faults: `POST[d] /kit-faults`
 - notifications: `GET /notifications`, `GET /notifications/:id`
 - owner-todos: `GET /owner-todos`, `POST[p] /owner-todos/:id/dismiss`, `POST[p] /owner-todos/:id/done`

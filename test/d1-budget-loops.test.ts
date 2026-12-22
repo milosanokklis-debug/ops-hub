@@ -167,6 +167,23 @@ async function checkWrite(what: string): Promise<Request> {
   return deviceReq(work, "POST", `/checks/${id}/${what}`, { token: "budget", ...CHECK_WRITES[what] });
 }
 
+const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
+/** v3.98: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
+async function seedHalfDone(): Promise<string> {
+  const id = crypto.randomUUID();
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff, pr_url)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Half done', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff', ?3)`).bind(id, at, HALF_DONE_PR),
+    env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, ?, 'o/repo1', 'work', ?, 'open')").bind(HALF_DONE_PR, id, at),
+    env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, merged_at, state) VALUES ('https://github.com/o/repo2/pull/2', ?1, 'o/repo2', 'work', ?2, ?2, 'merged')").bind(id, at),
+    env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'person', 'job.approved', ?, '{\"state\":\"approved\"}')").bind(at, id),
+    env.DB.prepare(`INSERT OR IGNORE INTO job_prs (url, job_id, repo, lane, opened_at, closed_at, state)
+      SELECT 'https://github.com/o/old/pull/' || value, 'cancelled-' || value, 'o/old', 'work', ?1, ?1, 'closed' FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 200 }, (_, i) => i + 1))),
+  ]);
+  return id;
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -222,6 +239,9 @@ async function requestFor(name: string): Promise<Request> {
   if (path === "/d/v1/checks") await seedCheckLists();
   if (path.startsWith("/v1/owner-todos/{id}/")) return personReq(method, path.slice(3).replace("{id}", path.endsWith("/done") ? "todo-openjob-5" : "todo-openjob-8"), {});
   if (path.endsWith("/owner-todos") && method === "POST") return deviceReq(work, method, path.slice(5), { fingerprint: "budget", title: "Add the secret", steps: "1. Open the page", blocks: "email" });
+  if (path === "/d/v1/prs?unfinished=1") await seedHalfDone();
+  if (path === "/d/v1/jobs/{half-done}/reopen") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/reopen`, { reason: "PR open", open_prs: [HALF_DONE_PR] });
+  if (path === "/d/v1/jobs/{half-done}/prs/settle") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/prs/settle`, { url: HALF_DONE_PR, state: "merged" });
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -270,6 +290,12 @@ describe("D1 budget (budget/d1-budget.json)", () => {
       "GET /d/v1/checks", "GET /v1/checks", "GET /v1/owner-todos", "GET /d/v1/jobs/check-0/check", "POST /d/v1/jobs/check-1/owner-todos",
       "POST /v1/owner-todos/{id}/done", "POST /v1/owner-todos/{id}/dismiss",
     ]));
+  });
+
+  it("v3.98: the unfinished PRs read, reopen and settle have budget entries, the read at 144 a day per listener", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect(runs["GET /d/v1/prs?unfinished=1"] % 144).toBe(0);
+    expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/jobs/{half-done}/reopen", "POST /d/v1/jobs/{half-done}/prs/settle"]));
   });
 
   it("every tick loop has a budget entry", () => {

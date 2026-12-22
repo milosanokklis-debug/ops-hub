@@ -1,9 +1,9 @@
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { oneOf, onlyKeys, reqStr, str } from "../../validate";
+import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, auditRow, BUILD_SET, badState, CLOSED_ANSWER, conciergeLog, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, transition } from "./shared";
+import { APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -120,6 +120,58 @@ export async function retry(c: Ctx): Promise<Response> {
     ...conciergeLog(db, c, "jobs", token),
   ]);
   if (upd.results.length === 0) throw badState("only a dead or failed job can be retried");
+  return json(await oneJob(db, id));
+}
+
+/** After this many reopens a job no longer goes back to a Builder: it waits in review for Devops. */
+const MAX_REOPENS = 2;
+/** SQL on `jobs`: reopening gives the job to Devops, not to a Builder. */
+const PARKED = `(reopens >= ${MAX_REOPENS} OR (project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects WHERE id = jobs.project_id AND state = 'active')))`;
+/**
+ * SQL on `jobs`: another open job of the lane that lists a PR of the JSON list `?`, or names one or this job in its text.
+ * shortcut: a longer PR number with the same start also matches, when a refusal until that job closes is a problem.
+ */
+const TAKEN_BY = `(SELECT o.id FROM jobs o WHERE o.lane = jobs.lane AND o.state NOT IN ('done', 'failed', 'dead') AND o.id != jobs.id
+  AND EXISTS (SELECT 1 FROM (SELECT jobs.id AS name UNION ALL SELECT value FROM json_each(?)) n
+    WHERE instr(COALESCE(o.pr_url, '') || ' ' || COALESCE(o.pr_urls, '') || ' ' || o.prompt || ' ' || COALESCE(o.handoff, ''), n.name) > 0
+      OR EXISTS (SELECT 1 FROM job_prs r WHERE r.job_id = o.id AND r.url = n.name)) LIMIT 1)`;
+/** SQL on `jobs`: the PRs of the JSON list `?` that are not unsettled PRs of the job, as a JSON list. */
+const NOT_OPEN = `(SELECT json_group_array(value) FROM json_each(?) WHERE value NOT IN (SELECT value FROM json_each((SELECT p.open FROM (${jobPrs()}) p))))`;
+
+/**
+ * Puts a done job (or a review job its holder has no Builder for) with an open PR back to approved, so a Builder
+ * finishes it; PARKED ones go to review with a devops flag. One guarded UPDATE, so two devices never both reopen it.
+ */
+export async function reopen(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["reason", "open_prs"]);
+  const reason = reqStr(b.reason, "reason", 1000);
+  const list = prUrls(b.open_prs, "open_prs");
+  if (!list.length) throw badBody("open_prs must name at least one PR");
+  const open = JSON.stringify(list);
+  const id = c.params[0];
+  await jobHead(c, id);
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, "job.reopened");
+  const mine = ["EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [id, token]] as const;
+  const [upd] = await db.batch([
+    ...resetJob(db, id, token, m, "0", `flow = 'v3' AND (state = 'done' OR (state = 'review' AND claimed_by = ?)) AND reopen_hold IS NULL AND ${APPROVED} AND ${NOT_OPEN} = '[]' AND ${TAKEN_BY} IS NULL`,
+      `CASE WHEN ${PARKED} THEN 'review' ELSE 'approved' END, reopens = reopens + 1`, [deviceId(c.caller), open, open]),
+    ...["stalled", "devops", "usage"].flatMap((kind) => clearFlag(db, id, kind, { ...m, type: "flag.cleared" }, mine[0], [...mine[1]])),
+    ...setFlag(db, id, "devops", `reopened with a PR still open and no Builder left to try: ${list.join(", ")}: ${reason}`, { ...m, type: "flag.set" },
+      "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ? AND state = 'review')", [id, token]),
+    auditRow(db, c, `reopened by ${c.caller.actor}: ${reason} (${list.join(", ")})`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) {
+    const r = (await db.prepare(`SELECT state, reopen_hold, ${APPROVED} AS approved, ${NOT_OPEN} AS settled, ${TAKEN_BY} AS other FROM jobs WHERE id = ?`).bind(open, open, id)
+      .first<{ state: string; reopen_hold: string | null; approved: number; settled: string; other: string | null }>())!;
+    throw badState(r.reopen_hold ? `the job is not reopened: ${r.reopen_hold}`
+      : !r.approved ? "the job was never approved, or was rejected since"
+      : r.settled !== "[]" ? `not open PRs of the job: ${(JSON.parse(r.settled) as string[]).join(", ")}`
+      : r.other ? `job ${r.other} is open and has the PR or names this job`
+      : `only a done job, or a review job this device holds, can be reopened (it is ${r.state})`);
+  }
   return json(await oneJob(db, id));
 }
 

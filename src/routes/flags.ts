@@ -1,5 +1,5 @@
 import { iso } from "../time";
-import { json } from "../http";
+import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, reqStr } from "../validate";
 import { badState, clearFlag, FLAG_KINDS, forbidden, jobHead, oneJob, setFlag } from "./jobs/shared";
@@ -8,7 +8,13 @@ import { badState, clearFlag, FLAG_KINDS, forbidden, jobHead, oneJob, setFlag } 
 async function v3Job(c: Ctx, id: string) {
   const cur = await jobHead(c, id);
   if (cur.flow !== "v3") throw badState("flags are for v3 jobs");
+  return cur;
 }
+
+/** v3.98: a done job takes no flag, but a project's plan job is done once the project starts and still calls the owner. */
+const TAKES_FLAG = "(state != 'done' OR (project_role = 'plan' AND ? = 'helpmee'))";
+const refused = (j: { state: string; project_role: string | null }, kind: string) => j.state === "done" && !(j.project_role === "plan" && kind === "helpmee");
+const jobDone = () => new HttpError(409, "job_done", "nobody acts on a flag of a done job; reopen the job first");
 
 /**
  * v3.85: SQL over a job_flags row: a job event after the flag's flag.set event carries a state other than the job's
@@ -25,8 +31,9 @@ export async function set(c: Ctx): Promise<Response> {
   onlyKeys(b, ["kind", "reason"]);
   const kind = oneOf(b.kind, "kind", FLAG_KINDS);
   const reason = reqStr(b.reason, "reason", 2000);
-  await v3Job(c, id);
-  await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }));
+  if (refused(await v3Job(c, id), kind)) throw jobDone();
+  const [ins] = await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }, `EXISTS (SELECT 1 FROM jobs WHERE id = ? AND ${TAKES_FLAG})`, [id, kind]));
+  if (ins.meta.changes === 0 && refused(await jobHead(c, id), kind)) throw jobDone();
   return json(await oneJob(c.env.DB, id));
 }
 

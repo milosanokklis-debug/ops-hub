@@ -236,29 +236,35 @@ export async function oneJob(db: D1Database, id: string) {
 /** v3.48: the read states from which the board or the console may retry a job. */
 export const RETRYABLE = `${READ_STATE} IN ('dead', 'failed')`;
 
+/** SQL on `jobs`: the type of the job's latest decision event, null without one. */
+const DECISION = "(SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1)";
+/** SQL on `jobs`: the job's handoff was approved; an audit or fix job is created `approved`, with no decision event. */
+export const APPROVED = `COALESCE(${DECISION},
+  (SELECT 'job.approved' FROM events WHERE subject_id = jobs.id AND type = 'job.created' AND json_extract(data, '$.state') = 'approved'), '') = 'job.approved'`;
+
+const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
+  WHEN ${DECISION} = 'job.approved' THEN 'approved'
+  ELSE 'qualifying' END`;
 /**
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
  * holds: v1 ready; v3 approved when its latest decision event is an approval (the handoff stands), else qualifying.
- * Attempts restart, the holder is cleared, `retries` sets auto_retries, and a job.retried event follows the row.
- * The section the job runs logs its next finish again.
+ * Attempts restart, the holder is cleared, `retries` sets auto_retries, and an event of `m` follows the row.
+ * The section the job runs logs its next finish again. `to` (an SQL state) replaces the start state, `gb` binds `guard`.
  */
-export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string): D1PreparedStatement[] {
+export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = CASE WHEN flow != 'v3' THEN 'ready'
-           WHEN (SELECT type FROM events WHERE subject_id = jobs.id AND type IN ('job.approved', 'job.rejected') ORDER BY id DESC LIMIT 1) = 'job.approved' THEN 'approved'
-           ELSE 'qualifying' END,
-         attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
-    ).bind(m.at, token, id),
-    eventFor(db, "jobs", token, { ...m, type: "job.retried" }, JOB_DATA),
+    ).bind(m.at, token, id, ...gb),
+    eventFor(db, "jobs", token, m, JOB_DATA),
     db.prepare("UPDATE project_sections SET logged_state = NULL WHERE (project_id, key) IN (SELECT project_id, section_key FROM jobs WHERE id = ? AND wtoken = ?) AND job_id = ?").bind(id, token, id),
   ];
 }
 
 /** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
 export async function jobHead(c: Ctx, id: string): Promise<Head> {
-  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent, project_id FROM jobs WHERE id = ?").bind(id).first<Head>();
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent, project_id, project_role FROM jobs WHERE id = ?").bind(id).first<Head>();
   if (!cur) throw notFound("no such job");
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
@@ -315,8 +321,8 @@ export function deviceId(caller: Caller): string {
   return caller.deviceId;
 }
 
-export interface Head { lane: string; flow: string; state: string; requested_agent: string | null; project_id: string | null }
-export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
+export interface Head { lane: string; flow: string; state: string; requested_agent: string | null; project_id: string | null; project_role: string | null }
+export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (with its binds): a lost race is a lost lease. */ guard?: string; guardBinds?: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
  * Runs a lease operation on job `id` for the calling device. `plan` sees the job's flow and state and returns the
@@ -338,7 +344,7 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
        WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review'${orDone ? ", 'done'" : ""})
          AND (state IN ('review', 'done') OR lease_expires_at > ?)${p.guard ? ` AND ${p.guard}` : ""}
        RETURNING id`,
-    ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
+    ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now, ...(p.guardBinds ?? [])),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
     ...(p.extra?.(token) ?? []),
   ]);
@@ -359,6 +365,24 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
     ).bind(u, u.slice(19, u.indexOf("/pull/")), now, id, token),
   );
 }
+
+/** Marks PRs of the caller's lane merged, only when the job row carries `token`. */
+export const mergedPrs = (db: D1Database, id: string, token: string, now: string, urls: string[]) =>
+  db.prepare(
+    `UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?1), closed_at = COALESCE(closed_at, ?1)
+     WHERE url IN (SELECT value FROM json_each(?2)) AND state != 'merged' AND lane = (SELECT lane FROM jobs WHERE id = ?3 AND wtoken = ?4)`,
+  ).bind(now, JSON.stringify(urls), id, token);
+
+/** SQL over a job_prs row: the PR is not settled (neither merged nor dropped with a reason). */
+export const UNSETTLED = "state != 'merged' AND dropped_at IS NULL";
+/**
+ * SQL (one row, in a query on `jobs`): `total` and `urls` (a JSON list): the job's PRs, from pr_url (free text: only one
+ * recordPrs recorded), pr_urls and its job_prs rows together; `open`: a JSON list of those not settled. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
+ */
+export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS total, json_group_array(u.url) AS urls,
+    json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open
+  FROM (SELECT url FROM job_prs WHERE url = jobs.pr_url UNION SELECT value FROM json_each(COALESCE(jobs.pr_urls, '[]')) UNION SELECT url FROM job_prs WHERE job_id = jobs.id
+    UNION SELECT value FROM json_each(${given})) u`;
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;

@@ -266,8 +266,8 @@
     {
       "name": "GET /v1/runs/summary?lane=work&days=7",
       "runs_per_day": 16,
-      "max_rows_read": 23405,
-      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes"
+      "max_rows_read": 19800,
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes. d781c49c: bound 23405 -> 19800 (measured 15603, 1.27 times) to make room for the multi-PR entries."
     },
     {
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
@@ -572,6 +572,27 @@
       "max_rows_read": 15,
       "allow_scan": ["correlated:jobs"],
       "note": "v3.97: the owner dismisses a step, a few a day. Measured 10 rows. allow_scan correlated:jobs: the to-do's job by primary key."
+    },
+    {
+      "name": "GET /d/v1/prs?unfinished=1",
+      "runs_per_day": 432,
+      "max_rows_read": 165,
+      "note": "v3.98: 3 listeners every 10 min (the safety net for done jobs with an open PR). At most the lane's 50 newest unsettled PRs through job_prs_unsettled, one jobs lookup by primary key each, so it does not grow with closed jobs (measured 150 with 50 such jobs, + 10%). allow_scan: a plan job's decision events through events_subject_type.",
+      "allow_scan": ["correlated:events"]
+    },
+    {
+      "name": "POST /d/v1/jobs/{half-done}/reopen",
+      "runs_per_day": 36,
+      "max_rows_read": 393,
+      "note": "v3.98: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 269 + 46%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key; the job's decision events through events_subject_type.",
+      "allow_scan": ["correlated:events", "correlated:jobs"]
+    },
+    {
+      "name": "POST /d/v1/jobs/{half-done}/prs/settle",
+      "runs_per_day": 40,
+      "max_rows_read": 100,
+      "note": "v3.98: once per PR of a done job in a repo without the webhook, or dropped (measured 66 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
     },
     {
       "name": "GET /d/v1/jobs/history",
