@@ -40,3 +40,13 @@ describe("docs/d1-reads.md baseline (step 4)", () => {
     expect(text).toMatch(/DELETE FROM link_uses.*SCAN link_uses/);
   });
 });
+
+describe("the paid-plan D1 limit in the docs", () => {
+  it("AC-3: neither doc states the Free plan's limit as the hub's, and both state 500,000,000", () => {
+    for (const name of ["d1-reads.md", "contract.md"]) {
+      const text = readFileSync(resolve(__dirname, "../docs", name), "utf8");
+      expect(text, name).not.toMatch(/Free plan\) allows|D1 Free daily read limit|free-tier daily read limit/);
+      expect(text, name).toMatch(/500,000,000|500000000/);
+    }
+  });
+});

@@ -21,6 +21,10 @@ describe("D1 daily projection (budget/d1-budget.json)", () => {
     expect(p.total, `projected ${p.total} rows/day, over ${p.cap}; top: ${p.top.join("; ")}`).toBeLessThan(p.cap);
   });
 
+  it("AC-3: the CI budget stays at 5,000,000 rows a day, whatever the hub's d1_daily_read_limit setting is", () => {
+    expect(budget.daily_limit).toBe(5_000_000);
+  });
+
   it("a loop reading 4000 rows every minute fails the projection", () => {
     const b = { ...(budget as Budget), entries: [...(budget as Budget).entries, { name: "loop:fixture", runs_per_day: 1440, max_rows_read: 4000 }] };
     const p = projection(b);

@@ -32,7 +32,7 @@ export async function list(c: Ctx): Promise<Response> {
   const flag = q.flag === undefined ? null : oneOf(q.flag, "flag", FLAG_KINDS);
   const state = q.state === undefined ? null : oneOf(q.state, "state", STATES);
   // v3.19: open=1 leaves out done, failed and dead jobs (and the question, flag and progress rows they carry), so a poller
-  // that only acts on live jobs does not read the whole history each time (D1 Free counts every row read).
+  // that only acts on live jobs does not read the whole history each time (D1 counts every row read).
   const openOnly = q.open !== undefined && oneOf(q.open, "open", ["1"] as const) === "1";
   const summary = q.fields !== undefined && oneOf(q.fields, "fields", ["summary"] as const) === "summary";
   const paging = q.limit !== undefined || q.cursor !== undefined;
