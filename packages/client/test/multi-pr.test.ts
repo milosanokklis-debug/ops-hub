@@ -7,7 +7,7 @@ const ROW: UnfinishedPr = {
   url: PR, job_id: "j1", job_title: "Add it", repo: "o/r", lane: "hub", opened_at: "2026-12-21T00:00:00.000Z", state: "open", job_done_at: "2026-12-22T00:00:00.000Z",
 };
 
-it("reopenJob, settlePr, unfinishedPrs and complete with merged_prs send the v3.96 calls", async () => {
+it("reopenJob, settlePr, unfinishedPrs and complete with merged_prs send the v3.97 calls", async () => {
   const seen: { call: string; body: unknown }[] = [];
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const r = new Request(input, init);

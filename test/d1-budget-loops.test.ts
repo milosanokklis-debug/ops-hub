@@ -116,7 +116,7 @@ async function seedApprovedBacklog(): Promise<void> {
 }
 
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
-/** v3.96: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
+/** v3.97: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
 async function seedHalfDone(): Promise<string> {
   const id = crypto.randomUUID();
   const at = new Date(NOW).toISOString();
@@ -213,7 +213,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });
 
-  it("v3.96: the unfinished PRs read, reopen and settle have budget entries, the read at 144 a day per listener", () => {
+  it("v3.97: the unfinished PRs read, reopen and settle have budget entries, the read at 144 a day per listener", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect(runs["GET /d/v1/prs?unfinished=1"] % 144).toBe(0);
     expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/jobs/{half-done}/reopen", "POST /d/v1/jobs/{half-done}/prs/settle"]));
