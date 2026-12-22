@@ -10,8 +10,10 @@ heartbeats. One Cloudflare Worker with one D1 database, at https://hub.example.c
   summary, progress checks, warnings, evening check-in, ops alerts).
 - `/p/*` holds the public routes with their own proof: one-tap links, the GitHub webhook, the MCP endpoint.
 
-The API is the Shared contract in [docs/contract.md](docs/contract.md) (v3: coding jobs with qualifying, approval,
-building and review stages, flags, question audiences and a progress log; v1 jobs keep working unchanged).
+The current API (job states, flag kinds, every route) is [docs/api.md](docs/api.md), generated from the code. The
+changelog, with the rules and shapes, is the Shared contract in [docs/contract.md](docs/contract.md) (v3: coding jobs
+with qualifying, approval, building and review stages, flags, question audiences and a progress log; v1 jobs keep
+working unchanged).
 
 A v3 job may be created without a repo: the Qualifier picks the main repo at qualify (`repo` beside
 `related_repos`), reads show `repo: null` until then, and approving a job still without one is 409 `no_repo`
@@ -23,6 +25,7 @@ A v3 job may be created without a repo: the Qualifier picks the main repo at qua
 npm install
 npm test            # vitest: Worker tests in workerd with a local D1, client tests in Node
 npm run typecheck
+npm run docs:api    # rewrite docs/api.md after a route, state or flag kind change
 npx wrangler dev
 ```
 
