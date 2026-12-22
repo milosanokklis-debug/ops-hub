@@ -1,8 +1,34 @@
 /** Contract v3.18: the PR record of a lane's jobs (opened when a job first reported the url; the webhook moves state). */
-import { json } from "../http";
-import type { Route } from "../router";
-import { isoTime } from "../validate";
+import { json, notFound } from "../http";
+import { jsonBody, type Ctx, type Route } from "../router";
+import { iso } from "../time";
+import { isoTime, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
+import { jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
 import { readLane } from "./lane-query";
+
+/** Records that a PR of the job merged, or that it is deliberately dropped (with the reason), so it no longer holds `done`. */
+async function settle(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["url", "state", "reason"]);
+  const [url] = prUrls([b.url], "url");
+  const state = oneOf(b.state, "state", ["merged", "dropped"] as const);
+  const reason = b.reason === undefined && state === "merged" ? null : reqStr(b.reason, "reason", 2000);
+  const [id] = c.params;
+  await jobHead(c, id);
+  const db = c.env.DB;
+  const now = iso(c.now);
+  const known = await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND ? IN (SELECT value FROM json_each((SELECT p.urls FROM (${jobPrs()}) p)))`).bind(id, url).first();
+  if (!known) throw notFound("the job has no such PR");
+  const set = state === "merged" ? "state = 'merged', merged_at = ?1, closed_at = COALESCE(closed_at, ?1)" : "dropped_at = ?1, dropped_reason = ?3";
+  await db.batch([
+    db.prepare(`UPDATE job_prs SET ${set} WHERE url = ?2 AND ${UNSETTLED}`).bind(now, url, ...(state === "merged" ? [] : [reason])),
+    db.prepare(
+      `INSERT INTO events (at, actor, type, subject_id, data)
+       SELECT ?, ?, 'pr.settled', ?, json_patch('{}', json_object('url', ?, 'settled', ?, 'reason', ?)) WHERE changes() > 0`,
+    ).bind(now, c.caller.actor, id, url, state, reason),
+  ]);
+  return json(await oneJob(db, id));
+}
 
 export const prRoutes: Route[] = [
   {
@@ -23,4 +49,5 @@ export const prRoutes: Route[] = [
       return json(results);
     },
   },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/prs\/settle$/, bases: ["device", "person"], handler: settle },
 ];

@@ -4,10 +4,10 @@ import { assertHubRepos } from "../../hub-repos";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { badBody, bool, int, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
+import { badBody, bool, int, oneOf, onlyKeys, prUrls, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
-import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -94,11 +94,16 @@ export function report(c: Ctx): Promise<Response> {
 
 export function complete(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["result", "pr_url", "pr_urls", "note"]);
+  onlyKeys(b, ["result", "pr_url", "pr_urls", "merged_prs", "note"]);
   const result = oneOf(b.result, "result", ["done", "failed"] as const);
   const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });
   const note = str(b.note, "note", { optional: true, nullable: true, max: 10_000 });
-  return leaseOp(c, result === "done" ? "job.done" : "job.failed", (cur) => {
+  // The PRs the holder saw merged on GitHub: their webhook may be late, or not set up for the repo.
+  const merged = b.merged_prs === undefined ? [] : prUrls(b.merged_prs, "merged_prs");
+  const named = [pr, ...(b.pr_urls === undefined ? [] : prUrls(b.pr_urls)), ...merged];
+  const prBinds = [JSON.stringify(merged), JSON.stringify(named.filter(Boolean))];
+  const prs = jobPrs("?", "?");
+  const op = leaseOp(c, result === "done" ? "job.done" : "job.failed", (cur) => {
     // Fields not given keep their value.
     const sets = ["pr_url = CASE WHEN ? THEN ? ELSE pr_url END", "note = CASE WHEN ? THEN ? ELSE note END", "lease_expires_at = NULL"];
     const binds: unknown[] = [pr !== undefined ? 1 : 0, pr ?? null, note !== undefined ? 1 : 0, note ?? null];
@@ -113,8 +118,26 @@ export function complete(c: Ctx): Promise<Response> {
       sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE ? END", "claimed_by = NULL");
       binds.push(MAX_ATTEMPTS, retry);
     }
-    const prs = [pr, ...(urls ? (JSON.parse(urls.binds[0] as string) as string[]) : [])];
-    return { set: sets.join(", "), binds, extra: (token) => [...closeQuestions(c.env.DB, token, meta(c, "question.closed")), ...recordPrs(c.env.DB, c.params[0], token, iso(c.now), prs)] };
+    return {
+      set: sets.join(", "),
+      binds,
+      ...(result === "done" && cur.flow === "v3" ? { guard: `(SELECT p.total < 2 OR p.open = '[]' FROM (${prs}) p)`, guardBinds: prBinds } : {}),
+      extra: (token) => [
+        ...closeQuestions(c.env.DB, token, meta(c, "question.closed")),
+        ...recordPrs(c.env.DB, c.params[0], token, iso(c.now), named),
+        mergedPrs(c.env.DB, c.params[0], token, iso(c.now), merged),
+      ],
+    };
+  });
+  return op.catch(async (e) => {
+    if (result !== "done" || !(e instanceof HttpError && e.error === "lease_lost")) throw e;
+    const held = await c.env.DB.prepare(
+      `SELECT (SELECT p.open FROM (${prs}) p) AS open FROM jobs
+       WHERE id = ? AND flow = 'v3' AND claimed_by = ? AND (state = 'review' OR (state IN ${RUNNING} AND lease_expires_at > ?))`,
+    ).bind(...prBinds, c.params[0], deviceId(c.caller), iso(c.now)).first<{ open: string }>();
+    const open = held ? (JSON.parse(held.open) as string[]) : [];
+    if (!open.length) throw e;
+    throw new HttpError(409, "prs_open", `the job is not done: ${open.join(", ")} not merged; merge each one, or drop it with a reason`);
   });
 }
 

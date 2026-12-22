@@ -102,12 +102,12 @@ export function relatedRepos(v: unknown, primary: string): string[] {
 export const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}\/pull\/\d{1,9}$/;
 
 /** A list of GitHub PR urls (at most 10), deduped. */
-export function prUrls(v: unknown): string[] {
-  if (!Array.isArray(v)) throw badBody("pr_urls must be an array of GitHub pull request urls");
-  if (v.length > MAX_PR_URLS) throw badBody(`pr_urls has at most ${MAX_PR_URLS} entries`);
+export function prUrls(v: unknown, name = "pr_urls"): string[] {
+  if (!Array.isArray(v)) throw badBody(`${name} must be an array of GitHub pull request urls`);
+  if (v.length > MAX_PR_URLS) throw badBody(`${name} has at most ${MAX_PR_URLS} entries`);
   const out: string[] = [];
   for (const item of v) {
-    if (typeof item !== "string" || !PR_URL.test(item)) throw badBody("pr_urls entries must be https://github.com/owner/name/pull/N");
+    if (typeof item !== "string" || !PR_URL.test(item)) throw badBody(`${name} entries must be https://github.com/owner/name/pull/N`);
     if (!out.includes(item)) out.push(item);
   }
   return out;

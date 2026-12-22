@@ -316,7 +316,7 @@ export function deviceId(caller: Caller): string {
 }
 
 export interface Head { lane: string; flow: string; state: string; requested_agent: string | null; project_id: string | null }
-export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (no binds): a lost race is a lost lease. */ guard?: string; extra?: (token: string) => D1PreparedStatement[] }
+export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (with its binds): a lost race is a lost lease. */ guard?: string; guardBinds?: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
 
 /**
  * Runs a lease operation on job `id` for the calling device. `plan` sees the job's flow and state and returns the
@@ -338,7 +338,7 @@ export async function leaseOp(c: Ctx, type: string, plan: (cur: Head) => LeaseCh
        WHERE id = ? AND claimed_by = ? AND state = ? AND state IN ('claimed', 'questions', 'running', 'qualifying', 'building', 'review'${orDone ? ", 'done'" : ""})
          AND (state IN ('review', 'done') OR lease_expires_at > ?)${p.guard ? ` AND ${p.guard}` : ""}
        RETURNING id`,
-    ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now),
+    ).bind(...p.binds, now, token, now, id, deviceId(c.caller), cur.state, now, ...(p.guardBinds ?? [])),
     eventFor(db, "jobs", token, meta(c, type), JOB_DATA),
     ...(p.extra?.(token) ?? []),
   ]);
@@ -360,13 +360,20 @@ export function recordPrs(db: D1Database, id: string, token: string, now: string
   );
 }
 
+/** Marks PRs of the caller's lane merged, only when the job row carries `token`. */
+export const mergedPrs = (db: D1Database, id: string, token: string, now: string, urls: string[]) =>
+  db.prepare(
+    `UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?1), closed_at = COALESCE(closed_at, ?1)
+     WHERE url IN (SELECT value FROM json_each(?2)) AND state != 'merged' AND lane = (SELECT lane FROM jobs WHERE id = ?3 AND wtoken = ?4)`,
+  ).bind(now, JSON.stringify(urls), id, token);
+
 /** SQL over a job_prs row: the PR is not settled (neither merged nor dropped with a reason). */
 export const UNSETTLED = "state != 'merged' AND dropped_at IS NULL";
 /**
- * SQL (one row, in a query on `jobs`): `total` PRs of the job (pr_url, pr_urls and its job_prs rows together) and `open`, a
- * JSON list of those not settled. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
+ * SQL (one row, in a query on `jobs`): `total` and `urls` (a JSON list): the job's PRs, from pr_url, pr_urls and its
+ * job_prs rows together; `open`: a JSON list of those not settled. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
  */
-export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS total,
+export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS total, json_group_array(u.url) AS urls,
     json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open
   FROM (SELECT jobs.pr_url AS url UNION SELECT value FROM json_each(COALESCE(jobs.pr_urls, '[]')) UNION SELECT url FROM job_prs WHERE job_id = jobs.id
     UNION SELECT value FROM json_each(${given})) u
