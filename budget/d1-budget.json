@@ -266,8 +266,8 @@
     {
       "name": "GET /v1/runs/summary?lane=work&days=7",
       "runs_per_day": 16,
-      "max_rows_read": 20300,
-      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes. d781c49c: bound 25649 -> 20300 (measured 15603, 1.3 times) to make room for the multi-PR entries."
+      "max_rows_read": 19800,
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes. d781c49c: bound 23405 -> 19800 (measured 15603, 1.27 times) to make room for the multi-PR entries."
     },
     {
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
@@ -327,6 +327,12 @@
       "runs_per_day": 300,
       "max_rows_read": 302,
       "note": "c460cc0d: the planner's Board page, at most 5 pages on each of about 60 page loads a day, never polled. One jobs_closed index seek per page and limit + 1 jobs (measured 201)."
+    },
+    {
+      "name": "GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200",
+      "runs_per_day": 60,
+      "max_rows_read": 302,
+      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201)."
     },
     {
       "name": "GET /v1/jobs?open=1",

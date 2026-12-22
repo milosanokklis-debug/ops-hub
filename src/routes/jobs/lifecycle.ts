@@ -157,7 +157,7 @@ export async function reopen(c: Ctx): Promise<Response> {
   const mine = ["EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [id, token]] as const;
   const [upd] = await db.batch([
     ...resetJob(db, id, token, m, "0", `flow = 'v3' AND (state = 'done' OR (state = 'review' AND claimed_by = ?)) AND reopen_hold IS NULL AND ${APPROVED} AND ${NOT_OPEN} = '[]' AND ${TAKEN_BY} IS NULL`,
-      `CASE WHEN ${PARKED} THEN 'review' ELSE 'approved' END, closed_at = NULL, reopens = reopens + 1`, [deviceId(c.caller), open, open]),
+      `CASE WHEN ${PARKED} THEN 'review' ELSE 'approved' END, reopens = reopens + 1`, [deviceId(c.caller), open, open]),
     ...["stalled", "devops", "usage"].flatMap((kind) => clearFlag(db, id, kind, { ...m, type: "flag.cleared" }, mine[0], [...mine[1]])),
     ...setFlag(db, id, "devops", `reopened with a PR still open and no Builder left to try: ${list.join(", ")}: ${reason}`, { ...m, type: "flag.set" },
       "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ? AND state = 'review')", [id, token]),

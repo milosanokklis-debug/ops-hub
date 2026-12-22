@@ -178,11 +178,11 @@ export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the 
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
 /** v3.95: one lane's closed jobs; a person must name the lane, a device reads its own. */
-export interface ClosedJobFilter { lane?: Lane; /** ISO time with a zone; leaves out jobs without a closed_at */ since?: string; /** also cancelled jobs */ cancelled?: "1"; /** 1 to 200, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string }
+export interface ClosedJobFilter { lane?: Lane; /** ISO time with a zone; leaves out jobs without a closed_at */ since?: string; /** also cancelled jobs */ cancelled?: "1"; /** v3.99: a project id, a repo ("owner/name": its jobs outside projects) or "none" */ group?: string; /** v3.99: also the group's failed and dead jobs; needs group */ failed?: "1"; /** 1 to 200, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string }
 export interface ClosedJob {
-  id: string; lane: Lane; repo: string | null; related_repos: string[]; title: string; state: "done" | "cancelled"; pr_url: string | null; pr_urls: string[];
+  id: string; lane: Lane; repo: string | null; related_repos: string[]; title: string; /** v3.99: failed and dead only with failed=1 */ state: "done" | "cancelled" | "failed" | "dead"; pr_url: string | null; pr_urls: string[];
   project_id: string | null; project_role: ProjectRole | null; auditor: string | null; agent: string | null; created_at: string;
-  /** When the job was completed or cancelled; null on an old job whose event is missing. */
+  /** When the job was completed or cancelled, or stopped for good (failed, dead); null on an old job whose event is missing. */
   closed_at: string | null;
 }
 export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate; /** v3.64 */ infra_estimate?: InfraEstimateInput }

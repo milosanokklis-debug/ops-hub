@@ -254,7 +254,7 @@ const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
 export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = ${to}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id, ...gb),
     eventFor(db, "jobs", token, m, JOB_DATA),

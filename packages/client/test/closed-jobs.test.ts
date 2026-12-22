@@ -26,3 +26,14 @@ it("closedJobs sends a signed GET with its filter and returns the page", async (
   ]);
   expect(seen[0].headers.get("X-Signature")).toBeTruthy();
 });
+
+it("v3.99 closedJobs asks for one group with its failed jobs", async () => {
+  const urls: string[] = [];
+  const fetch = (async (input: RequestInfo | URL) => {
+    urls.push(new Request(input).url);
+    return Response.json({ jobs: [{ ...PAGE.jobs[0], state: "dead" }], next_cursor: null } satisfies JobPage<ClosedJob>);
+  }) as typeof globalThis.fetch;
+  const page = await personClient({ baseUrl: "https://hub.example", fetch }).closedJobs({ lane: "hub", group: "o/r", failed: "1" });
+  expect(page.jobs[0].state).toBe("dead");
+  expect(urls).toEqual(["https://hub.example/v1/jobs/closed?lane=hub&group=o%2Fr&failed=1"]);
+});

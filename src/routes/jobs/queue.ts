@@ -115,8 +115,8 @@ export function complete(c: Ctx): Promise<Response> {
     else {
       // v1 retries from ready; v3 retries its stage (v3.3).
       const retry = cur.flow !== "v3" ? "ready" : cur.state === "qualifying" ? "qualifying" : "approved";
-      sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE ? END", "claimed_by = NULL");
-      binds.push(MAX_ATTEMPTS, retry);
+      sets.push("attempts = attempts + 1", "state = CASE WHEN attempts + 1 >= ? THEN 'dead' ELSE ? END", "closed_at = CASE WHEN attempts + 1 >= ? THEN ? ELSE closed_at END", "claimed_by = NULL");
+      binds.push(MAX_ATTEMPTS, retry, MAX_ATTEMPTS, iso(c.now));
     }
     return {
       set: sets.join(", "),

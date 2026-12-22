@@ -102,7 +102,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
 | POST /questions/:id/answer | A device is 403 `forbidden` for an open owner question that starts with `ART DIRECTION (` or `HELPMEE (art direction`, in any state and with the lane's switch on. A `helpmee` notification leaves out trailing `[image:<id>]` lines. No migration, no client change; see v3.96 | v3.96 |
 | New POST /checks/claim, /checks/:id/release, /result, /fix; GET /checks, /jobs/:id/check; POST /jobs/:id/owner-todos; GET /owner-todos, POST /owner-todos/:id/done, /dismiss; POST /runs role `taskmaster`; setting `taskmaster_daily` | The Taskmaster tests finished jobs: a queue of checks, their results, fix jobs, and steps only the owner can do. No job state or existing route changes. Migrations 0061, 0062; client 0.47.0; an older hub answers 404; see v3.97 | v3.97 |
-| Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0064; client 0.48.0; see v3.98 | v3.98 |
+| Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0066; client 0.50.0; see v3.98 | v3.98 |
+| GET /jobs/closed | Optional `group` (a project id, a repo for its jobs outside projects, or `none`) and `failed=1` (adds that group's failed and dead jobs). `closed_at` is now also set when a job is dead. Migration 0065; client 0.49.0; an older hub answers 422; see v3.99 | v3.99 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2684,7 +2685,7 @@ devices, tasks, projects and usage keeps its three values.
   |---|---|
   | lane | `personal`, `work` or `hub`. Required for a person; a device reads its own lane and gets 403 `wrong_lane` for another |
   | since | ISO 8601 time with a zone: only jobs closed at or after it, so no undated ones |
-  | cancelled | `1` adds cancelled jobs. Failed and dead jobs are never listed |
+  | cancelled | `1` adds cancelled jobs. Failed and dead jobs are listed only with `failed=1` (v3.99) |
   | limit | 1 to 200, default 100 |
   | cursor | `next_cursor` of the previous page |
 
@@ -2780,9 +2781,26 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first. Except `helpmee` on a project's plan job, which is done once the project starts.
 - **The Taskmaster (v3.97).** A dropped PR no longer counts for `confirmed`: it needs neither a tested version of its
   repo nor to be closed.
-- **Migration 0064:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
+- **Migration 0066:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
   by job 9531b3d0); indexes `job_prs_job` and `job_prs_unsettled`.
-- **Client 0.48.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
+- **Client 0.50.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
   `SettlePrInput`, `ReopenInput`.
 - **D1 reads per day.** The safety net: 3 listeners x 144 passes, each at most the lane's 50 newest unsettled PRs
   and their jobs, through `job_prs_unsettled` (at most 71,280 rows a day). Reopen and settle: a few a day (`docs/d1-reads.md`).
+
+## Contract v3.99: one project's ended jobs
+
+- **GET /jobs/closed** takes two more optional params; without them it answers as before:
+
+  | Param | Meaning |
+  |---|---|
+  | group | Only the jobs of one group of the lane: a project id; a repo (`owner/name`), meaning its jobs outside a project; or `none`, the jobs with neither. At most 200 characters. A group without jobs gives an empty page |
+  | failed | `1` adds the group's `failed` and `dead` jobs. Without `group` it is 422 `bad_body` |
+
+  Order, paging, `since` and `cancelled` work as in v3.95. A job's `state` is `done`, `cancelled`, `failed` or `dead`.
+- **`jobs.closed_at`** (migration 0065) is also set when a job goes `dead`, by a failed completion or an expired lease on
+  its last attempt, and a retry clears it. Older `dead` and `failed` jobs take their latest `job.failed` or
+  `job.lease_expired` event's time; a job without one keeps null.
+- **Client 0.49.0:** `group` and `failed` on `ClosedJobFilter`, the wider `state` on `ClosedJob`.
+- **D1 reads per day.** About 60 timeline opens, usually one page of at most 201 rows through the index
+  `jobs_group_closed`: about 12,000. Never polled.

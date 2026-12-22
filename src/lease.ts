@@ -23,9 +23,10 @@ export async function expireLeases(db: D1Database, nowMs: number): Promise<boole
     db.prepare(
       `UPDATE jobs SET attempts = attempts + CASE WHEN ${OWNER_WAIT} THEN 0 ELSE 1 END,
          state = CASE WHEN ${OWNER_WAIT} THEN 'approved' WHEN attempts + 1 >= ? THEN 'dead' WHEN state = 'building' THEN 'approved' WHEN state = 'qualifying' THEN 'qualifying' ELSE 'ready' END,
+         closed_at = CASE WHEN NOT ${OWNER_WAIT} AND attempts + 1 >= ? THEN ? ELSE closed_at END,
          lease_expires_at = NULL, claimed_by = NULL, updated_at = ?, wtoken = ?
        WHERE ${EXPIRED}`,
-    ).bind(MAX_ATTEMPTS, now, token, now),
+    ).bind(MAX_ATTEMPTS, MAX_ATTEMPTS, now, now, token, now),
     eventFor(db, "jobs", token, { at: now, actor: "hub", type: "job.lease_expired" }, JOB_DATA),
     ...closeQuestions(db, token, { at: now, actor: "hub", type: "question.closed" }),
   ]);
