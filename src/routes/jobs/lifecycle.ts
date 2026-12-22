@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { activity, auditRow, BUILD_SET, badState, CLOSED_ANSWER, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, transition } from "./shared";
+import { activity, auditRow, BUILD_SET, badState, CLOSED_ANSWER, conciergeLog, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -99,6 +99,7 @@ export async function cancel(c: Ctx): Promise<Response> {
     db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE answer IS NULL AND job_id = ? AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")
       .bind(CLOSED_ANSWER, m.at, m.actor, qtoken, id, token, id),
     eventFor(db, "questions", qtoken, { ...m, type: "question.closed" }, "json_object('job_id', job_id)"),
+    ...conciergeLog(db, c, "jobs", token),
   ]);
   // upd is empty when the job was already terminal (or lost a race): nothing changed, answer with it as it is.
   return json(await oneJob(db, id));
@@ -116,6 +117,7 @@ export async function retry(c: Ctx): Promise<Response> {
   const [upd] = await db.batch([
     ...resetJob(db, id, token, meta(c, "job.retried"), "0", RETRYABLE),
     auditRow(db, c, `retried by ${c.caller.actor}${note ? `: ${note}` : ""}`, "jobs", token),
+    ...conciergeLog(db, c, "jobs", token),
   ]);
   if (upd.results.length === 0) throw badState("only a dead or failed job can be retried");
   return json(await oneJob(db, id));

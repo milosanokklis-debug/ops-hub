@@ -1,10 +1,10 @@
-/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent); v3.80 an optional via "concierge" on an owner message. */
+/** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent); v3.80 an optional via "concierge" on an owner message; v3.92 the concierge console, messaged by a verified owner only. */
 import { iso } from "../time";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { LANES, onlyKeys, reqStr } from "../validate";
+import { CONSOLE_KEYS, onlyKeys, reqStr } from "../validate";
 import {
-  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleRow, consoleStmt, consoleView, held, LAST_SEQ, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, seqParam,
+  ARCHIVE_FROM, archiveMessages, CONSUME_ALL, consoleRow, consoleStmt, consoleView, held, LAST_SEQ, listArchives, loadConsole, MAX_TERMINALS, MSG_COLS, openTerminals, ownerMessage, seqParam,
   shapeMessage, systemMessage, terminalParam, view, type ConsoleRow, type MessageRow,
 } from "./console-shared";
 
@@ -45,24 +45,15 @@ async function listMessages(c: Ctx): Promise<Response> {
 
 async function postMessage(c: Ctx): Promise<Response> {
   const terminal = queryTerminal(c);
+  const lane = c.params[0];
+  if (lane === "concierge" && !c.caller.ownerVerified) throw new HttpError(403, "not_owner", "only the verified owner messages the Concierge");
   const b = jsonBody(c);
   onlyKeys(b, ["text", "via"]);
   const text = reqStr(b.text, "text", 20_000);
   if (b.via !== undefined && b.via !== "concierge") throw bad("via must be \"concierge\"");
-  const body = b.via === undefined ? { text } : { text, via: b.via };
-  const lane = c.params[0];
-  const db = c.env.DB;
-  const at = iso(c.now);
-  // Only into an open terminal: the insert and the wake both check the row.
-  const [ins] = await db.batch([
-    db.prepare(
-      `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
-       SELECT ?1, ?2, 'owner', 'text', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
-       RETURNING ${MSG_COLS}`,
-    ).bind(lane, terminal, JSON.stringify(body), at),
-    db.prepare("UPDATE consoles SET owner_waiting_at = COALESCE(owner_waiting_at, ?), updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL")
-      .bind(at, at, lane, terminal),
-  ]);
+  // A concierge message names its owner, so every action of its turn can be logged under them.
+  const body = { text, ...(b.via === undefined ? {} : { via: b.via }), ...(lane === "concierge" ? { owner: c.caller.actor.slice("person:".length) } : {}) };
+  const [ins] = await c.env.DB.batch(ownerMessage(c.env.DB, lane, terminal, body, iso(c.now)));
   const m = (ins.results as MessageRow[])[0];
   if (!m) throw notFound(`no open terminal ${terminal}`);
   return json(shapeMessage(m), 201);
@@ -195,7 +186,7 @@ async function closeTerminal(c: Ctx): Promise<Response> {
   return json(await terminalsView(c));
 }
 
-const LANE = `(${LANES.join("|")})`;
+const LANE = `(${CONSOLE_KEYS.join("|")})`;
 export const consoleRoutes: Route[] = [
   { method: "GET", pattern: new RegExp(`^/consoles/${LANE}$`), bases: ["person"], handler: getConsole },
   { method: "GET", pattern: new RegExp(`^/consoles/${LANE}/messages$`), bases: ["person"], handler: listMessages },

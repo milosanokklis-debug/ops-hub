@@ -3,6 +3,7 @@ import { adminRoutes } from "./admin";
 import { auditorRoutes } from "./auditors";
 import { changeRoutes } from "./changes";
 import { commandRoutes } from "./commands";
+import { conciergeRoutes } from "./concierge";
 import { connectionRoutes } from "./connections";
 import { consoleRoutes } from "./console";
 import { consoleJobRoutes } from "./console-jobs";
@@ -28,6 +29,6 @@ import { usageWindowRoutes } from "./usage-windows";
 
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
-  ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...connectionRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes,
+  ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...connectionRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes, ...conciergeRoutes,
   ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...pcAgentRoutes,
 ];

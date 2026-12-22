@@ -4,7 +4,7 @@
  */
 import { parseServiceAccount, sendData, type PushTarget } from "./fcm";
 import { LINK_TTL_SEC, signLink, type LinkAction } from "./links";
-import type { Lane } from "./auth";
+import type { ConsoleKey, Lane } from "./auth";
 import { iso } from "./time";
 
 export type Kind = "summary" | "progress" | "checkin" | "warning" | "proposal" | "offline" | "dead" | "console" | "helpmee";
@@ -23,12 +23,14 @@ const STALE_MS = 24 * 3_600_000;
 
 /**
  * v3.88 per-lane content of a push: FCM is a third party, so a work-lane push carries a title and no text. A link is a
- * website path the tap opens.
+ * website path the tap opens. The Concierge speaks for every lane, work included, so its push carries no text either.
  */
-const LANE_TITLE: Record<Lane, string> = { personal: "Personal", hub: "Hub", work: "Work" };
-const excerpt = (lane: Lane, md: string) =>
-  lane === "work" ? "" : md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*[#>]+\s*/gm, "").replace(/[*`~]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
-export const consoleNotice = (lane: Lane, text: string) => ({ title: `${LANE_TITLE[lane]} console replied`, body: excerpt(lane, text), link: "/ops/voice" });
+const LANE_TITLE: Record<ConsoleKey, string> = { personal: "Personal", hub: "Hub", work: "Work", concierge: "Concierge" };
+const excerpt = (lane: ConsoleKey, md: string) =>
+  lane === "work" || lane === "concierge" ? "" : md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*[#>]+\s*/gm, "").replace(/[*`~]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
+export const consoleNotice = (lane: ConsoleKey, text: string) => lane === "concierge"
+  ? { title: "Concierge replied", body: excerpt(lane, text), link: "/ops/work-mode/concierge" }
+  : { title: `${LANE_TITLE[lane]} console replied`, body: excerpt(lane, text), link: "/ops/voice" };
 const IMAGE_TAIL = /(\s*\[image:[^\]]*\])+\s*$/;
 export const helpmeeNotice = (lane: Lane, jobId: string, reason: string) =>
   ({ title: `${LANE_TITLE[lane]} job needs you`, body: excerpt(lane, reason.replace(IMAGE_TAIL, "")), link: `/ops/jobs/${encodeURIComponent(jobId)}` });

@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
 import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
-import { consoleCall, consoleTurn } from "./console-helpers";
+import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
 interface Entry { name: string; runs_per_day: number; max_rows_read: number; note: string; allow_scan?: string[]; one_off_max_rows_read?: number; one_off_max_rounds?: number }
@@ -125,6 +125,17 @@ async function requestFor(name: string): Promise<Request> {
   if (path === "/d/v1/console/connections") {
     const token = await consoleTurn(work);
     const req = await deviceReq(work, method, path.slice(5));
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
+  if (name.endsWith("(hub lane, with the concierge)")) return deviceReq(hub, method, path.slice(5));
+  if (path.startsWith("/d/v1/concierge/")) {
+    await resetConsoles();
+    await personCall("POST", "/consoles/concierge/messages", { text: "go" });
+    const claim = await consoleCall(hub, "POST", "/console/claim", { console: "concierge" });
+    if (claim.status !== 200) throw new Error(`concierge claim: ${claim.status}`);
+    const { token } = (await claim.json()) as { token: string };
+    const req = await deviceReq(hub, method, path.slice(5), method === "POST" ? { text: "status?" } : undefined);
     req.headers.set("X-Console-Token", token);
     return req;
   }
