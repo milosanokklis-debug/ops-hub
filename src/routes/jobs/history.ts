@@ -3,7 +3,8 @@ import type { Ctx } from "../../router";
 import { onlyKeys, repoName } from "../../validate";
 import { estimateOf } from "./shared";
 
-const ev = (types: string) => `FROM events e WHERE e.subject_id = j.id AND e.type IN (${types})`;
+// INDEXED BY: D1 otherwise picks events_type_at and walks every event of the type.
+const ev = (types: string) => `FROM events e INDEXED BY events_subject_type WHERE e.subject_id = j.id AND e.type IN (${types})`;
 
 /**
  * GET /jobs/history (v3.32): the lane's done jobs, newest first, with what the Qualifier sizes a new job against.
@@ -19,14 +20,14 @@ export async function history(c: Ctx): Promise<Response> {
   const { results } = await c.env.DB.prepare(
     `SELECT j.id, j.repo, j.title, j.agent, j.tier, j.mode,
        (SELECT MAX(p.of) FROM job_progress p WHERE p.job_id = j.id) AS steps,
-       ROUND(r.ms / 60000.0, 1) AS builder_minutes,
+       (SELECT ROUND(SUM(r.duration_ms) / 60000.0, 1) FROM agent_runs r INDEXED BY agent_runs_job
+         WHERE r.job_id = j.id AND r.role = 'builder') AS builder_minutes,
        ROUND((julianday((SELECT MAX(e.at) ${ev("'job.done'")}))
          - julianday((SELECT MIN(e.at) ${ev("'job.claimed'")} AND json_extract(e.data, '$.state') IN ('building', 'claimed')))) * 1440, 1) AS wall_minutes,
        (SELECT COUNT(*) ${ev("'job.rejected'")}) AS rejects,
        (SELECT COUNT(*) ${ev("'job.failed', 'job.lease_expired'")}) AS retries,
        j.estimate, j.project_role
      FROM jobs j
-     LEFT JOIN (SELECT job_id, SUM(duration_ms) AS ms FROM agent_runs WHERE role = 'builder' AND job_id IS NOT NULL GROUP BY job_id) r ON r.job_id = j.id
      WHERE (?1 IS NULL OR j.lane = ?1) AND j.state = 'done' AND (?2 IS NULL OR j.repo = ?2)
      ORDER BY j.updated_at DESC, j.id DESC LIMIT ?3`,
   ).bind(c.caller.lane, repo, limit).all<{ estimate: unknown }>();
