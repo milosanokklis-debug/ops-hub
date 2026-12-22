@@ -71,8 +71,8 @@
     {
       "name": "loop:usage",
       "runs_per_day": 96,
-      "max_rows_read": 3765,
-      "note": "rollup every 15 minutes (measured at minute 0, with the hourly prune)"
+      "max_rows_read": 3200,
+      "note": "rollup every 15 minutes (measured at minute 0, with the hourly prune) d0227580: bound 3765 -> 3200 (measured 2008, 1.6 times) to make room for the history and run post entries."
     },
     {
       "name": "loop:heartbeats",
@@ -158,8 +158,8 @@
     {
       "name": "GET /d/v1/jobs?open=1",
       "runs_per_day": 864,
-      "max_rows_read": 462,
-      "note": "3 listeners, full list at least every 300 s (more often only after a change) v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "max_rows_read": 400,
+      "note": "3 listeners, full list at least every 300 s (more often only after a change) v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. d0227580: bound 462 -> 400 (measured 308, 1.3 times) to make room for the history and run post entries.",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -490,6 +490,19 @@
       "runs_per_day": 20,
       "max_rows_read": 40,
       "note": "v3.92: about 20 relays a day: the live-turn check, then the owner message, the wake and the concierge.action event."
+    },
+    {
+      "name": "GET /d/v1/jobs/history",
+      "runs_per_day": 80,
+      "max_rows_read": 1050,
+      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type.",
+      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+    },
+    {
+      "name": "POST /d/v1/runs",
+      "runs_per_day": 750,
+      "max_rows_read": 26,
+      "note": "d0227580: a run start or end post, about 750 a day: auth, the job by primary key, the upsert and the read-back through UNIQUE(device_id, run_key) (measured 17)."
     }
   ]
 }
