@@ -98,6 +98,15 @@ describe("closed_at on every write that closes a job", () => {
     expect(at).toBe(await eventAt(id, "job.done"));
   });
 
+  it("a cancelled job whose PR merges later is done, closed at the merge", async () => {
+    const { id } = await building();
+    const url = `https://github.com/o/closed/pull/${crypto.randomUUID()}`;
+    expect((await personCall("POST", `/jobs/${id}/cancel`, {})).status).toBe(200);
+    await env.DB.prepare("UPDATE jobs SET pr_url = ?, closed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(url, id).run();
+    await merged(url);
+    expect(await closedAt(id)).toBe(await eventAt(id, "job.done"));
+  });
+
   it("starting a project sets it on the plan job", async () => {
     const p = await newProject();
     await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] });
