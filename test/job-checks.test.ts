@@ -64,7 +64,7 @@ beforeEach(async () => {
 
 describe("POST /checks/claim", () => {
   it("takes retests, then new jobs, then the backlog, oldest first, one at a time per lane", async () => {
-    for (const [id, trigger, age] of [["old", "backlog", 50], ["new-2", "done", 10], ["new-1", "done", 20], ["retest", "fix_done", 1]] as const) {
+    for (const [id, trigger, age] of [["old", "backlog", 50_000], ["new-2", "done", 10_000], ["new-1", "done", 20_000], ["retest", "fix_done", 1_000]] as const) {
       await job(id);
       await waiting(id, trigger, age);
     }
