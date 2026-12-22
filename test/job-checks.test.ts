@@ -337,6 +337,9 @@ describe("owner to-dos", () => {
     const got = await checkOf("j");
     expect(got).toMatchObject({ checked: false, current: { state: "settled", outcome: "cannot_verify" } });
     expect(got.current.reason).toContain("Add the secret");
+    await env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, queued_at) VALUES ('later', 'j', 'hub', 2, 'fix_done', ?)").bind(ago(1)).run();
+    const later = await send((await claim())!, "result", VALID);
+    expect([later.status, later.body.detail]).toEqual([422, expect.stringContaining("dismissed")]);
   });
 });
 
