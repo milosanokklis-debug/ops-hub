@@ -84,6 +84,21 @@ describe("v3.43 hot queries never scan a table", () => {
     }
   });
 
+  it("GET /jobs/closed?group= seeks jobs_group_closed in order, first page and next", async () => {
+    await env.DB.batch([1, 2].map((i) => env.DB.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, closed_at)
+       VALUES (?1, 'work', 'o/grouped', '.', 't', 'p', ?1, 'dead', ?2, ?2, 'v3', ?2)`).bind(`qp-group-${i}`, `2026-05-0${i}T00:00:00.000Z`)));
+    const { next_cursor } = (await (await personCall("GET", "/jobs/closed?lane=work&group=o/grouped&failed=1&limit=1")).json()) as { next_cursor: string };
+    expect(next_cursor).toBeTruthy();
+    for (const q of ["", "&failed=1", `&failed=1&cursor=${next_cursor}`, "&failed=1&cancelled=1"]) {
+      const run = async () => expect((await personCall("GET", `/jobs/closed?lane=work&group=o/grouped&limit=1${q}`)).status).toBe(200);
+      const sql = (await statements(run)).find((s) => /FROM jobs WHERE/.test(s))!;
+      const lines = (await plan(sql)).join("\n");
+      expect(lines, sql).toMatch(/SEARCH jobs USING INDEX jobs_group_closed \(lane=\? AND <expr>=\? AND <expr>/);
+      expect(lines, sql).not.toMatch(/TEMP B-TREE/);
+    }
+  });
+
   it("GET /console/pending, console claim and renew (liveTurn and the remainder subselects)", async () => {
     const d = await makeDevice("work");
     await expectNoScans("GET /console/pending", async () => expect((await deviceCall(d, "GET", "/console/pending")).status).toBe(200), [/FROM consoles/]);

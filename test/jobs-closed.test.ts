@@ -84,6 +84,45 @@ describe("GET /jobs/closed", () => {
     expect((await deviceCall(w, "GET", "/jobs/closed?lane=personal")).status).toBe(403);
   });
 
+  describe("group: one project's, or one repo's, jobs", () => {
+    beforeAll(async () => {
+      const p = { lane: "hub", project_id: "gp1" };
+      await job("g-a", T(1), p);
+      await job("g-b", T(2), { ...p, state: "failed", note: "broke" });
+      await job("g-c", T(2), { ...p, state: "dead", repo: "" });
+      await job("g-d", T(4), { ...p, state: "failed", note: "cancelled: no" });
+      await job("g-e", null, { ...p, state: "dead" });
+      await job("g-f", null, { ...p, state: "building" });
+      await job("g-repo", T(3), { lane: "hub" });
+      await job("g-repo-dead", T(4), { lane: "hub", state: "dead" });
+      await job("g-none", T(3), { lane: "hub", repo: "" });
+      await job("g-other-project", T(3), { lane: "hub", project_id: "gp2" });
+      await job("g-other-lane", T(3), { lane: "work", project_id: "gp1" });
+    });
+
+    it("failed=1 lists the group's done, failed and dead jobs once each across pages, newest first, undated last", async () => {
+      for (const limit of [1, 2, 3, 200]) expect(await pages(`lane=hub&group=gp1&failed=1&limit=${limit}`), `limit ${limit}`).toEqual(["g-c", "g-b", "g-a", "g-e"]);
+      expect((await read("lane=hub&group=gp1&failed=1")).jobs.map((j) => [j.state, j.closed_at])).toEqual([["dead", T(2)], ["failed", T(2)], ["done", T(1)], ["dead", null]]);
+    });
+
+    it("without failed=1 it lists done jobs; cancelled=1 and since work as for a whole lane", async () => {
+      expect(await pages("lane=hub&group=gp1")).toEqual(["g-a"]);
+      expect(await pages("lane=hub&group=gp1&cancelled=1")).toEqual(["g-d", "g-a"]);
+      expect(await pages(`lane=hub&group=gp1&cancelled=1&failed=1&since=${T(2)}&limit=1`)).toEqual(["g-d", "g-c", "g-b"]);
+    });
+
+    it("a repo means its jobs outside a project, none means jobs with neither", async () => {
+      expect(await pages("lane=hub&group=o/closed&failed=1")).toEqual(["g-repo-dead", "g-repo"]);
+      expect(await pages("lane=hub&group=none&failed=1")).toEqual(["g-none"]);
+      expect(await pages("lane=hub&group=nobody&failed=1")).toEqual([]);
+    });
+
+    it("refuses failed without group, and bad values", async () => {
+      for (const q of ["failed=1", "group=gp1&failed=0", "group=", `group=${"g".repeat(201)}`])
+        expect((await personCall("GET", `/jobs/closed?lane=hub&${q}`)).status, q).toBe(422);
+    });
+  });
+
   it("refuses a missing lane, unknown params and bad values", async () => {
     for (const q of ["", "?lane=nope", "?lane=personal&state=done", "?lane=personal&limit=0", "?lane=personal&limit=201", "?lane=personal&cancelled=0", "?lane=personal&since=yesterday", "?lane=personal&cursor=!!!"])
       expect((await personCall("GET", `/jobs/closed${q}`)).status, q).toBe(422);
