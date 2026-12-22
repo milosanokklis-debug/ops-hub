@@ -10,6 +10,8 @@ import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbid
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
 
+const OWNER_ONLY_PREFIXES = ["ART DIRECTION (", "HELPMEE (art direction"];
+
 export async function ask(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["text", "audience"]);
@@ -78,8 +80,8 @@ export async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT q.job_id, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
-    .bind(qid).first<{ job_id: string; audience: string; answered: number; lane: string; flow: string; state: string; drive: string }>();
+  const q = await db.prepare("SELECT q.job_id, q.text, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<{ job_id: string; text: string; audience: string; answered: number; lane: string; flow: string; state: string; drive: string }>();
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
@@ -93,6 +95,7 @@ export async function answer(c: Ctx): Promise<Response> {
     if (q.flow !== "v3") throw notFound();
     if (q.lane !== c.caller.lane) throw wrongLane();
     if (q.audience !== "steven") {
+      if (!q.answered && OWNER_ONLY_PREFIXES.some((p) => q.text.startsWith(p))) throw forbidden("only the owner answers an art-direction question");
       const perm = c.caller.lane ? lanePermission(await loadSettings(db), c.caller.lane, "answer_owner") : null;
       if (perm?.on) audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
       else if (q.state === "needs_answers" || q.answered) audit = `answered qualifier question ${qid} as ${c.caller.actor} (BigBossSteven, v3.17)`;
