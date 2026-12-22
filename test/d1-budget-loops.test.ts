@@ -117,7 +117,7 @@ async function seedApprovedBacklog(): Promise<void> {
 
 /** v3.96: the Taskmaster's claim at its worst: 200 waiting checks after 24 runs today. */
 async function seedChecks(): Promise<void> {
-  const at = new Date(NOW - 1000).toISOString();
+  const at = new Date(NOW).toISOString();
   await env.DB.batch(Array.from({ length: 224 }, (_, i) => [
     env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
       VALUES (?1, 'work', 'o/repo1', '.', 'Check', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff')`).bind(`check-${i}`, at),

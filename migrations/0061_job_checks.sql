@@ -24,6 +24,8 @@ CREATE TABLE job_checks (
 CREATE UNIQUE INDEX job_checks_open ON job_checks (job_id) WHERE state != 'settled';
 CREATE UNIQUE INDEX job_checks_round ON job_checks (job_id, round);
 CREATE INDEX job_checks_lane_state ON job_checks (lane, state, queued_at);
+-- The claim: per trigger, the check that has been ready longest.
+CREATE INDEX job_checks_ready ON job_checks (lane, trigger, COALESCE(not_before, queued_at), job_closed_at) WHERE state = 'waiting';
 CREATE INDEX job_checks_lane_claimed ON job_checks (lane, claimed_at);
 
 -- created 1: the check filed the job (it gets no check of its own); 0: it linked a job that was already open.

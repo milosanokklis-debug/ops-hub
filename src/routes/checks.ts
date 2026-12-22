@@ -8,7 +8,7 @@ import { jobInsert } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { loadSettings } from "../settings";
 import { iso } from "../time";
-import { badBody, bool, LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr, str } from "../validate";
+import { badBody, bool, LANES, oneOf, onlyKeys, PR_URL, relatedRepos, repoName, reqStr, str } from "../validate";
 import { proofBody } from "./auditors";
 import { badState, forbidden, jobHead, oneJob } from "./jobs/shared";
 import { dataBlock } from "./kit-faults";
@@ -65,6 +65,22 @@ async function held(c: Ctx, token: unknown): Promise<CheckRow & { hash: string }
 
 const lost = () => badState("this check ended at the same time");
 
+/** SQL: the runs of lane ?1 since ?2. */
+const RUNS_TODAY = "(SELECT COALESCE(SUM(u.tries), 0) FROM job_checks u WHERE u.lane = ?1 AND u.claimed_at >= ?2)";
+
+/** The check to run next: retests, then new jobs, then the backlog, and per trigger the one ready longest. One index seek each. */
+async function nextCheck(db: D1Database, lane: Lane, queuedBefore: string, at: string) {
+  for (const trigger of ["fix_done", "todo_ticked", "done", "backlog"]) {
+    const next = await db.prepare(
+      `SELECT c.id, c.job_id, j.closed_at FROM job_checks c INDEXED BY job_checks_ready CROSS JOIN jobs j ON j.id = c.job_id
+       WHERE c.state = 'waiting' AND c.lane = ? AND c.trigger = ? AND COALESCE(c.not_before, c.queued_at) <= ? AND c.queued_at <= ? AND j.state = 'done'
+       ORDER BY COALESCE(c.not_before, c.queued_at), c.job_closed_at LIMIT 1`,
+    ).bind(lane, trigger, at, queuedBefore).first<{ id: string; job_id: string; closed_at: string | null }>();
+    if (next) return next;
+  }
+  return null;
+}
+
 async function claim(c: Ctx): Promise<Response> {
   const { deviceId, lane } = agentDevice(c.caller, "claims a check");
   const b = jsonBody(c);
@@ -72,21 +88,20 @@ async function claim(c: Ctx): Promise<Response> {
   const idle = bool(b.idle, "idle");
   const db = c.env.DB;
   const at = iso(c.now);
+  const dayStart = `${at.slice(0, 10)}T00:00:00.000Z`;
   const none = new Response(null, { status: 204 });
-  const next = await db.prepare(
-    `SELECT c.id, c.job_id, j.closed_at FROM job_checks c JOIN jobs j ON j.id = c.job_id
-     WHERE c.lane = ?1 AND c.state = 'waiting' AND c.queued_at <= ?2 AND j.state = 'done' AND (c.not_before IS NULL OR c.not_before <= ?3)
-     ORDER BY CASE c.trigger WHEN 'backlog' THEN 2 WHEN 'done' THEN 1 ELSE 0 END, c.queued_at, c.job_closed_at LIMIT 1`,
-  ).bind(lane, idle ? at : iso(c.now - BUSY_WAIT_MS), at).first<{ id: string; job_id: string; closed_at: string | null }>();
-  if (!next) return none;
   const { taskmaster_daily: daily } = await loadSettings(db);
+  // shortcut: a retry counts its earlier tries as runs of today, count runs in agent_runs when the daily limit gets tight.
+  const { used } = (await db.prepare(`SELECT ${RUNS_TODAY} AS used`).bind(lane, dayStart).first<{ used: number }>())!;
+  if (used >= daily) return none;
+  const next = await nextCheck(db, lane, idle ? at : iso(c.now - BUSY_WAIT_MS), at);
+  if (!next) return none;
   const token = newTurnToken();
   const took = await db.prepare(
-    `UPDATE job_checks SET state = 'checking', tries = tries + 1, token_hash = ?1, device_id = ?2, claimed_at = ?3, lease_expires_at = ?4, not_before = NULL,
-       reason = NULL, job_closed_at = ?9
-     WHERE id = ?5 AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM job_checks r WHERE r.lane = ?6 AND r.state = 'checking')
-       AND (SELECT COALESCE(SUM(u.tries), 0) FROM job_checks u WHERE u.lane = ?6 AND u.claimed_at >= ?7) < ?8`,
-  ).bind(await hashTurnToken(token), deviceId, at, iso(c.now + LEASE_MS), next.id, lane, `${at.slice(0, 10)}T00:00:00.000Z`, daily, next.closed_at).run();
+    `UPDATE job_checks SET state = 'checking', tries = tries + 1, token_hash = ?3, device_id = ?4, claimed_at = ?5, lease_expires_at = ?6, not_before = NULL,
+       reason = NULL, job_closed_at = ?7
+     WHERE id = ?8 AND state = 'waiting' AND NOT EXISTS (SELECT 1 FROM job_checks r WHERE r.lane = ?1 AND r.state = 'checking') AND ${RUNS_TODAY} < ?9`,
+  ).bind(lane, dayStart, await hashTurnToken(token), deviceId, at, iso(c.now + LEASE_MS), next.closed_at, next.id, daily).run();
   if (took.meta.changes === 0) return none;
   // This run covers every fix that has ended and every to-do ticked so far, so they queue no further check.
   await db.batch([
@@ -141,8 +156,9 @@ function versionsBody(v: unknown): Record<string, string> {
   }));
 }
 
-const jobPrs = (job: JobRow): string[] => [...new Set([...(job.pr_urls ? JSON.parse(job.pr_urls) as string[] : []), ...(job.pr_url ? [job.pr_url] : [])])];
-const githubRepo = (url: string) => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url)?.[1].toLowerCase();
+/** The job's pull requests; a free-text pr_url (a commit, a note) is none, as in recordPrs. */
+const jobPrs = (job: JobRow): string[] => [...new Set([...(job.pr_urls ? JSON.parse(job.pr_urls) as string[] : []), job.pr_url ?? ""])].filter((u) => PR_URL.test(u));
+const prRepo = (url: string) => url.slice("https://github.com/".length, url.indexOf("/pull/")).toLowerCase();
 
 /** Why the evidence of this run does not prove the job works; null when it does. */
 function weakEvidence(items: Item[], versions: Record<string, string>, cleanedUp: boolean, job: JobRow, prs: string[]): string | null {
@@ -152,7 +168,7 @@ function weakEvidence(items: Item[], versions: Record<string, string>, cleanedUp
   if (bare) return `item "${bare.title}" has no evidence that it passed`;
   if (!items.some((i) => i.kind === "e2e")) return "no item is an end-to-end test";
   if (!cleanedUp) return "test data was left behind";
-  const repos = new Set(prs.map(githubRepo).filter((r) => r !== undefined));
+  const repos = new Set(prs.map(prRepo));
   if (repos.size === 0 && job.repo) repos.add(job.repo.toLowerCase());
   const untested = [...repos].find((r) => !versions[r]);
   return untested ? `no tested version of ${untested}` : null;
@@ -298,10 +314,14 @@ async function postTodo(c: Ctx): Promise<Response> {
   const blocks = reqStr(b.blocks, "blocks", 1000);
   const fixed = await db.prepare("SELECT job_id FROM check_fixes WHERE fix_job_id = ? AND created = 1 LIMIT 1").bind(c.params[0]).first<{ job_id: string }>();
   const jobId = fixed?.job_id ?? c.params[0];
-  const ins = await db.prepare(
-    `INSERT INTO owner_todos (id, lane, job_id, fingerprint, title, steps, blocks, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-  ).bind(crypto.randomUUID(), lane, jobId, fingerprint, title, steps, blocks, c.caller.actor, iso(c.now)).run();
-  return json(await readTodo(db, "t.job_id = ? AND t.fingerprint = ?", [jobId, fingerprint]), ins.meta.changes ? 201 : 200);
+  const id = crypto.randomUUID();
+  await db.prepare(
+    `INSERT INTO owner_todos AS t (id, lane, job_id, fingerprint, title, steps, blocks, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (job_id, fingerprint) DO UPDATE SET state = 'open', closed_by = NULL, closed_at = NULL, recheck_due = 0, title = excluded.title, steps = excluded.steps, blocks = excluded.blocks
+     WHERE t.state = 'done'`,
+  ).bind(id, lane, jobId, fingerprint, title, steps, blocks, c.caller.actor, iso(c.now)).run();
+  const todo = (await readTodo(db, "t.job_id = ? AND t.fingerprint = ?", [jobId, fingerprint]))!;
+  return json(todo, todo.id === id ? 201 : 200);
 }
 
 /** The owner's move of a to-do out of one of the states `from`. */

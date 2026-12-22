@@ -2698,13 +2698,13 @@ check filed. Setting `taskmaster_daily` (0..200, default 24) caps the runs per l
 
 | Route | Who | Rule |
 |---|---|---|
-| POST /checks/claim `{idle}` | device | 200 the check with its one-time `token`, or 204: none ready, one is running in the lane, or the day's runs are used. Order: retests, `done`, `backlog`; oldest first. `idle: false` gives only a check queued 6 hours ago or more. The lease is 90 minutes |
+| POST /checks/claim `{idle}` | device | 200 the check with its one-time `token`, or 204: none ready, one is running in the lane, or the day's runs are used. Order: `fix_done`, `todo_ticked`, `done`, `backlog`; per trigger the one ready longest. `idle: false` gives only a check queued 6 hours ago or more. The lease is 90 minutes |
 | POST /checks/:id/release `{token, reason, failed?}` | holder | The job is not ready to test: waiting again, not before 1 hour, no try or run counted. `failed: true`: the run ended without a result; the second time it settles as `cannot_verify` (an expired lease does the same) |
 | POST /checks/:id/result `{token, outcome, reason?, versions, items, cleaned_up}` | holder | Settles the check. 422 `refused_outcome` names what is missing |
 | POST /checks/:id/fix `{token, fingerprint, title, evidence, fix_wanted, repo, related_repos?, existing_job_id?}` | holder | 201 `{linked: false, job}`: a new `qualifying` job in the checked job's lane, with the texts as fenced data. 200 `{linked: true, job}`: the open job with the same fingerprint, or `existing_job_id`. At most 3 new jobs per check (409). After 2 rounds with fix jobs: 201 `{linked: false, todo}`, one owner to-do |
 | GET /checks `?lane=&state=` | both | `{checks}` with `job_title`, newest first, at most 100 per lane and state |
 | GET /jobs/:id/check | both | `{job_id, checked, current, history, fixes, todos}` |
-| POST /jobs/:id/owner-todos `{fingerprint, title, steps, blocks}` | device | 201, or 200 with the stored one for a known fingerprint. A fix job's to-do is stored on the job it fixes |
+| POST /jobs/:id/owner-todos `{fingerprint, title, steps, blocks}` | device | 201, or 200 with the stored one for a known fingerprint; one marked `done` opens again with the new text, a dismissed one stays dismissed. A fix job's to-do is stored on the job it fixes |
 | GET /owner-todos `?lane=&state=` | both | `{todos}` with `job_title`; state `open`, `done` or `dismissed` |
 | POST /owner-todos/:id/done | person | Queues a fresh check of the finished job. Also from `dismissed` |
 | POST /owner-todos/:id/dismiss | person | The job's last result becomes `cannot_verify` with that reason |
@@ -2723,4 +2723,4 @@ check filed. Setting `taskmaster_daily` (0..200, default 24) caps the runs per l
   check: the token guards against mistakes, not against a hostile process on that device.
 - **Client 0.47.0:** `claimCheck`, `releaseCheck`, `settleCheck`, `fixCheck`, `addOwnerTodo`, `listChecks`, `jobCheck`,
   `listOwnerTodos`, `completeOwnerTodo`, `dismissOwnerTodo`.
-- **D1 reads per day.** The loop about 6,300 and the claims about 30,000; see `docs/d1-reads.md`.
+- **D1 reads per day.** The loop about 6,300 and the claims about 37,000; see `docs/d1-reads.md`.
