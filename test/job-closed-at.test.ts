@@ -1,6 +1,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { processDeliveries } from "../src/github";
+import { expireLeases } from "../src/lease";
 import { deviceCall, makeDevice, personCall } from "./helpers";
 import { newProject, sec } from "./project-helpers";
 
@@ -60,7 +61,67 @@ describe("jobs.closed_at migration", () => {
   });
 });
 
+describe("jobs_group_closed migration", () => {
+  const db = env.MIG_DB;
+  const job = (id: string, state: string, note: string | null = null, closedAt: string | null = null) =>
+    db.prepare(
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, note, attempts, created_at, updated_at, flow, closed_at)
+       VALUES (?, 'work', 'o/r', '.', 't', 'p', ?, ?, ?, 0, '2026-11-24T10:00:00.000Z', '2026-11-30T10:00:00.000Z', 'v3', ?)`,
+    ).bind(id, `k-${id}`, state, note, closedAt);
+  const ev = (id: string, type: string, at: string) =>
+    db.prepare("INSERT INTO events (at, actor, type, subject_id) VALUES (?, 'x', ?, ?)").bind(at, type, id);
+
+  it("dates dead and failed jobs from their latest failure and leaves every other job as it was", async () => {
+    const own = env.TEST_MIGRATIONS.find((m) => m.name.endsWith("_job_group_closed.sql"));
+    expect(own?.name).toBeDefined();
+    await applyD1Migrations(db, env.TEST_MIGRATIONS.filter((m) => m.name < own!.name));
+    await db.batch([
+      job("gc-dead-expired", "dead"), ev("gc-dead-expired", "job.failed", "2026-11-24T11:00:00.000Z"), ev("gc-dead-expired", "job.lease_expired", "2026-11-24T12:00:00.000Z"),
+      job("gc-dead-failed", "dead"), ev("gc-dead-failed", "job.lease_expired", "2026-11-24T11:00:00.000Z"), ev("gc-dead-failed", "job.failed", "2026-11-25T12:00:00.000Z"),
+      job("gc-dead-noevent", "dead"),
+      job("gc-failed", "failed", "broke"), ev("gc-failed", "job.failed", "2026-11-26T12:00:00.000Z"),
+      job("gc-failed-nonote", "failed"), ev("gc-failed-nonote", "job.failed", "2026-11-26T13:00:00.000Z"),
+      job("gc-cancelled", "failed", "cancelled: no"), ev("gc-cancelled", "job.failed", "2026-11-26T12:00:00.000Z"),
+      job("gc-done", "done", null, "2026-11-27T12:00:00.000Z"), ev("gc-done", "job.failed", "2026-11-26T12:00:00.000Z"),
+      job("gc-open", "approved"), ev("gc-open", "job.failed", "2026-11-26T12:00:00.000Z"),
+    ]);
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
+    const { results } = await db.prepare("SELECT id, closed_at FROM jobs WHERE id LIKE 'gc-%' ORDER BY id").all();
+    expect(results).toEqual([
+      { id: "gc-cancelled", closed_at: null },
+      { id: "gc-dead-expired", closed_at: "2026-11-24T12:00:00.000Z" },
+      { id: "gc-dead-failed", closed_at: "2026-11-25T12:00:00.000Z" },
+      { id: "gc-dead-noevent", closed_at: null },
+      { id: "gc-done", closed_at: "2026-11-27T12:00:00.000Z" },
+      { id: "gc-failed", closed_at: "2026-11-26T12:00:00.000Z" },
+      { id: "gc-failed-nonote", closed_at: "2026-11-26T13:00:00.000Z" },
+      { id: "gc-open", closed_at: null },
+    ]);
+  });
+});
+
 describe("closed_at on every write that closes a job", () => {
+  const row = (id: string) => env.DB.prepare("SELECT state, closed_at FROM jobs WHERE id = ?").bind(id).first<{ state: string; closed_at: string | null }>();
+  const lastAttempt = (id: string) => env.DB.prepare("UPDATE jobs SET attempts = 2 WHERE id = ?").bind(id).run();
+
+  it("the last failed attempt sets it, and a retry clears it", async () => {
+    const { d, id } = await building();
+    await lastAttempt(id);
+    expect((await deviceCall(d, "POST", `/queue/${id}/complete`, { result: "failed" })).status).toBe(200);
+    expect(await row(id)).toEqual({ state: "dead", closed_at: await eventAt(id, "job.failed") });
+    expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200);
+    expect(await closedAt(id)).toBeNull();
+  });
+
+  it("a lease that expires on the last attempt sets it, on an earlier one not", async () => {
+    const [last, early] = [await building(), await building()];
+    await lastAttempt(last.id);
+    await env.DB.prepare("UPDATE jobs SET lease_expires_at = '2026-01-01T00:00:00.000Z' WHERE id IN (?, ?)").bind(last.id, early.id).run();
+    expect(await expireLeases(env.DB, Date.now())).toBe(true);
+    expect(await row(last.id)).toEqual({ state: "dead", closed_at: await eventAt(last.id, "job.lease_expired") });
+    expect(await row(early.id)).toEqual({ state: "approved", closed_at: null });
+  });
+
   it("complete sets it, and later flags and progress do not move it", async () => {
     const { d, id } = await building();
     expect((await deviceCall(d, "POST", `/queue/${id}/progress`, { text: "working" })).status).toBe(200);
