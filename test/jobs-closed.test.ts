@@ -46,7 +46,7 @@ beforeAll(async () => {
   await job("dead", null, { state: "dead" });
   await job("failed", null, { state: "failed", note: "broke" });
   await job("open", null, { state: "building" });
-  await job("w", T(4), { lane: "work" });
+  await job("w", T(4), { lane: "work", repo: "" });
 });
 
 describe("GET /jobs/closed", () => {
@@ -71,6 +71,10 @@ describe("GET /jobs/closed", () => {
       auditor: "seo", agent: "ops-builder", created_at: "2026-04-01T00:00:00.000Z", closed_at: T(5),
     });
     expect((await read("lane=personal&limit=2")).jobs[1]).toMatchObject({ related_repos: [], pr_urls: [], pr_url: null });
+  });
+
+  it("a job without a repo reads null, as in GET /jobs", async () => {
+    expect((await read("lane=work")).jobs[0]).toMatchObject({ id: "w", repo: null });
   });
 
   it("a device reads its own lane without naming it, and no other", async () => {
