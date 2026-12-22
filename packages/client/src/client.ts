@@ -72,7 +72,7 @@ function taskCalls(send: Send) {
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
     /** v3.95: a lane's done (and cancelled) jobs by completion date, newest first, undated last. 404 before v3.95. */
     closedJobs: (f?: ClosedJobFilter) => send<JobPage<ClosedJob>>("GET", withQuery("/jobs/closed", f as Query)),
-    /** v3.96: the Taskmaster's checks, newest first, at most 100 per lane and state. 404 before v3.96. */
+    /** v3.96: the Taskmaster's checks, at most 100 per lane and state: waiting ones longest waiting first, others newest first. 404 before v3.96. */
     listChecks: (f?: CheckFilter) => send<{ checks: (JobCheck & { job_title: string })[] }>("GET", withQuery("/checks", f as Query)),
     /** v3.96: whether the job is checked, its checks, fix jobs and owner to-dos. */
     jobCheck: (jobId: string) => send<JobCheckStatus>("GET", `/jobs/${seg(jobId)}/check`),

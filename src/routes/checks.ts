@@ -251,18 +251,18 @@ async function fix(c: Ctx): Promise<Response> {
   if (existing) {
     const open = await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND id != ? AND lane = ? AND state NOT IN ${ENDED}`).bind(existing, check.job_id, check.lane).first();
     if (!open) throw badBody("existing_job_id must be another open job of this lane");
-    return linkFix(c, check, existing, fingerprint);
   }
+  const at = iso(c.now);
+  const made = (await db.prepare("SELECT COUNT(DISTINCT CASE WHEN check_id != ?2 THEN check_id END) AS rounds, COUNT(CASE WHEN check_id = ?2 AND created = 1 THEN 1 END) AS here FROM check_fixes WHERE job_id = ?1")
+    .bind(check.job_id, check.id).first<{ rounds: number; here: number }>())!;
+  if (made.rounds >= MAX_FIX_ROUNDS) return json({ linked: false, todo: await stillBroken(db, check, `${title}: ${wanted}`, c.caller.actor, at) }, 201);
+  if (existing) return linkFix(c, check, existing, fingerprint);
   const same = await db.prepare(
     `SELECT f.fix_job_id AS id FROM check_fixes f JOIN jobs x ON x.id = f.fix_job_id
      WHERE f.fingerprint = ? AND x.lane = ? AND x.id != ? AND (f.check_id = ? OR x.state NOT IN ${ENDED}) LIMIT 1`,
   ).bind(fingerprint, check.lane, check.job_id, check.id).first<{ id: string }>();
   if (same) return linkFix(c, check, same.id, fingerprint);
 
-  const made = (await db.prepare("SELECT COUNT(DISTINCT CASE WHEN check_id != ?2 THEN check_id END) AS rounds, COUNT(CASE WHEN check_id = ?2 THEN 1 END) AS here FROM check_fixes WHERE job_id = ?1 AND created = 1")
-    .bind(check.job_id, check.id).first<{ rounds: number; here: number }>())!;
-  const at = iso(c.now);
-  if (made.rounds >= MAX_FIX_ROUNDS) return json({ linked: false, todo: await stillBroken(db, check, `${title}: ${wanted}`, c.caller.actor, at) }, 201);
   if (made.here >= MAX_FIX_JOBS) throw badState(`a check files at most ${MAX_FIX_JOBS} fix jobs: put this problem in the reason of the result`);
 
   const original = (await db.prepare("SELECT title FROM jobs WHERE id = ?").bind(check.job_id).first<{ title: string }>())!;
@@ -353,24 +353,24 @@ async function dismiss(c: Ctx): Promise<Response> {
   return json(todo);
 }
 
-/** Newest first per lane and state, at most LIST_CAP each, so a list reads a bounded number of rows. */
-async function listBy<T>(c: Ctx, states: readonly string[], sql: string): Promise<T[]> {
+/** At most LIST_CAP per lane and state, so a list reads a bounded number of rows. */
+async function listBy<T>(c: Ctx, states: readonly string[], sql: (state: string) => string): Promise<T[]> {
   for (const k of c.url.searchParams.keys()) if (k !== "lane" && k !== "state") throw badBody(`unknown param ${k}`);
   const lane = readLane(c);
   const state = c.url.searchParams.get("state");
   const wanted = state === null ? states : [oneOf(state, "state", states)];
   const db = c.env.DB;
-  const pages = await db.batch((lane ? [lane] : LANES).flatMap((l) => wanted.map((s) => db.prepare(`${sql} LIMIT ${LIST_CAP}`).bind(l, s))));
+  const pages = await db.batch((lane ? [lane] : LANES).flatMap((l) => wanted.map((s) => db.prepare(`${sql(s)} LIMIT ${LIST_CAP}`).bind(l, s))));
   return pages.flatMap((p) => p.results as T[]);
 }
 
 const listChecks = async (c: Ctx) => json({
-  checks: (await listBy<CheckRow>(c, STATES,
-    `SELECT ${CHECK_COLS}, j.title AS job_title FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE c.lane = ? AND c.state = ? ORDER BY c.queued_at DESC`)).map(checkOf),
+  checks: (await listBy<CheckRow>(c, STATES, (state) =>
+    `SELECT ${CHECK_COLS}, j.title AS job_title FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE c.lane = ? AND c.state = ? ORDER BY c.queued_at ${state === "waiting" ? "ASC" : "DESC"}`)).map(checkOf),
 });
 
 const listTodos = async (c: Ctx) => json({
-  todos: await listBy(c, TODO_STATES,
+  todos: await listBy(c, TODO_STATES, () =>
     `SELECT ${TODO_COLS}, j.title AS job_title FROM owner_todos t JOIN jobs j ON j.id = t.job_id WHERE t.lane = ? AND t.state = ? ORDER BY t.created_at DESC`),
 });
 

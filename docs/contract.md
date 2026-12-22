@@ -2694,15 +2694,15 @@ A finished job gets a check: the Taskmaster tests it end to end and the hub stor
 is not settled. Its `trigger`: `done` (the job finished), `fix_done` (every fix job of its last check ended), `todo_ticked`
 (the owner did a step), `backlog` (once: at most 20 jobs per lane finished in the 7 days before migration 0061). No check:
 auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
-check filed. Setting `taskmaster_daily` (0..200, default 24) caps the runs per lane and UTC day; 0 turns them off.
+check filed. The waiting check of a job that is cancelled settles as `cannot_verify`. Setting `taskmaster_daily` (0..200, default 24) caps the runs per lane and UTC day; 0 turns them off.
 
 | Route | Who | Rule |
 |---|---|---|
 | POST /checks/claim `{idle}` | device | 200 the check with its one-time `token`, or 204: none ready, one is running in the lane, or the day's runs are used. Order: `fix_done`, `todo_ticked`, `done`, `backlog`; per trigger the one ready longest. `idle: false` gives only a check queued 6 hours ago or more. The lease is 90 minutes |
 | POST /checks/:id/release `{token, reason, failed?}` | holder | The job is not ready to test: waiting again, not before 1 hour, no try or run counted. `failed: true`: the run ended without a result; the second time it settles as `cannot_verify` (an expired lease does the same) |
 | POST /checks/:id/result `{token, outcome, reason?, versions, items, cleaned_up}` | holder | Settles the check. 422 `refused_outcome` names what is missing |
-| POST /checks/:id/fix `{token, fingerprint, title, evidence, fix_wanted, repo, related_repos?, existing_job_id?}` | holder | 201 `{linked: false, job}`: a new `qualifying` job in the checked job's lane, with the texts as fenced data. 200 `{linked: true, job}`: the open job with the same fingerprint, or `existing_job_id`. At most 3 new jobs per check (409). After 2 rounds with fix jobs: 201 `{linked: false, todo}`, one owner to-do |
-| GET /checks `?lane=&state=` | both | `{checks}` with `job_title`, newest first, at most 100 per lane and state |
+| POST /checks/:id/fix `{token, fingerprint, title, evidence, fix_wanted, repo, related_repos?, existing_job_id?}` | holder | 201 `{linked: false, job}`: a new `qualifying` job in the checked job's lane, with the texts as fenced data. 200 `{linked: true, job}`: the open job with the same fingerprint, or `existing_job_id`. At most 3 new jobs per check (409). Once 2 earlier checks of the job have fix jobs, new or linked, every further problem, also one with `existing_job_id`: 201 `{linked: false, todo}`, one owner to-do |
+| GET /checks `?lane=&state=` | both | `{checks}` with `job_title`, at most 100 per lane and state: `waiting` longest waiting first, the others newest first |
 | GET /jobs/:id/check | both | `{job_id, checked, current, history, fixes, todos}` |
 | POST /jobs/:id/owner-todos `{fingerprint, title, steps, blocks}` | device | 201, or 200 with the stored one for a known fingerprint; one marked `done` opens again with the new text, a dismissed one stays dismissed. A fix job's to-do is stored on the job it fixes |
 | GET /owner-todos `?lane=&state=` | both | `{todos}` with `job_title`; state `open`, `done` or `dismissed` |
@@ -2723,4 +2723,6 @@ check filed. Setting `taskmaster_daily` (0..200, default 24) caps the runs per l
   check: the token guards against mistakes, not against a hostile process on that device.
 - **Client 0.47.0:** `claimCheck`, `releaseCheck`, `settleCheck`, `fixCheck`, `addOwnerTodo`, `listChecks`, `jobCheck`,
   `listOwnerTodos`, `completeOwnerTodo`, `dismissOwnerTodo`.
-- **D1 reads per day.** The loop about 6,300 and the claims about 37,000; see `docs/d1-reads.md`.
+- **D1 reads per day.** The loop about 8,100, the claims about 37,000 and the other routes together about 10,300; each
+  route's runs and rows are in `docs/d1-reads.md`. `GET /checks` and `GET /owner-todos` read 2 rows per item, so at most
+  about 1,200 and 1,800 for a person without a filter: a page that polls one budgets it first.

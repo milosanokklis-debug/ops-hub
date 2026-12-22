@@ -175,8 +175,21 @@ To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open
 
 | Key | Runs/day | Rows/run | Plan |
 |---|---:|---:|---|
-| `loop:checks` | 288 | 22 (bound 33) | SEARCH jobs USING INDEX jobs_closed per lane; the due fixes and ticked to-dos on their partial indexes |
+| `loop:checks` | 288 | 28 (bound 42) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
 | `POST /d/v1/checks/claim` | 600 (3 listeners, every 10 minutes, again after a job that is not ready) | 61 (bound 92) | SEARCH job_checks USING INDEX job_checks_ready per trigger, job_checks_lane_claimed for today's runs; jobs by primary key |
+| `POST /d/v1/checks/{id}/release` | 168 (a job that is not ready) | 11 (bound 17) | the check and its job by primary key |
+| `POST /d/v1/checks/{id}/result` | 72 (24 runs in each of 3 lanes) | 14 (bound 21) | the check, its job, PRs, fix jobs and to-dos by key |
+| `POST /d/v1/checks/{id}/fix` | 40 | 44 (bound 66) | SEARCH check_fixes USING INDEX check_fixes_job and check_fixes_fingerprint; the job insert |
+| `GET /d/v1/checks` | 5 (`opsctl taskmaster list`, by hand) | 406 (bound 410) | SEARCH job_checks USING INDEX job_checks_lane_state per state; jobs by primary key; lists full |
+| `GET /v1/checks` | 1 (no page yet) | 1205 (bound 1210) | the same for 3 lanes |
+| `GET /v1/owner-todos` | 1 (no page yet) | 1800 (bound 1810) | SEARCH owner_todos USING INDEX owner_todos_lane_state per lane and state; lists full |
+| `GET /d/v1/jobs/check-0/check` | 10 (`opsctl taskmaster dry-run`, by hand) | 28 (bound 42) | checks, fixes and to-dos by job id |
+| `POST /d/v1/jobs/check-1/owner-todos` | 20 | 6 (bound 9) | by key |
+| `POST /v1/owner-todos/{id}/done` | 10 | 18 (bound 27) | by key, with the check it queues |
+| `POST /v1/owner-todos/{id}/dismiss` | 10 | 10 (bound 15) | by key |
+
+The three lists are capped at 100 per lane and state, so their bound is the most they can read. Part 2's website page
+must raise the runs of the lists it loads and make room for them: the projection is 3,548,634 of 3,550,000.
 
 The one-time backlog run reads about 440 rows on the seed.
 

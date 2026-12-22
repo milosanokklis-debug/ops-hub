@@ -10,6 +10,8 @@ const BACKLOG_PER_LANE = 20;
 const BACKLOG_MS = 7 * 86_400_000;
 /** The loop looks this far behind its cursor: a job's closed_at is set a moment before its row is committed. */
 const OVERLAP_MS = 10 * 60_000;
+/** Longer than a run's 90-minute lease: a check that was running when its job was cancelled is waiting again by then. */
+const CANCELLED_MS = 2 * 3_600_000;
 
 /** SQL on `jobs j`: a finished job that gets a check. */
 const CHECKABLE = `j.state = 'done' AND j.flow = 'v3' AND COALESCE(j.handoff, '') != '' AND j.auditor IS NULL AND j.project_role IS NOT 'plan'
@@ -72,6 +74,18 @@ export async function endRuns(db: D1Database, why: string, where: string, binds:
   return results;
 }
 
+/** Settles the waiting checks of the jobs cancelled since `since`: nothing would ever claim them. */
+async function settleCancelled(db: D1Database, since: string, nowMs: number): Promise<boolean> {
+  const settled = await db.batch(LANES.map((lane) => db.prepare(
+    `UPDATE job_checks SET state = 'settled', outcome = 'cannot_verify', reason = 'the job was cancelled', settled_at = ?
+     FROM (SELECT j.id FROM ${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND j.state = 'failed' AND j.note LIKE 'cancelled%') x
+     WHERE job_checks.job_id = x.id AND job_checks.state = 'waiting'`,
+  ).bind(iso(nowMs), lane, since)));
+  const lanes = LANES.filter((_, i) => settled[i].meta.changes > 0);
+  for (const lane of lanes) await backlogSummary(db, lane, nowMs);
+  return lanes.length > 0;
+}
+
 /** Every 5 minutes. True when it changed a check. */
 export async function checksLoop(db: D1Database, nowMs: number): Promise<boolean> {
   const at = iso(nowMs);
@@ -79,7 +93,9 @@ export async function checksLoop(db: D1Database, nowMs: number): Promise<boolean
   const { results: marks } = await db.prepare("SELECT key, value FROM kv WHERE key IN ('checks_from', 'checks_cursor')").all<{ key: string; value: string }>();
   const kv = Object.fromEntries(marks.map((m) => [m.key, m.value]));
   const from = kv.checks_from;
-  const since = kv.checks_cursor === undefined ? from : [from, iso(Date.parse(kv.checks_cursor) - OVERLAP_MS)].sort()[1];
+  const back = (ms: number) => kv.checks_cursor === undefined ? from : [from, iso(Date.parse(kv.checks_cursor) - ms)].sort()[1];
+  const since = back(OVERLAP_MS);
+  const cancelled = await settleCancelled(db, back(CANCELLED_MS), nowMs);
   const queued = await db.batch([
     ...LANES.map((lane) => queue(db, "done", at, `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [lane, since])),
     ...(kv.checks_cursor === undefined ? LANES.map((lane) => queue(db, "backlog", at,
@@ -89,5 +105,5 @@ export async function checksLoop(db: D1Database, nowMs: number): Promise<boolean
     queueTicked(db, at),
     db.prepare("INSERT INTO kv (key, value) VALUES ('checks_cursor', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1").bind(at),
   ]);
-  return ended.length > 0 || queued.slice(0, -1).some((r) => r.meta.changes > 0);
+  return ended.length > 0 || cancelled || queued.slice(0, -1).some((r) => r.meta.changes > 0);
 }
