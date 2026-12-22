@@ -38,7 +38,7 @@ interface CheckRow {
   reason: string | null; job_closed_at: string | null; tries: number; lease_expires_at: string | null;
 }
 interface Item { title: string; kind: string; status: string; where: string; proof?: { kind: string; exit?: number }[] }
-interface JobRow { repo: string; state: string; title: string; closed_at: string | null; pr_url: string | null; pr_urls: string | null }
+interface JobRow { repo: string; state: string; closed_at: string | null; pr_url: string | null; pr_urls: string | null }
 interface TodoRow { id: string; lane: Lane; job_id: string; title: string; state: string }
 
 const checkOf = <T extends { items: string; versions: string }>(r: T) => ({ ...r, items: JSON.parse(r.items), versions: JSON.parse(r.versions) });
@@ -121,7 +121,6 @@ async function release(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   if (failed) {
     if ((await endRuns(db, reason, "id = ? AND token_hash = ?", [check.id, check.hash], c.now)).length === 0) throw lost();
-    await queueFinish(db, check.job_id, iso(c.now)).run();
   } else {
     const r = await db.prepare(
       `UPDATE job_checks SET state = 'waiting', tries = tries - 1, claimed_at = CASE WHEN tries > 1 THEN claimed_at END, reason = ?, not_before = ?, token_hash = NULL, lease_expires_at = NULL
@@ -209,7 +208,7 @@ async function result(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   let refused = await refuseOutcome(db, outcome, check, reason);
   if (outcome === "confirmed") {
-    const job = (await db.prepare("SELECT repo, state, title, closed_at, pr_url, pr_urls FROM jobs WHERE id = ?").bind(check.job_id).first<JobRow>())!;
+    const job = (await db.prepare("SELECT repo, state, closed_at, pr_url, pr_urls FROM jobs WHERE id = ?").bind(check.job_id).first<JobRow>())!;
     const prs = jobPrs(job);
     refused = weakEvidence(items, versions, cleanedUp, job, prs) ?? await unfinished(db, check, job, prs);
   }

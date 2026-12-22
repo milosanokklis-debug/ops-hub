@@ -5,7 +5,7 @@ import { iso } from "../time";
 import { LANES } from "../validate";
 
 /** Runs that ended without a result before a check settles as cannot_verify. */
-export const MAX_TRIES = 2;
+const MAX_TRIES = 2;
 const BACKLOG_PER_LANE = 20;
 const BACKLOG_MS = 7 * 86_400_000;
 /** The loop looks this far behind its cursor: a job's closed_at is set a moment before its row is committed. */
@@ -64,9 +64,11 @@ export async function endRuns(db: D1Database, why: string, where: string, binds:
     `UPDATE job_checks SET state = CASE WHEN tries >= ${MAX_TRIES} THEN 'settled' ELSE 'waiting' END,
        outcome = CASE WHEN tries >= ${MAX_TRIES} THEN 'cannot_verify' END, settled_at = CASE WHEN tries >= ${MAX_TRIES} THEN ? END,
        reason = ?, token_hash = NULL, lease_expires_at = NULL
-     WHERE state = 'checking' AND ${where} RETURNING id, lane, trigger, state`,
-  ).bind(at, why, ...binds).all<{ id: string; lane: Lane; trigger: string; state: string }>();
-  for (const lane of new Set(results.filter((r) => r.state === "settled" && r.trigger === "backlog").map((r) => r.lane))) await backlogSummary(db, lane, nowMs);
+     WHERE state = 'checking' AND ${where} RETURNING id, job_id, lane, trigger, state`,
+  ).bind(at, why, ...binds).all<{ id: string; job_id: string; lane: Lane; trigger: string; state: string }>();
+  const settled = results.filter((r) => r.state === "settled");
+  if (settled.length) await db.batch(settled.map((r) => queueFinish(db, r.job_id, at)));
+  for (const lane of new Set(settled.filter((r) => r.trigger === "backlog").map((r) => r.lane))) await backlogSummary(db, lane, nowMs);
   return results;
 }
 
