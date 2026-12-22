@@ -9,6 +9,9 @@ const at = "2026-12-01T10:00:00.000Z";
 const day = "2026-11-20";
 const COLS = "day, agent, role, lane, repo, model, project, runs, failures, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, tokens, cost_usd, num_turns, duration_ms";
 
+/** The roles agent_runs allowed at migration 0032; `taskmaster` came with 0062. */
+const ROLES_THEN = RUN_ROLES.filter((r) => r !== "taskmaster");
+
 const run = (key: string, role: string, agent: string | null) =>
   db.prepare("INSERT INTO agent_runs (device_id, lane, run_key, role, agent, started_at, updated_at) VALUES ('d1', 'hub', ?, ?, ?, ?, ?)").bind(key, role, agent, at, at);
 const usage = (agent: string, role: string, runs: number, cost: number) =>
@@ -20,7 +23,7 @@ describe("migration 0032 (run agent backfill)", () => {
     await applyD1Migrations(db, all.filter((m) => m.name < "0032"));
     await db.batch([
       db.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES ('d1', 'pc', 'hub', 'k', ?)").bind(at),
-      ...RUN_ROLES.map((role) => run(`null-${role}`, role, null)),
+      ...ROLES_THEN.map((role) => run(`null-${role}`, role, null)),
       run("empty", "qa", ""),
       run("real", "builder", "ops-builder"),
       run("ui", "builder", "ui-builder"),
@@ -33,7 +36,7 @@ describe("migration 0032 (run agent backfill)", () => {
 
     expect(await db.prepare("SELECT count(*) AS n FROM agent_runs WHERE agent IS NULL OR agent = ''").first("n")).toBe(0);
     const agents = Object.fromEntries((await db.prepare("SELECT run_key, agent FROM agent_runs").all<{ run_key: string; agent: string }>()).results.map((r) => [r.run_key, r.agent]));
-    for (const role of RUN_ROLES) expect(agents[`null-${role}`], role).toBe(DEFAULT_AGENT[role]);
+    for (const role of ROLES_THEN) expect(agents[`null-${role}`], role).toBe(DEFAULT_AGENT[role]);
     expect([agents.empty, agents.real, agents.ui]).toEqual(["qa-kevin", "ops-builder", "ui-builder"]);
 
     expect(await db.prepare("SELECT count(*) AS n FROM usage_daily WHERE agent = ''").first("n")).toBe(0);

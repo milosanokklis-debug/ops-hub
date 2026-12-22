@@ -10,6 +10,7 @@ import type {
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, RunFilter, RunInput, RunSummary, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
+  CheckFilter, CheckFixInput, CheckFixResult, CheckResultInput, ClaimedCheck, JobCheck, JobCheckStatus, OwnerTodo, OwnerTodoFilter, OwnerTodoInput,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
 } from "./types.js";
 
@@ -71,6 +72,12 @@ function taskCalls(send: Send) {
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
     /** v3.95: a lane's done (and cancelled) jobs by completion date, newest first, undated last. 404 before v3.95. */
     closedJobs: (f?: ClosedJobFilter) => send<JobPage<ClosedJob>>("GET", withQuery("/jobs/closed", f as Query)),
+    /** v3.97: the Taskmaster's checks, at most 100 per lane and state: waiting ones longest waiting first, others newest first. 404 before v3.97. */
+    listChecks: (f?: CheckFilter) => send<{ checks: (JobCheck & { job_title: string })[] }>("GET", withQuery("/checks", f as Query)),
+    /** v3.97: whether the job is checked, its checks, fix jobs and owner to-dos. */
+    jobCheck: (jobId: string) => send<JobCheckStatus>("GET", `/jobs/${seg(jobId)}/check`),
+    /** v3.97: steps only the owner can do, newest first, at most 100 per lane and state. */
+    listOwnerTodos: (f?: OwnerTodoFilter) => send<{ todos: (OwnerTodo & { job_title: string })[] }>("GET", withQuery("/owner-todos", f as Query)),
     /** v3.64: the work lane's combined Grafana free-plan numbers over live jobs with an infra estimate, without `exclude`. */
     grafanaUsage: (exclude?: string) => send<GrafanaUsage & { jobs: number }>("GET", withQuery("/infra/grafana-usage", exclude ? { exclude } : undefined)),
     /** One job by id, the same shape as a listJobs item (404 if unknown or in another lane). */
@@ -196,6 +203,16 @@ export function deviceClient(o: DeviceClientOptions) {
     /** v3.78: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
     complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
+    /** v3.97: the lane's next check with its one-time token, or null. `idle` false: only one that has waited 6 hours. */
+    claimCheck: (idle: boolean) => send<ClaimedCheck | null>("POST", "/checks/claim", { idle }),
+    /** v3.97: back to waiting for an hour, uncounted; `failed`: the run ended without a result, which counts as a try. */
+    releaseCheck: (id: string, r: { token: string; reason: string; failed?: boolean }) => send<JobCheck>("POST", `/checks/${seg(id)}/release`, r),
+    /** v3.97: settles the check; 422 `refused_outcome` when the hub cannot accept the outcome. */
+    settleCheck: (id: string, r: CheckResultInput) => send<JobCheck>("POST", `/checks/${seg(id)}/result`, r),
+    /** v3.97: files a fix job for a problem, or links the open job that covers it. */
+    fixCheck: (id: string, f: CheckFixInput) => send<CheckFixResult>("POST", `/checks/${seg(id)}/fix`, f),
+    /** v3.97: records a step only the owner can do; the same fingerprint again returns the stored one. */
+    addOwnerTodo: (jobId: string, t: OwnerTodoInput) => send<OwnerTodo>("POST", `/jobs/${seg(jobId)}/owner-todos`, t),
     /** v3.25: the device that last claimed the job's qualifying stage appends the Qualifier's output to the chat. */
     appendJobChat: (id: string, messages: JobChatInput[]) => send<JobChatSummary>("POST", `/queue/${seg(id)}/chat`, { messages }),
     /** v3.25: marks the owner's chat messages up to seq as read (never backwards). */
@@ -359,6 +376,10 @@ export function personClient(o: PersonClientOptions) {
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
     /** v3.78: the job's proofs, oldest first. */
     jobProofs: (id: string) => send<{ proofs: JobProof[] }>("GET", `/jobs/${seg(id)}/proofs`),
+    /** v3.97: ticks an owner to-do; the job is then tested again. */
+    completeOwnerTodo: (id: string) => send<OwnerTodo>("POST", `/owner-todos/${seg(id)}/done`, {}),
+    /** v3.97: drops an owner to-do; the job stays `cannot_verify`. */
+    dismissOwnerTodo: (id: string) => send<OwnerTodo>("POST", `/owner-todos/${seg(id)}/dismiss`, {}),
     // v3.16 lane console (a person drives both lanes)
     // v3.59: `terminal` picks a lane console terminal; left out, it is terminal 1.
     getConsole: (lane: Lane, terminal?: number) => send<Console>("GET", withQuery(`/consoles/${lane}`, { terminal })),
