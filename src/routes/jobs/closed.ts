@@ -11,7 +11,7 @@ const CLOSED_AT = "COALESCE(closed_at, '')";
 const AFTER_EVERY_DATE = "9999";
 
 /**
- * GET /jobs/closed (v3.94): one lane's done jobs (and cancelled ones with cancelled=1), by completion date, newest
+ * GET /jobs/closed (v3.95): one lane's done jobs (and cancelled ones with cancelled=1), by completion date, newest
  * first and undated last, paged with limit and cursor; since leaves undated jobs out.
  */
 export async function closed(c: Ctx): Promise<Response> {

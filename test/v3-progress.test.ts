@@ -119,3 +119,85 @@ describe("v3 progress log and activity", () => {
     }
   });
 });
+
+describe("786b1840 a note on a flagged job no device holds", () => {
+  const flag = async (id: string, kind: string) =>
+    expect((await personCall("POST", `/jobs/${id}/flags`, { kind, reason: "quiet" })).status).toBe(200);
+  const expire = (id: string) => env.DB.prepare("UPDATE jobs SET lease_expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), id).run();
+  const jobRow = (id: string) =>
+    env.DB.prepare("SELECT state, claimed_by, lease_expires_at, last_activity_at, updated_at, branch, session_ref, pr_url FROM jobs WHERE id = ?").bind(id).first();
+  const count = async (sql: string, id: string) => (await env.DB.prepare(sql).bind(id).first<{ n: number }>())!.n;
+  const entries = (id: string) => count("SELECT count(*) AS n FROM job_progress WHERE job_id = ?", id);
+  const events = (id: string) => count("SELECT count(*) AS n FROM events WHERE type = 'job.progress' AND subject_id = ?", id);
+
+  async function unclaimed(d: TestDevice): Promise<string> {
+    const b = await building(d);
+    await env.DB.prepare("UPDATE jobs SET state = 'approved', claimed_by = NULL, lease_expires_at = NULL WHERE id = ?").bind(b.id).run();
+    return b.id;
+  }
+
+  async function accepts(id: string, devops: TestDevice) {
+    const before = await jobRow(id);
+    const [n, ev] = [await entries(id), await events(id)];
+    const res = await post(devops, id, "progress", { text: "devops: cleared", issue_url: "https://github.com/owner/prog/issues/9" });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Job).progress.at(-1)).toMatchObject({ actor: `device:${devops.id}`, text: "devops: cleared", issue_url: "https://github.com/owner/prog/issues/9" });
+    expect(await jobRow(id)).toEqual(before);
+    expect([await entries(id), await events(id)]).toEqual([n + 1, ev + 1]);
+  }
+
+  async function refuses(id: string, d: TestDevice, b: Record<string, unknown> = { text: "no" }) {
+    const n = await entries(id);
+    const res = await post(d, id, "progress", b);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "lease_lost" });
+    expect(await entries(id)).toBe(n);
+  }
+
+  it.each(["stalled", "devops"])("786b1840 an approved job nobody claimed with a %s flag takes a lane device's note", async (kind) => {
+    const d = await makeDevice("work");
+    const id = await unclaimed(d);
+    await flag(id, kind);
+    await accepts(id, await makeDevice("work"));
+  });
+
+  it("786b1840 a building job with an expired lease and a review job take the note", async () => {
+    const d = await makeDevice("work");
+    const devops = await makeDevice("work");
+    const b = await building(d);
+    await flag(b.id, "stalled");
+    await expire(b.id);
+    await accepts(b.id, devops);
+    const r = await building(d);
+    expect((await post(d, r.id, "report", { note: "PR open", state: "review" })).status).toBe(200);
+    await flag(r.id, "devops");
+    await accepts(r.id, devops);
+  });
+
+  it("786b1840 without an active stalled or devops flag, or under a live lease, a non-holder is refused", async () => {
+    const d = await makeDevice("work");
+    const devops = await makeDevice("work");
+    const id = await unclaimed(d);
+    await refuses(id, devops);
+    await flag(id, "stalled");
+    expect((await personCall("POST", `/jobs/${id}/flags/stalled/clear`, {})).status).toBe(200);
+    await refuses(id, devops);
+    await flag(id, "question");
+    await flag(id, "helpmee");
+    await refuses(id, devops);
+    const live = await building(d);
+    await flag(live.id, "stalled");
+    await refuses(live.id, devops);
+  });
+
+  it("786b1840 the note carries only text and issue_url, and another lane is refused", async () => {
+    const d = await makeDevice("work");
+    const devops = await makeDevice("work");
+    const id = await unclaimed(d);
+    await flag(id, "devops");
+    for (const extra of [{ pr_url: "https://github.com/owner/prog/pull/1" }, { pr_urls: [] }, { branch: "b" }, { session_ref: "s" }, { step: 1 }, { of: 2 }]) {
+      await refuses(id, devops, { text: "no", ...extra });
+    }
+    expect((await post(await makeDevice("personal"), id, "progress", { text: "no" })).status).toBe(403);
+  });
+});

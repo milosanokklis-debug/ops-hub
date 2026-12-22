@@ -69,7 +69,7 @@ function taskCalls(send: Send) {
     },
     /** v3.32: the lane's done jobs, newest first, with steps, builder and wall minutes, rejects, retries and estimate. */
     jobHistory: (f?: JobHistoryFilter) => send<JobHistoryItem[]>("GET", withQuery("/jobs/history", f as Query)),
-    /** v3.94: a lane's done (and cancelled) jobs by completion date, newest first, undated last. 404 before v3.94. */
+    /** v3.95: a lane's done (and cancelled) jobs by completion date, newest first, undated last. 404 before v3.95. */
     closedJobs: (f?: ClosedJobFilter) => send<JobPage<ClosedJob>>("GET", withQuery("/jobs/closed", f as Query)),
     /** v3.64: the work lane's combined Grafana free-plan numbers over live jobs with an infra estimate, without `exclude`. */
     grafanaUsage: (exclude?: string) => send<GrafanaUsage & { jobs: number }>("GET", withQuery("/infra/grafana-usage", exclude ? { exclude } : undefined)),
