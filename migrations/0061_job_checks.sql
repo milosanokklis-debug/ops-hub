@@ -40,6 +40,7 @@ CREATE TABLE check_fixes (
 );
 CREATE INDEX check_fixes_job ON check_fixes (job_id);
 CREATE INDEX check_fixes_fix_job ON check_fixes (fix_job_id);
+CREATE INDEX check_fixes_fingerprint ON check_fixes (fingerprint);
 CREATE INDEX check_fixes_due ON check_fixes (job_id) WHERE recheck_due = 1;
 
 CREATE TABLE owner_todos (

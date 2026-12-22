@@ -496,6 +496,13 @@
       "runs_per_day": 20,
       "max_rows_read": 40,
       "note": "v3.92: about 20 relays a day: the live-turn check, then the owner message, the wake and the concierge.action event."
+    },
+    {
+      "name": "POST /d/v1/checks/claim",
+      "runs_per_day": 432,
+      "max_rows_read": 104,
+      "allow_scan": ["correlated:jobs"],
+      "note": "v3.96: each of 3 listeners asks every 10 minutes while it runs no Taskmaster. Measured 69 rows at the worst: a full backlog of 20 waiting checks (job_checks by lane and state, their jobs by primary key) after 24 runs today (the daily count, job_checks_lane_claimed). allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 30k rows a day."
     }
   ]
 }

@@ -115,6 +115,17 @@ async function seedApprovedBacklog(): Promise<void> {
   ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
 }
 
+/** v3.96: the Taskmaster's claim at its worst: a full backlog of 20 waiting checks after 24 runs today. */
+async function seedChecks(): Promise<void> {
+  const at = new Date(NOW - 1000).toISOString();
+  await env.DB.batch(Array.from({ length: 44 }, (_, i) => [
+    env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
+      VALUES (?1, 'work', 'o/repo1', '.', 'Check', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff')`).bind(`check-${i}`, at),
+    env.DB.prepare(`INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, tries, queued_at, claimed_at) VALUES (?1, ?1, 'work', 1, 'backlog', ?2, ?3, ?4, ?5, ?6)`)
+      .bind(`check-${i}`, i < 20 ? "waiting" : "settled", i < 20 ? null : "confirmed", i < 20 ? 0 : 1, at, i < 20 ? null : at),
+  ]).flat());
+}
+
 /**
  * "GET /d/v1/<path>" is a work-lane device call, "GET /admin/..." a hub-lane device, "GET /d/v1/console/connections" the
  * work-lane console in a live turn, "GET /v1/<path>" a person (the planner).
@@ -159,6 +170,11 @@ async function requestFor(name: string): Promise<Request> {
   if (path === "/d/v1/queue/claim") {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
+  }
+  if (path === "/d/v1/checks/claim") {
+    await personCall("PUT", "/settings", { taskmaster_daily: 25 });
+    await seedChecks();
+    return deviceReq(work, method, path.slice(5), { idle: true });
   }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });

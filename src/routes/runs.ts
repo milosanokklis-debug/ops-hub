@@ -7,12 +7,12 @@ import { FINISHED } from "./auditors";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-/** v3.41: qa, planner, scribe, auditor and qol join the roles. */
-export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol"] as const;
+/** v3.41: qa, planner, scribe, auditor and qol join the roles; v3.96: taskmaster. */
+export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol", "taskmaster"] as const;
 /** The agent a role runs when a post names none; migration 0032 backfills old rows with the same table. */
 export const DEFAULT_AGENT: Record<(typeof RUN_ROLES)[number], string> = {
   qualifier: "qualifier", builder: "ops-builder", steven: "bigbosssteven", devops: "devops", console: "lane-console",
-  qa: "qa-kevin", planner: "project-planner", scribe: "project-scribe", auditor: "agent-audit", qol: "qol",
+  qa: "qa-kevin", planner: "project-planner", scribe: "project-scribe", auditor: "agent-audit", qol: "qol", taskmaster: "taskmaster",
 };
 const OUTCOMES = ["done", "error", "killed", "unknown"] as const;
 const COUNTS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "num_turns", "duration_ms"] as const;

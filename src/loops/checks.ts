@@ -33,9 +33,10 @@ function queue(db: D1Database, trigger: string, at: string, from: string, binds:
 export const queueFinish = (db: D1Database, jobId: string, at: string) =>
   queue(db, "done", at, `jobs j WHERE j.id = ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [jobId]);
 
-/** Queues a fresh check for each job with a ticked to-do no check has covered yet (claiming a check covers them). */
-export const queueTicked = (db: D1Database, at: string) =>
-  queue(db, "todo_ticked", at, `owner_todos t CROSS JOIN jobs j ON j.id = t.job_id WHERE t.recheck_due = 1 AND ${CHECKABLE} GROUP BY j.id`, []);
+/** Queues a fresh check for each job (or only `jobId`) with a ticked to-do no check has covered yet: claiming a check covers them. */
+export const queueTicked = (db: D1Database, at: string, jobId?: string) =>
+  queue(db, "todo_ticked", at, `owner_todos t CROSS JOIN jobs j ON j.id = t.job_id WHERE t.recheck_due = 1 ${jobId === undefined ? "" : "AND t.job_id = ?"} AND ${CHECKABLE} GROUP BY j.id`,
+    jobId === undefined ? [] : [jobId]);
 
 const queueFixed = (db: D1Database, at: string) =>
   queue(db, "fix_done", at, `check_fixes f CROSS JOIN jobs j ON j.id = f.job_id CROSS JOIN jobs x ON x.id = f.fix_job_id
