@@ -74,8 +74,10 @@ describe("jobs_group_closed migration", () => {
   it("dates dead and failed jobs from their latest failure and leaves every other job as it was", async () => {
     const own = env.TEST_MIGRATIONS.find((m) => m.name.endsWith("_job_group_closed.sql"));
     expect(own?.name).toBeDefined();
-    await applyD1Migrations(db, env.TEST_MIGRATIONS.filter((m) => m.name < own!.name));
+    await applyD1Migrations(db, env.TEST_MIGRATIONS);
     await db.batch([
+      db.prepare("DROP INDEX jobs_group_closed"),
+      db.prepare("DELETE FROM d1_migrations WHERE name = ?").bind(own!.name),
       job("gc-dead-expired", "dead"), ev("gc-dead-expired", "job.failed", "2026-11-24T11:00:00.000Z"), ev("gc-dead-expired", "job.lease_expired", "2026-11-24T12:00:00.000Z"),
       job("gc-dead-failed", "dead"), ev("gc-dead-failed", "job.lease_expired", "2026-11-24T11:00:00.000Z"), ev("gc-dead-failed", "job.failed", "2026-11-25T12:00:00.000Z"),
       job("gc-dead-noevent", "dead"),
