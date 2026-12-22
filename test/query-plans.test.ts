@@ -22,19 +22,20 @@ async function statements(run: () => Promise<unknown>): Promise<string[]> {
   }
 }
 
+const paramNumbers = (sql: string) => [...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1));
+
 /**
  * The plan lines that read a whole table: a SCAN of anything but a constant row, a subquery, a CTE or a bound JSON
  * array (json_each). `devices` (alias d), `device_usage` (one row per device, alias u) and `projects` are the
  * exceptions: a few rows each, and opsAlerts needs every device's latest heartbeat; any other plan reads far more rows.
  */
 async function tableScans(sql: string): Promise<string[]> {
-  const params = new Set([...sql.matchAll(/\?(\d*)/g)].map((m, i) => (m[1] ? Number(m[1]) : i + 1)));
-  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...params)).fill(null)).all<{ detail: string }>();
+  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(Math.max(0, ...paramNumbers(sql))).fill(null)).all<{ detail: string }>();
   return results.map((r) => r.detail).filter((d) => /^SCAN /.test(d) && !/^SCAN (CONSTANT ROW|\(subquery|d( USING .*)?$|devices\b|u$|device_usage\b|projects\b|.*\bCTE\b|.*VIRTUAL TABLE)/.test(d));
 }
 
 async function plan(sql: string): Promise<string[]> {
-  const n = (sql.match(/\?/g) ?? []).length;
+  const n = Math.max(0, ...paramNumbers(sql));
   return (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array(n).fill(null)).all<{ detail: string }>()).results.map((r) => r.detail);
 }
 
