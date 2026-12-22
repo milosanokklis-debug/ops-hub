@@ -25,7 +25,7 @@ describe("migration 0010 (usage windows, agent runs, job PRs)", () => {
 
     const tables = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()).results.map((r) => r.name);
     expect(tables).toEqual(expect.arrayContaining(["device_usage", "agent_runs", "job_prs"]));
-    const prs = (await db.prepare("SELECT * FROM job_prs ORDER BY url").all()).results;
+    const prs = (await db.prepare("SELECT url, job_id, repo, lane, opened_at, merged_at, closed_at, state FROM job_prs ORDER BY url").all()).results;
     expect(prs).toEqual([
       { url: "https://github.com/o/main/pull/1", job_id: "m-done", repo: "o/main", lane: "work", opened_at: "2026-11-20T10:00:00.000Z", merged_at: "2026-11-21T12:00:00.000Z", closed_at: "2026-11-21T12:00:00.000Z", state: "merged" },
       { url: "https://github.com/o/main/pull/3", job_id: "m-review", repo: "o/main", lane: "personal", opened_at: "2026-11-20T11:00:00.000Z", merged_at: null, closed_at: null, state: "open" },
