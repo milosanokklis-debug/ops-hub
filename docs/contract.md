@@ -1641,7 +1641,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
 - **GET /admin/usage** adds `d1: {day, rows_read, rows_written, limit, guard_pct, paused}` for today (UTC).
 - **CI budget.** `budget/d1-budget.json` lists every tick loop and hot endpoint with its runs per day and its rows
   read per run; `test/d1-budget-loops.test.ts` fails a change that reads more than its bound or adds an unindexed
-  scan, and the projected total must stay under 60% of the budget file's `daily_limit` (5,000,000, not the setting).
+  scan, and the projected total must stay under the file's `ci_headroom` share of its `daily_limit` (5,000,000, not the setting).
 
 ## Contract v3.46: changed jobs only
 
