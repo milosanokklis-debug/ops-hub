@@ -9,7 +9,8 @@
     "dev": "wrangler dev",
     "deploy": "bash scripts/deploy.sh",
     "typecheck": "tsc --noEmit && tsc -p packages/client --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "docs:api": "vitest run --project scripts scripts/api-doc.test.ts -u"
   },
   "dependencies": {
     "jose": "^6.2.18"
