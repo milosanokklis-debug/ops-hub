@@ -115,14 +115,14 @@ async function seedApprovedBacklog(): Promise<void> {
   ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
 }
 
-/** v3.96: the Taskmaster's claim at its worst: a full backlog of 20 waiting checks after 24 runs today. */
+/** v3.96: the Taskmaster's claim at its worst: 200 waiting checks after 24 runs today. */
 async function seedChecks(): Promise<void> {
   const at = new Date(NOW - 1000).toISOString();
-  await env.DB.batch(Array.from({ length: 44 }, (_, i) => [
+  await env.DB.batch(Array.from({ length: 224 }, (_, i) => [
     env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
       VALUES (?1, 'work', 'o/repo1', '.', 'Check', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff')`).bind(`check-${i}`, at),
     env.DB.prepare(`INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, tries, queued_at, claimed_at) VALUES (?1, ?1, 'work', 1, 'backlog', ?2, ?3, ?4, ?5, ?6)`)
-      .bind(`check-${i}`, i < 20 ? "waiting" : "settled", i < 20 ? null : "confirmed", i < 20 ? 0 : 1, at, i < 20 ? null : at),
+      .bind(`check-${i}`, i < 200 ? "waiting" : "settled", i < 200 ? null : "confirmed", i < 200 ? 0 : 1, at, i < 200 ? null : at),
   ]).flat());
 }
 

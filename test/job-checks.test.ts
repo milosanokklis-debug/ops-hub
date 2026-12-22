@@ -79,6 +79,28 @@ describe("POST /checks/claim", () => {
     expect(await claim()).toBeNull();
   });
 
+  it("a released check waits its turn behind the ones ready before it", async () => {
+    for (const [id, age] of [["stuck", 3 * HOUR], ["fresh", 60_000]] as const) {
+      await job(id);
+      await waiting(id, "done", age);
+    }
+    const c = (await claim())!;
+    expect(c.job_id).toBe("stuck");
+    await send(c, "release", { reason: "PR open" });
+    await env.DB.prepare("UPDATE job_checks SET not_before = ? WHERE job_id = 'stuck'").bind(ago(1)).run();
+    expect((await claim())!.job_id).toBe("fresh");
+  });
+
+  it("two devices of a lane that claim at once get one check between them", async () => {
+    for (const id of ["a", "b"]) {
+      await job(id);
+      await waiting(id);
+    }
+    const got = await Promise.all([claim(), claim(await makeDevice("hub"))]);
+    expect(got.filter((c) => c !== null)).toHaveLength(1);
+    expect(await countRows("job_checks", "state = 'checking'")).toBe(1);
+  });
+
   it("while the lane is busy takes only a check that has waited 6 hours", async () => {
     await job("j");
     await waiting("j", "done", 5 * HOUR);
@@ -199,6 +221,19 @@ describe("POST /checks/:id/result", () => {
     expect((await send(c, "result", VALID)).status).toBe(422);
     await env.DB.prepare("UPDATE jobs SET state = 'building' WHERE id = 'j'").run();
     expect((await send(c, "result", VALID)).status).toBe(422);
+  });
+
+  it("a job finished again during the run is queued again once that run settles", async () => {
+    const c = await claimed();
+    await env.DB.prepare("UPDATE jobs SET closed_at = ? WHERE id = 'j'").bind(ago(0)).run();
+    expect((await send(c, "result", { ...VALID, outcome: "cannot_verify", reason: "changed under test" })).status).toBe(200);
+    expect(await checkOf("j")).toMatchObject({ current: { round: 2, trigger: "done", state: "waiting" } });
+  });
+
+  it("a free-text pr_url is no pull request to wait for", async () => {
+    const c = await claimed();
+    await env.DB.prepare("UPDATE jobs SET pr_url = ? WHERE id = 'j'").bind(`https://github.com/${REPO}/commit/${SHA}`).run();
+    expect((await send(c, "result", VALID)).status).toBe(200);
   });
 
   it("problems needs a fix job, waits_owner an open to-do, cannot_verify a reason", async () => {
@@ -327,6 +362,18 @@ describe("owner to-dos", () => {
     await checksLoop(env.DB, Date.now());
     expect(await claim()).toBeNull();
     expect((await checkOf("j")).checked).toBe(true);
+  });
+
+  it("a tick during a run queues a check after it; a step that was not really done opens again", async () => {
+    const c = await claimed();
+    const id = ((await (await todo("j")).json()) as { id: string }).id;
+    await personCall("POST", `/owner-todos/${id}/done`, {});
+    expect((await todo("j", { steps: "1. Open the page again" })).status).toBe(200);
+    expect((await checkOf("j")).todos).toMatchObject([{ id, state: "open", steps: "1. Open the page again", closed_at: null }]);
+    await personCall("POST", `/owner-todos/${id}/done`, {});
+    expect((await send(c, "result", { ...VALID, outcome: "cannot_verify", reason: "x" })).status).toBe(200);
+    await checksLoop(env.DB, Date.now());
+    expect((await claim())!).toMatchObject({ job_id: "j", round: 2, trigger: "todo_ticked" });
   });
 
   it("dismissed leaves the job cannot_verify with the reason, never confirmed", async () => {
