@@ -40,3 +40,12 @@ describe("docs/d1-reads.md baseline (step 4)", () => {
     expect(text).toMatch(/DELETE FROM link_uses.*SCAN link_uses/);
   });
 });
+
+describe("docs/d1-reads.md history and run posts (hub job d0227580)", () => {
+  it("names both routes and the indexes their queries seek now", () => {
+    const text = section("History and run posts (hub job d0227580)");
+    for (const name of ["/jobs/history", "POST /d/v1/runs", "events_subject_type", "agent_runs_job", "sqlite_autoindex_agent_runs_1"]) {
+      expect(text).toContain(name);
+    }
+  });
+});
