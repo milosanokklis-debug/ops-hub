@@ -4,7 +4,7 @@ import { assertHubRepos } from "../../hub-repos";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
-import { badBody, bool, int, oneOf, onlyKeys, prUrls, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
+import { badBody, bool, int, oneOf, onlyKeys, PR_URL, prUrls, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
 import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
@@ -101,7 +101,7 @@ export function complete(c: Ctx): Promise<Response> {
   // The PRs the holder saw merged on GitHub: their webhook may be late, or not set up for the repo.
   const merged = b.merged_prs === undefined ? [] : prUrls(b.merged_prs, "merged_prs");
   const named = [pr, ...(b.pr_urls === undefined ? [] : prUrls(b.pr_urls)), ...merged];
-  const prBinds = [JSON.stringify(merged), JSON.stringify(named.filter(Boolean))];
+  const prBinds = [JSON.stringify(merged), JSON.stringify(named.filter((u) => u && PR_URL.test(u)))];
   const prs = jobPrs("?", "?");
   const op = leaseOp(c, result === "done" ? "job.done" : "job.failed", (cur) => {
     // Fields not given keep their value.
