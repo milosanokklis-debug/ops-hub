@@ -19,7 +19,7 @@ export const errorResponse = (e: HttpError): Response =>
 
 export const notFound = (detail = "no such route"): HttpError => new HttpError(404, "not_found", detail);
 
-/** v3.43: the free-tier D1 daily read limit (code 7500), told apart from ordinary SQL errors. */
+/** v3.43: D1 itself refusing a read at its daily limit (code 7500), told apart from ordinary SQL errors. */
 export function isD1Quota(e: unknown): boolean {
   if (!(e instanceof Error)) return false;
   const cause = e.cause as { code?: unknown; message?: unknown } | undefined;
