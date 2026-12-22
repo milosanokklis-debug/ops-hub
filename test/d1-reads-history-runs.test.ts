@@ -61,3 +61,27 @@ describe("d0227580: GET /jobs/history reads only its done jobs' events and runs"
     expect(details).not.toMatch(/events_type_at|agent_runs_role_agent/);
   });
 });
+
+describe("d0227580: POST /runs reads back only its own run", () => {
+  it("reads the same rows after 2,000 other runs, seeking UNIQUE(device_id, run_key)", async () => {
+    dev = await makeDevice("personal");
+    const post = () => measured("POST", "/runs", { run_key: "mine", role: "builder", started_at: AT });
+    await post();
+    const before = await post();
+    await env.DB.prepare(`${series(2000)} INSERT INTO agent_runs (device_id, lane, run_key, role, started_at, updated_at)
+      SELECT ?1, 'personal', 'other-' || i, 'builder', ?2, ?2 FROM s`).bind(dev.id, AT).run();
+    const after = await post();
+    console.log(`run post rows read: ${before.rows} -> ${after.rows}`);
+    // Each post stamps updated_at with its own time.
+    const row = ({ body }: { body: unknown }) => ({ ...(body as object), updated_at: null });
+    expect(row(before)).toMatchObject({ run_key: "mine", device_id: dev.id });
+    expect(row(after)).toEqual(row(before));
+
+    const sql = after.sqls.find((s) => s.includes("AS running"))!;
+    const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(AT, null, null, dev.id, "mine", 0, 50).all<{ detail: string }>();
+    const details = plan.results.map((r) => r.detail).join("\n");
+    console.log(details);
+    expect(Math.abs(after.rows - before.rows)).toBeLessThanOrEqual(5);
+    expect(details).toContain("sqlite_autoindex_agent_runs_1 (device_id=? AND run_key=?)");
+  });
+});
