@@ -208,6 +208,34 @@ Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jo
 | `POST /d/v1/jobs/:id/reopen` | 36 | 393 | 14,148 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
 | `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
 
-To fit them under the unchanged `ci_headroom` beside the Taskmaster's queue, `GET /v1/runs/summary?lane=work&days=7`
-(measured 15,603) went from 25,649 to 23,405, the usual 1.5 times its measured rows, and `days=1` from 3,654 to 3,344, a
-seventh of it. The projection is 3,548,638 of 3,550,000: the next entry needs room made for it.
+To fit them under the unchanged `ci_headroom`, `GET /v1/runs/summary?lane=work&days=7` (measured 15,603) went from 25,649
+to 20,300, 1.3 times its measured rows. With the history and run posts below, the projection is 3,514,714 of 3,550,000.
+
+## History and run posts (hub job d0227580)
+
+Production before (GET /admin/usage `d1.top`, 2026-12-22, the two together 5.95M of 10.44M rows):
+
+| Route | Calls | Rows/call |
+|---|---:|---:|
+| `GET /jobs/history` | 74 | about 45,000 |
+| `POST /d/v1/runs` | 728 | about 3,560 |
+
+Test D1 (`test/d1-reads-history-runs.test.ts`), rows read per call before and after unrelated rows are added:
+
+| Route | Added | Old code | New code |
+|---|---|---:|---:|
+| `GET /jobs/history` | 1,000 events and 500 builder runs of other jobs | 84 -> 4,086 | 59 -> 61 |
+| `POST /d/v1/runs` | 2,000 other runs | 525 -> 2,525 | 20 -> 20 |
+
+Budget seed (`budget/d1-budget.json`): `GET /d/v1/jobs/history` measured 671 to 715 rows, `POST /d/v1/runs` 17. To fit both
+under the unchanged `ci_headroom`, these bounds were tightened: `GET /d/v1/jobs?open=1` (measured 308) 462 -> 400,
+`loop:usage` (measured 2,008) 3,012 -> 2,700 and `GET /v1/runs/summary?lane=work&days=1` (measured 2,447 with a full 24
+hours of seeded runs) 3,654 -> 3,300.
+
+| Query | Plan before | Plan after |
+|---|---|---|
+| history `MAX(done)`, `MIN(claimed)` | SEARCH e USING INDEX events_type_at (type=?): every event of the type, per job | SEARCH e USING INDEX events_subject_type (subject_id=? AND type=?) |
+| history `builder_minutes` | MATERIALIZE of every builder run through agent_runs_role_agent (role=?) | SEARCH r USING INDEX agent_runs_job (job_id=?), per job |
+| runs read-back | SCAN r USING INDEX agent_runs_started | SEARCH r USING INDEX sqlite_autoindex_agent_runs_1 (device_id=? AND run_key=?) |
+
+Production after is not measured here; `d1.top` shows it after the deploy.
