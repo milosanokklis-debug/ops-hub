@@ -41,6 +41,15 @@ describe("docs/d1-reads.md baseline (step 4)", () => {
   });
 });
 
+describe("docs/d1-reads.md history and run posts (hub job d0227580)", () => {
+  it("names both routes and the indexes their queries seek now", () => {
+    const text = section("History and run posts (hub job d0227580)");
+    for (const name of ["/jobs/history", "POST /d/v1/runs", "events_subject_type", "agent_runs_job", "sqlite_autoindex_agent_runs_1"]) {
+      expect(text).toContain(name);
+    }
+  });
+});
+
 describe("the paid-plan D1 limit in the docs", () => {
   it("AC-3: neither doc states the Free plan's limit as the hub's, and both state 500,000,000", () => {
     for (const name of ["d1-reads.md", "contract.md"]) {
