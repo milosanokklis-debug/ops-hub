@@ -177,6 +177,7 @@ async function seedHalfDone(): Promise<string> {
       VALUES (?1, 'work', 'o/repo1', '.', 'Half done', 'p', ?1, 'done', ?2, ?2, ?2, 'v3', '# handoff', ?3)`).bind(id, at, HALF_DONE_PR),
     env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, ?, 'o/repo1', 'work', ?, 'open')").bind(HALF_DONE_PR, id, at),
     env.DB.prepare("INSERT OR REPLACE INTO job_prs (url, job_id, repo, lane, opened_at, merged_at, state) VALUES ('https://github.com/o/repo2/pull/2', ?1, 'o/repo2', 'work', ?2, ?2, 'merged')").bind(id, at),
+    env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, 'person', 'job.approved', ?, '{\"state\":\"approved\"}')").bind(at, id),
     env.DB.prepare(`INSERT OR IGNORE INTO job_prs (url, job_id, repo, lane, opened_at, closed_at, state)
       SELECT 'https://github.com/o/old/pull/' || value, 'cancelled-' || value, 'o/old', 'work', ?1, ?1, 'closed' FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 200 }, (_, i) => i + 1))),
   ]);

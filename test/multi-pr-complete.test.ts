@@ -53,6 +53,14 @@ describe("complete refuses done while a PR of the job is unsettled", () => {
     expect((await jobRow(id)).state).toBe("building");
   });
 
+  it("a pr_url that is not the exact PR url is no PR of its own", async () => {
+    const { d, id, a, b } = await twoPrs();
+    await env.DB.prepare("UPDATE jobs SET pr_url = ? WHERE id = ?").bind(`${a}/files`, id).run();
+    expect((await complete(d, id, { merged_prs: [a] })).status).toBe(409);
+    expect((await complete(d, id, { merged_prs: [a, b] })).status).toBe(200);
+    expect((await jobRow(id)).state).toBe("done");
+  });
+
   it("a device that does not hold the job gets lease_lost, not the PR list", async () => {
     const { id } = await twoPrs();
     const r = await complete(await makeDevice("work"), id);

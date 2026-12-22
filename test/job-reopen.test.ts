@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { buildingJob, jobRow, prRow, prUrl, review } from "./multi-pr-helpers";
+import { body, sec, type Project } from "./project-helpers";
 
 type Json = Record<string, unknown>;
 const reopen = (d: TestDevice, id: string, open: string[]) => deviceCall(d, "POST", `/jobs/${id}/reopen`, { reason: "PR still open after done", open_prs: open });
@@ -96,6 +97,56 @@ describe("POST /jobs/:id/reopen", () => {
     expect((await reopen(d, id, [b])).status).toBe(200);
     expect(await jobRow(id)).toMatchObject({ state: "approved", claimed_by: null });
     expect((await reopen(d, id, [b])).status).toBe(409);
+  });
+
+  it("a plan job that its project's start closed was never approved: it is refused, stays done and is not listed", async () => {
+    const d = await makeDevice("work");
+    const p = (await (await deviceCall(d, "POST", "/projects", body())).json()) as Project;
+    const id = p.jobs.find((j) => j.project_role === "plan")!.id;
+    const pr = prUrl();
+    let claimed: Json = {};
+    while (claimed.id !== id) {
+      const r = await deviceCall(d, "POST", "/queue/claim", { stage: "qualifying" });
+      expect(r.status).toBe(200);
+      claimed = (await r.json()) as Json;
+    }
+    expect((await deviceCall(d, "POST", `/queue/${id}/progress`, { text: "PR open", pr_url: pr })).status).toBe(200);
+    expect((await deviceCall(d, "PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
+    expect((await deviceCall(d, "POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    expect(await jobRow(id)).toMatchObject({ state: "done", pr_url: pr });
+    const r = await reopen(d, id, [pr]);
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as Json).detail).toContain("never approved");
+    expect(await jobRow(id)).toMatchObject({ state: "done", reopens: 0 });
+    const rows = (await (await deviceCall(d, "GET", "/prs?unfinished=1")).json()) as Json[];
+    expect(rows.map((x) => x.url)).not.toContain(pr);
+  });
+
+  it("a job rejected after its approval is refused", async () => {
+    const { d, id, b } = await halfDone();
+    await env.DB.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES ('x', 'person', 'job.rejected', ?, '{}')").bind(id).run();
+    expect((await reopen(d, id, [b])).status).toBe(409);
+    expect((await jobRow(id)).state).toBe("done");
+  });
+
+  it("a hub-lane fix job, which starts approved without an approval event, is listed and reopened", async () => {
+    const d = await makeDevice("hub");
+    const repo = "milosanokklis-debug/ops-controller";
+    const finding = (await (await deviceCall(d, "POST", "/admin/findings", {
+      auditor: "agent-audit", target: "agent:ops-builder", kind: "cost", fingerprint: `fp-${crypto.randomUUID()}`, summary: "s",
+      proof: [{ kind: "cmd", command: "opsctl stats", exit: 0, excerpt: "cost_usd 4.10" }],
+    })).json()) as Json;
+    const made = await deviceCall(d, "POST", `/admin/findings/${finding.id}/fix`, { repo, title: "Fix", prompt: "p", handoff: "# Fix", agent: "ops-builder", tier: "sonnet" });
+    expect(made.status).toBe(201);
+    const { id } = ((await made.json()) as { job: { id: string } }).job;
+    const pr = prUrl(repo);
+    await update(id, "pr_url = ?", pr);
+    await env.DB.prepare("INSERT INTO job_prs (url, job_id, repo, lane, opened_at, state) VALUES (?, ?, ?, 'hub', '2099-01-02T00:00:00.000Z', 'open')").bind(pr, id, repo).run();
+    await finish(id);
+    const rows = (await (await deviceCall(d, "GET", "/prs?unfinished=1")).json()) as Json[];
+    expect(rows.map((x) => x.url)).toContain(pr);
+    expect((await reopen(d, id, [pr])).status).toBe(200);
+    expect((await jobRow(id)).state).toBe("approved");
   });
 
   it("is a route for a device of the job's lane", async () => {
