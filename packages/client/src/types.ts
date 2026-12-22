@@ -280,6 +280,8 @@ export interface Settings {
   d1_daily_read_limit?: number;
   /** v3.45: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
   d1_guard_pct?: number;
+  /** v3.97: Taskmaster runs per lane and UTC day (0..200, default 24); 0 turns it off. */
+  taskmaster_daily?: number;
 }
 
 /** v3.38: GET and PATCH /settings/hub-repos (person only): the repos hub-lane work may use. */
@@ -298,8 +300,8 @@ export type UsageWindows = Partial<Record<UsageWindowName, UsageWindow>>;
 export interface UsageWindowsInput { windows: UsageWindows; source: "stream" | "statusline"; observed_at: string }
 export interface DeviceUsage { device_id: string; device_name: string; lane: Lane; windows: UsageWindows; source: "stream" | "statusline"; observed_at: string; updated_at: string }
 
-/** v3.41 adds qa, planner, scribe, auditor and qol. */
-export type RunRole = "qualifier" | "builder" | "steven" | "devops" | "console" | "qa" | "planner" | "scribe" | "auditor" | "qol";
+/** v3.41 adds qa, planner, scribe, auditor and qol; v3.97 taskmaster. */
+export type RunRole = "qualifier" | "builder" | "steven" | "devops" | "console" | "qa" | "planner" | "scribe" | "auditor" | "qol" | "taskmaster";
 export type RunOutcome = "done" | "error" | "killed" | "unknown";
 /** One agent run. Only these keys are accepted: never a prompt, result text, transcript or path. */
 export interface RunInput {
@@ -690,3 +692,36 @@ export interface PcAgent extends PcAgentVersion {
   last_run: { started_at: string; ended_at: string | null; outcome: "done" | "error" | "killed" | "unknown" | null } | null;
   run_request: Pick<PcAgentRunRequest, "id" | "state" | "created_by" | "created_at"> | null;
 }
+
+// ---- v3.97: the Taskmaster's checks of finished jobs ----
+
+export type CheckState = "waiting" | "checking" | "settled";
+export type CheckOutcome = "confirmed" | "problems" | "waits_owner" | "cannot_verify";
+export type CheckProofItem = ({ kind: "cmd"; command: string; exit: number } | { kind: "ref"; ref: string } | { kind: "metric"; name: string; before: number; after?: number } | { kind: "link"; url: string }) & { excerpt?: string };
+/** One tested function. `where`: on the live version, or on a copy of the live build. */
+export interface CheckItem { title: string; kind: "e2e" | "check"; status: "pass" | "fail" | "skip"; where: "live" | "copy"; proof?: CheckProofItem[] }
+export interface JobCheck {
+  id: string; job_id: string; lane: Lane; round: number; trigger: "done" | "fix_done" | "todo_ticked" | "backlog";
+  state: CheckState; outcome: CheckOutcome | null; items: CheckItem[];
+  /** The tested commit per repo (lower-case owner/name). */
+  versions: Record<string, string>;
+  reason: string | null; job_closed_at: string | null; device_id: string | null; tries: number; not_before: string | null;
+  queued_at: string; claimed_at: string | null; lease_expires_at: string | null; settled_at: string | null;
+}
+/** `token` is shown once and needed by release, result and fix. */
+export interface ClaimedCheck extends JobCheck { token: string }
+export interface CheckResultInput { token: string; outcome: CheckOutcome; reason?: string | null; versions: Record<string, string>; items: CheckItem[]; cleaned_up: boolean }
+export interface CheckFixInput { token: string; fingerprint: string; title: string; evidence: string; fix_wanted: string; repo: string; related_repos?: string[]; existing_job_id?: string }
+export type OwnerTodoState = "open" | "done" | "dismissed";
+export interface OwnerTodo {
+  id: string; lane: Lane; job_id: string; fingerprint: string; title: string; steps: string; blocks: string; state: OwnerTodoState;
+  created_by: string; created_at: string; closed_by: string | null; closed_at: string | null;
+}
+export interface OwnerTodoInput { fingerprint: string; title: string; steps: string; blocks: string }
+/** `linked` true: an open job already covers the problem. `todo` instead of `job` once the job's fix rounds are used. */
+export type CheckFixResult = { linked: boolean; job: Job } | { linked: false; todo: OwnerTodo };
+export interface CheckFix { check_id: string; fix_job_id: string; fingerprint: string; created: boolean; created_at: string; title: string; state: string }
+/** `checked`: the latest check confirmed this finish of the job and none of its to-dos is open. */
+export interface JobCheckStatus { job_id: string; checked: boolean; current: JobCheck | null; history: JobCheck[]; fixes: CheckFix[]; todos: OwnerTodo[] }
+export interface CheckFilter { lane?: Lane; state?: CheckState }
+export interface OwnerTodoFilter { lane?: Lane; state?: OwnerTodoState }

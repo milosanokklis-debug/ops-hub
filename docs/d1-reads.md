@@ -171,15 +171,41 @@ Two reads per page load, about 60 loads a day, never polled. Seed numbers, measu
 To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open=1` (measured 308) went from 668 to
 462, the usual 1.5 times its measured rows.
 
+## The Taskmaster's queue (hub job cf35d363)
+
+| Key | Runs/day | Rows/run | Plan |
+|---|---:|---:|---|
+| `loop:checks` | 288 | 28 (bound 42) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
+| `POST /d/v1/checks/claim` | 600 (3 listeners, every 10 minutes, again after a job that is not ready) | 61 (bound 92) | SEARCH job_checks USING INDEX job_checks_ready per trigger, job_checks_lane_claimed for today's runs; jobs by primary key |
+| `POST /d/v1/checks/{id}/release` | 168 (a job that is not ready) | 11 (bound 17) | the check and its job by primary key |
+| `POST /d/v1/checks/{id}/result` | 72 (24 runs in each of 3 lanes) | 14 (bound 21) | the check, its job, PRs, fix jobs and to-dos by key |
+| `POST /d/v1/checks/{id}/fix` | 40 | 44 (bound 66) | SEARCH check_fixes USING INDEX check_fixes_job and check_fixes_fingerprint; the job insert |
+| `GET /d/v1/checks` | 5 (`opsctl taskmaster list`, by hand) | 406 (bound 410) | SEARCH job_checks USING INDEX job_checks_lane_state per state; jobs by primary key; lists full |
+| `GET /v1/checks` | 1 (no page yet) | 1205 (bound 1210) | the same for 3 lanes |
+| `GET /v1/owner-todos` | 1 (no page yet) | 1800 (bound 1810) | SEARCH owner_todos USING INDEX owner_todos_lane_state per lane and state; lists full |
+| `GET /d/v1/jobs/check-0/check` | 10 (`opsctl taskmaster dry-run`, by hand) | 28 (bound 42) | checks, fixes and to-dos by job id |
+| `POST /d/v1/jobs/check-1/owner-todos` | 20 | 6 (bound 9) | by key |
+| `POST /v1/owner-todos/{id}/done` | 10 | 18 (bound 27) | by key, with the check it queues |
+| `POST /v1/owner-todos/{id}/dismiss` | 10 | 10 (bound 15) | by key |
+
+The three lists are capped at 100 per lane and state, so their bound is the most they can read. Part 2's website page
+must raise the runs of the lists it loads and make room for them.
+
+The one-time backlog run reads about 440 rows on the seed.
+
+To fit it under the unchanged `ci_headroom`, the bound of `loop:usage` (measured 2008) went from 3765 to 3012, the usual
+1.5 times its measured rows.
+
 ## Jobs with several PRs (hub job d781c49c, v3.98)
 
 Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jobs).
 
 | Key | Runs/day | Bound | Rows/day | Plan |
 |---|---:|---:|---:|---|
-| `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 130 | 56,160 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 60; SEARCH jobs by primary key |
-| `POST /d/v1/jobs/:id/reopen` | 20 | 393 | 7,860 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
+| `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 110 | 47,520 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 50; SEARCH jobs by primary key |
+| `POST /d/v1/jobs/:id/reopen` | 36 | 393 | 14,148 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
 | `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
 
-To fit them under the unchanged `ci_headroom`, the bound of `loop:usage` (measured 2,008) went from 3,765 to 3,012,
-the usual 1.5 times its measured rows.
+To fit them under the unchanged `ci_headroom` beside the Taskmaster's queue, `GET /v1/runs/summary?lane=work&days=7`
+(measured 15,603) went from 25,649 to 23,405, the usual 1.5 times its measured rows, and `days=1` from 3,654 to 3,344, a
+seventh of it. The projection is 3,548,638 of 3,550,000: the next entry needs room made for it.

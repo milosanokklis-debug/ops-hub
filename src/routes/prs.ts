@@ -45,13 +45,13 @@ async function settle(c: Ctx): Promise<Response> {
 
 /**
  * The newest unsettled PRs of done jobs: what the listeners' safety net checks on GitHub and settles or reopens.
- * shortcut: looks at the lane's 60 newest unsettled PRs, when cancelled or open jobs keep that many unsettled at once.
+ * shortcut: looks at the lane's 50 newest unsettled PRs, when cancelled or open jobs keep that many unsettled at once.
  */
 async function unfinishedPrs(c: Ctx) {
   const lane = readLane(c);
   const { results } = await c.env.DB.prepare(
     `SELECT p.url, p.job_id, j.title AS job_title, p.repo, p.lane, p.opened_at, p.state, COALESCE(j.closed_at, j.updated_at) AS job_done_at
-     FROM (SELECT * FROM job_prs WHERE ${lane ? "lane = ?" : "1"} AND ${UNSETTLED} ORDER BY opened_at DESC LIMIT 60) p CROSS JOIN jobs j ON j.id = p.job_id
+     FROM (SELECT * FROM job_prs WHERE ${lane ? "lane = ?" : "1"} AND ${UNSETTLED} ORDER BY opened_at DESC LIMIT 50) p CROSS JOIN jobs j ON j.id = p.job_id
      WHERE j.state = 'done' AND j.flow = 'v3' AND j.reopen_hold IS NULL
      ORDER BY p.opened_at DESC, p.url LIMIT 20`,
   ).bind(...(lane ? [lane] : [])).all();
