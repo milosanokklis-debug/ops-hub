@@ -171,7 +171,7 @@ Two reads per page load, about 60 loads a day, never polled. Seed numbers, measu
 To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open=1` (measured 308) went from 668 to
 462, the usual 1.5 times its measured rows.
 
-## Jobs with several PRs (hub job d781c49c, v3.97)
+## Jobs with several PRs (hub job d781c49c, v3.98)
 
 Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jobs).
 

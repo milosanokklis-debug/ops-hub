@@ -11,7 +11,7 @@ async function v3Job(c: Ctx, id: string) {
   return cur;
 }
 
-/** v3.97: a done job takes no flag, but a project's plan job is done once the project starts and still calls the owner. */
+/** v3.98: a done job takes no flag, but a project's plan job is done once the project starts and still calls the owner. */
 const TAKES_FLAG = "(state != 'done' OR (project_role = 'plan' AND ? = 'helpmee'))";
 const refused = (j: { state: string; project_role: string | null }, kind: string) => j.state === "done" && !(j.project_role === "plan" && kind === "helpmee");
 const jobDone = () => new HttpError(409, "job_done", "nobody acts on a flag of a done job; reopen the job first");

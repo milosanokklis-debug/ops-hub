@@ -97,7 +97,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/progress | A lane device may append `text` and `issue_url` to a `stalled` or `devops` flagged job that no device holds under a live lease; no job field moves. No migration, no client change; see v3.94 | v3.94 |
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
 | POST /questions/:id/answer | A device is 403 `forbidden` for an open owner question that starts with `ART DIRECTION (` or `HELPMEE (art direction`, in any state and with the lane's switch on. A `helpmee` notification leaves out trailing `[image:<id>]` lines. No migration, no client change; see v3.96 | v3.96 |
-| Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0061; client 0.47.0; see v3.97 | v3.97 |
+| Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0064; client 0.48.0; see v3.98 | v3.98 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -421,7 +421,7 @@ time; unset or empty secret is 401 for every call), stores the
 delivery once per `X-GitHub-Delivery`, answers 202, and processes it in the timer. A `pull_request` event with action
 `closed` and `merged: true` first marks the PR's `job_prs` row merged, then marks done (actor `github`, in any lane)
 each job that is not done or dead, has the PR's html_url as its pr_url and, for a v3 job, has no other unsettled PR
-(v3.97; the PR may then be any of the job's PRs, so the last one to merge ends the job). A closed but unmerged PR changes nothing. Other event types get 202 and are not
+(v3.98; the PR may then be any of the job's PRs, so the last one to merge ends the job). A closed but unmerged PR changes nothing. Other event types get 202 and are not
 stored. The delivery id is not signed, so a replayed signed body with a new id is processed again; that is harmless
 because marking a done job done changes nothing. Callers set pr_url to the PR's exact html_url.
 
@@ -491,8 +491,8 @@ retried, then dead.
 | `awaiting_approval` | Handoff and brief stored; no lease | Person: approve or reject (or the job's own personal device, v3.11) |
 | `approved` | Waiting for a Builder | Builder: claim {stage: approved} |
 | `building` | Held by a Builder under a lease | Builder: report, complete |
-| `review` | PR open, outside the lease timer | Builder complete, or the webhook of its last PR (v2.10, v3.97) |
-| `done`, `dead` | Final, but a done job with an open PR can be reopened (v3.97) and a dead one retried (v3.48) | |
+| `review` | PR open, outside the lease timer | Builder complete, or the webhook of its last PR (v2.10, v3.98) |
+| `done`, `dead` | Final, but a done job with an open PR can be reopened (v3.98) and a dead one retried (v3.48) | |
 
 v1 states read as v3 states like this (for screens that show both flows):
 
@@ -608,7 +608,7 @@ nullable columns; existing rows are unchanged and read as `[]`.
   sent on qualify replaces the one from create; leaving it out keeps it). An array of at most 5 `owner/name` (or GitHub
   URLs, normalised as for `repo`); duplicates are dropped; the primary repo or a bare name is 422.
 - `pr_urls`: `POST /queue/:id/progress`, `report` and `complete` take `pr_urls`, an array of at most 10
-  `https://github.com/owner/name/pull/N`, deduped. It is the whole list the device sends: the last write wins (a later, shorter list drops the earlier entries), and leaving it out keeps the stored list. A dropped entry keeps its PR record, so it still counts as one of the job's PRs until it is settled (v3.97). Not a PR url, not
+  `https://github.com/owner/name/pull/N`, deduped. It is the whole list the device sends: the last write wins (a later, shorter list drops the earlier entries), and leaving it out keeps the stored list. A dropped entry keeps its PR record, so it still counts as one of the job's PRs until it is settled (v3.98). Not a PR url, not
   an array, or a v1 job: 422.
 - `repos` is computed (`[repo, ...related_repos]`) and is in every job response, including a claim, so a device can lock
   every repo the job touches. The hub's claim checks (v1 repo and path, v3.20 branch) look only at the primary repo.
@@ -648,7 +648,7 @@ Claude usage limit, v3.28). A job has at most one active
 - A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
   devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE), unless the flag is stale (v3.85).
 - Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
-- Setting a flag on a `done` job is 409 `job_done` (v3.97): nobody acts on it. Clearing one still works, and so does `helpmee` on a project's plan job, which is done once the project starts.
+- Setting a flag on a `done` job is 409 `job_done` (v3.98): nobody acts on it. Clearing one still works, and so does `helpmee` on a project's plan job, which is done once the project starts.
 - An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
 - `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
   may be combined.
@@ -992,14 +992,14 @@ PR record (`job_prs`, one row per PR url):
 - The GitHub webhook moves the state of rows that exist: `closed` with `merged: true` sets `merged` and
   `merged_at`; `closed` without merge sets `closed` and `closed_at`; `reopened` (or `opened`) sets a closed row
   back to `open`. A merged row never goes back. URLs no job reported are ignored. A merged PR marks its job
-  done once the job has no other unsettled PR (v2.10, v3.97).
+  done once the job has no other unsettled PR (v2.10, v3.98).
 - The hub sees only repos whose webhook is set up. Rows of other repos stay `open`; readers may fall back to the
   job's state (`job_state`).
 - Migration backfill from existing jobs: `opened_at` is the first progress entry naming the url, else the job's
   `created_at`; a `done` job's PR counts as merged at the job's `updated_at` (best effort).
 
 `GET /prs?lane=&since=` (device, person). `[{url, job_id, job_title, job_state, repo, lane, opened_at, merged_at,
-closed_at, state}]` (`unfinished=1`: v3.97), PRs that opened, merged or closed since `since` (all when not given), newest first, at most 1000.
+closed_at, state}]` (`unfinished=1`: v3.98), PRs that opened, merged or closed since `since` (all when not given), newest first, at most 1000.
 
 Client 0.9.0: shared `getUsageWindows`, `listRuns`, `runSummary`, `listPrs`; device `putUsageWindows`, `postRun`;
 types `UsageWindow`, `UsageWindows`, `UsageWindowsInput`, `DeviceUsage`, `RunInput`, `AgentRun`, `RunFilter`,
@@ -2705,7 +2705,7 @@ devices, tasks, projects and usage keeps its three values.
 - **Notification.** The body of a `helpmee` notification leaves out the `[image:<id>]` lines at the end of the reason.
 - **D1 reads per day.** None added: the answer route already reads the question's row.
 
-## Contract v3.97: a job with several PRs is done when all are settled
+## Contract v3.98: a job with several PRs is done when all are settled
 
 - **The job's PRs** are `pr_url`, `pr_urls` and its `job_prs` rows together. A PR is **settled** when its row is
   `merged`, or dropped with a reason (`job_prs.dropped_at`, `dropped_reason`). A PR closed on GitHub without a drop is
@@ -2729,9 +2729,9 @@ devices, tasks, projects and usage keeps its three values.
   job_done_at}]`, at most 20 unsettled PRs of done jobs without a `reopen_hold`, newest first,
   from the lane's 60 newest unsettled ones. The listener checks each on GitHub and settles it or reopens the job. Another value is 422.
 - **POST /jobs/:id/flags** on a `done` job is 409 `job_done`: reopen the job first. Except `helpmee` on a project's plan job, which is done once the project starts.
-- **Migration 0061:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
+- **Migration 0064:** `job_prs.dropped_at`, `dropped_reason`; `jobs.reopens`, `reopen_hold` (set on 79d05d29, finished
   by job 9531b3d0); indexes `job_prs_job` and `job_prs_unsettled`.
-- **Client 0.47.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
+- **Client 0.48.0:** `unfinishedPrs`, `settlePr`, `reopenJob`, `merged_prs` on `complete`; types `UnfinishedPr`,
   `SettlePrInput`, `ReopenInput`.
 - **D1 reads per day.** The safety net: 3 listeners x 144 passes, each at most the lane's 60 newest unsettled PRs
   and their jobs, through `job_prs_unsettled` (at most 56,160 rows a day). Reopen and settle: a few a day (`docs/d1-reads.md`).
