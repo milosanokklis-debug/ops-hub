@@ -102,6 +102,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET /jobs/closed | One lane's done jobs (and cancelled ones with `cancelled=1`) by their real completion date, newest first, undated last, paged. The hub stores `jobs.closed_at` when a job is completed or cancelled. Migration 0060; client 0.45.0 (`closedJobs`); an older hub answers 404; see v3.95 | v3.95 |
 | POST /questions/:id/answer | A device is 403 `forbidden` for an open owner question that starts with `ART DIRECTION (` or `HELPMEE (art direction`, in any state and with the lane's switch on. A `helpmee` notification leaves out trailing `[image:<id>]` lines. No migration, no client change; see v3.96 | v3.96 |
 | New POST /checks/claim, /checks/:id/release, /result, /fix; GET /checks, /jobs/:id/check; POST /jobs/:id/owner-todos; GET /owner-todos, POST /owner-todos/:id/done, /dismiss; POST /runs role `taskmaster`; setting `taskmaster_daily` | The Taskmaster tests finished jobs: a queue of checks, their results, fix jobs, and steps only the owner can do. No job state or existing route changes. Migrations 0061, 0062; client 0.47.0; an older hub answers 404; see v3.97 | v3.97 |
+| GET /jobs/closed | Optional `group` (a project id, a repo for its jobs outside projects, or `none`) and `failed=1` (adds that group's failed and dead jobs). `closed_at` is now also set when a job is dead. Migration 0065; client 0.49.0; an older hub answers 422; see v3.99 | v3.99 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2681,7 +2682,7 @@ devices, tasks, projects and usage keeps its three values.
   |---|---|
   | lane | `personal`, `work` or `hub`. Required for a person; a device reads its own lane and gets 403 `wrong_lane` for another |
   | since | ISO 8601 time with a zone: only jobs closed at or after it, so no undated ones |
-  | cancelled | `1` adds cancelled jobs. Failed and dead jobs are never listed |
+  | cancelled | `1` adds cancelled jobs. Failed and dead jobs are listed only with `failed=1` (v3.99) |
   | limit | 1 to 200, default 100 |
   | cursor | `next_cursor` of the previous page |
 
@@ -2749,3 +2750,20 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **D1 reads per day.** The loop about 8,100, the claims about 37,000 and the other routes together about 10,300; each
   route's runs and rows are in `docs/d1-reads.md`. `GET /checks` and `GET /owner-todos` read 2 rows per item, so at most
   about 1,200 and 1,800 for a person without a filter: a page that polls one budgets it first.
+
+## Contract v3.99: one project's ended jobs
+
+- **GET /jobs/closed** takes two more optional params; without them it answers as before:
+
+  | Param | Meaning |
+  |---|---|
+  | group | Only the jobs of one group of the lane: a project id; a repo (`owner/name`), meaning its jobs outside a project; or `none`, the jobs with neither. At most 200 characters. A group without jobs gives an empty page |
+  | failed | `1` adds the group's `failed` and `dead` jobs. Without `group` it is 422 `bad_body` |
+
+  Order, paging, `since` and `cancelled` work as in v3.95. A job's `state` is `done`, `cancelled`, `failed` or `dead`.
+- **`jobs.closed_at`** (migration 0065) is also set when a job goes `dead`, by a failed completion or an expired lease on
+  its last attempt, and a retry clears it. Older `dead` and `failed` jobs take their latest `job.failed` or
+  `job.lease_expired` event's time; a job without one keeps null.
+- **Client 0.49.0:** `group` and `failed` on `ClosedJobFilter`, the wider `state` on `ClosedJob`.
+- **D1 reads per day.** About 60 timeline opens, usually one page of at most 201 rows through the index
+  `jobs_group_closed`: about 12,000. Never polled.
