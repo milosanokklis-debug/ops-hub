@@ -1,4 +1,4 @@
-/** v3.96: the Taskmaster's routes: claim and settle a check of a finished job, file its fix jobs, and the owner's to-dos. */
+/** v3.97: the Taskmaster's routes: claim and settle a check of a finished job, file its fix jobs, and the owner's to-dos. */
 import { hashTurnToken, newTurnToken, type Caller, type Lane } from "../auth";
 import { newToken } from "../events";
 import { HttpError, json, notFound } from "../http";

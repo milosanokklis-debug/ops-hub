@@ -116,7 +116,7 @@ async function seedApprovedBacklog(): Promise<void> {
   ).bind(`backlog-${i}`, `o/repo${i % 12}`, at)));
 }
 
-/** v3.96: the Taskmaster's claim at its worst: 200 waiting checks after 24 runs today. */
+/** v3.97: the Taskmaster's claim at its worst: 200 waiting checks after 24 runs today. */
 async function seedChecks(): Promise<void> {
   const at = new Date(NOW).toISOString();
   await env.DB.batch(Array.from({ length: 224 }, (_, i) => [
@@ -127,7 +127,7 @@ async function seedChecks(): Promise<void> {
   ]).flat());
 }
 
-/** v3.96: every list of GET /checks and GET /owner-todos over its cap of 100 per lane and state, and job check-0 after two
+/** v3.97: every list of GET /checks and GET /owner-todos over its cap of 100 per lane and state, and job check-0 after two
  * fix rounds; seeded uncounted by the first list entry, so the claim before it does not read it. */
 async function seedCheckLists(): Promise<void> {
   const at = new Date(NOW).toISOString();
@@ -144,7 +144,7 @@ async function seedCheckLists(): Promise<void> {
   ]);
 }
 
-/** v3.96: a write of the Taskmaster on its running check, of a finished job with one merged PR. */
+/** v3.97: a write of the Taskmaster on its running check, of a finished job with one merged PR. */
 const CHECK_WRITES: Record<string, Record<string, unknown>> = {
   release: { reason: "the run ended", failed: true },
   result: {
@@ -255,7 +255,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
   });
 
-  it("v3.96: every Taskmaster route has a budget entry", () => {
+  it("v3.97: every Taskmaster route has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
       "POST /d/v1/checks/claim", "POST /d/v1/checks/{id}/release", "POST /d/v1/checks/{id}/result", "POST /d/v1/checks/{id}/fix",
       "GET /d/v1/checks", "GET /v1/checks", "GET /v1/owner-todos", "GET /d/v1/jobs/check-0/check", "POST /d/v1/jobs/check-1/owner-todos",

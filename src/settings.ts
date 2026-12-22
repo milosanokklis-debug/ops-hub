@@ -34,7 +34,7 @@ export interface Settings {
   d1_daily_read_limit: number;
   /** v3.45: the share (50..100 %) of d1_daily_read_limit at which the tick pauses its non-essential loops. */
   d1_guard_pct: number;
-  /** v3.96: Taskmaster runs per lane and UTC day; 0 turns it off. */
+  /** v3.97: Taskmaster runs per lane and UTC day; 0 turns it off. */
   taskmaster_daily: number;
 }
 

@@ -7,7 +7,7 @@ import { FINISHED } from "./auditors";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
-/** v3.41: qa, planner, scribe, auditor and qol join the roles; v3.96: taskmaster. */
+/** v3.41: qa, planner, scribe, auditor and qol join the roles; v3.97: taskmaster. */
 export const RUN_ROLES = ["qualifier", "builder", "steven", "devops", "console", "qa", "planner", "scribe", "auditor", "qol", "taskmaster"] as const;
 /** The agent a role runs when a post names none; migration 0032 backfills old rows with the same table. */
 export const DEFAULT_AGENT: Record<(typeof RUN_ROLES)[number], string> = {

@@ -276,7 +276,7 @@ export interface Settings {
   d1_daily_read_limit?: number;
   /** v3.45: the share (50..100 %, default 80) of the daily read limit at which the hub pauses its non-essential loops. */
   d1_guard_pct?: number;
-  /** v3.96: Taskmaster runs per lane and UTC day (0..200, default 24); 0 turns it off. */
+  /** v3.97: Taskmaster runs per lane and UTC day (0..200, default 24); 0 turns it off. */
   taskmaster_daily?: number;
 }
 
@@ -296,7 +296,7 @@ export type UsageWindows = Partial<Record<UsageWindowName, UsageWindow>>;
 export interface UsageWindowsInput { windows: UsageWindows; source: "stream" | "statusline"; observed_at: string }
 export interface DeviceUsage { device_id: string; device_name: string; lane: Lane; windows: UsageWindows; source: "stream" | "statusline"; observed_at: string; updated_at: string }
 
-/** v3.41 adds qa, planner, scribe, auditor and qol; v3.96 taskmaster. */
+/** v3.41 adds qa, planner, scribe, auditor and qol; v3.97 taskmaster. */
 export type RunRole = "qualifier" | "builder" | "steven" | "devops" | "console" | "qa" | "planner" | "scribe" | "auditor" | "qol" | "taskmaster";
 export type RunOutcome = "done" | "error" | "killed" | "unknown";
 /** One agent run. Only these keys are accepted: never a prompt, result text, transcript or path. */
@@ -687,7 +687,7 @@ export interface PcAgent extends PcAgentVersion {
   run_request: Pick<PcAgentRunRequest, "id" | "state" | "created_by" | "created_at"> | null;
 }
 
-// ---- v3.96: the Taskmaster's checks of finished jobs ----
+// ---- v3.97: the Taskmaster's checks of finished jobs ----
 
 export type CheckState = "waiting" | "checking" | "settled";
 export type CheckOutcome = "confirmed" | "problems" | "waits_owner" | "cannot_verify";

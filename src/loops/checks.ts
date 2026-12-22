@@ -1,4 +1,4 @@
-/** v3.96: the Taskmaster's queue. It queues finished jobs once, requeues a job after its fixes or a ticked to-do, and frees dead runs. */
+/** v3.97: the Taskmaster's queue. It queues finished jobs once, requeues a job after its fixes or a ticked to-do, and frees dead runs. */
 import type { Lane } from "../auth";
 import { enqueue } from "../notify";
 import { iso } from "../time";

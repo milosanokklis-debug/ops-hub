@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
 
-it("v3.96 the Taskmaster's calls send the contract's routes and bodies; an empty queue is null", async () => {
+it("v3.97 the Taskmaster's calls send the contract's routes and bodies; an empty queue is null", async () => {
   const seen: string[] = [];
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const r = new Request(input, init);

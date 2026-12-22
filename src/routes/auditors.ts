@@ -344,7 +344,7 @@ const PROOF_ITEMS: Record<string, (i: Record<string, unknown>) => boolean> = {
   link: (i) => text(i.url),
 };
 
-/** v3.82: a proof (of a finding, or v3.96 of a check's item), 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
+/** v3.82: a proof (of a finding, or v3.97 of a check's item), 1 to 10 items of kind cmd, ref, metric or link, at most PROOF_MAX characters as JSON. */
 export function proofBody(v: unknown): string {
   if (v === undefined || v === null) throw new HttpError(422, "proof_required", "proof is required: 1 to 10 items of kind cmd, ref, metric or link", "proof");
   const s = JSON.stringify(v);

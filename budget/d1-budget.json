@@ -129,7 +129,7 @@
       "name": "loop:checks",
       "runs_per_day": 288,
       "max_rows_read": 42,
-      "note": "v3.96, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
+      "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
     },
     {
       "name": "loop:deliver",
@@ -502,70 +502,70 @@
       "runs_per_day": 600,
       "max_rows_read": 92,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.96: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day."
+      "note": "v3.97: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day."
     },
     {
       "name": "POST /d/v1/checks/{id}/release",
       "runs_per_day": 168,
       "max_rows_read": 17,
-      "note": "v3.96: a claimed check whose job is not ready to test (the claim entry counts 168 a day), at most once an hour per check. Measured 11 rows for the longer path, a run that ended without a result and settles: the check and its job by primary key."
+      "note": "v3.97: a claimed check whose job is not ready to test (the claim entry counts 168 a day), at most once an hour per check. Measured 11 rows for the longer path, a run that ended without a result and settles: the check and its job by primary key."
     },
     {
       "name": "POST /d/v1/checks/{id}/result",
       "runs_per_day": 72,
       "max_rows_read": 21,
-      "note": "v3.96: one per run, at most 24 runs a day in each of 3 lanes. Measured 14 rows for a confirmed result: the check, its job, PRs, fix jobs and to-dos by key. The at most 20 backlog checks per lane, once, also count the lane's checks for the summary."
+      "note": "v3.97: one per run, at most 24 runs a day in each of 3 lanes. Measured 14 rows for a confirmed result: the check, its job, PRs, fix jobs and to-dos by key. The at most 20 backlog checks per lane, once, also count the lane's checks for the summary."
     },
     {
       "name": "POST /d/v1/checks/{id}/fix",
       "runs_per_day": 40,
       "max_rows_read": 66,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.96: at most 3 new jobs per run, and most runs find nothing. Measured 44 rows for a new fix job: the job's earlier fixes (check_fixes_job), the open fixes with this fingerprint (check_fixes_fingerprint) and the job insert. allow_scan correlated:jobs: primary-key lookups of the job insert."
+      "note": "v3.97: at most 3 new jobs per run, and most runs find nothing. Measured 44 rows for a new fix job: the job's earlier fixes (check_fixes_job), the open fixes with this fingerprint (check_fixes_fingerprint) and the job insert. allow_scan correlated:jobs: primary-key lookups of the job insert."
     },
     {
       "name": "GET /d/v1/checks",
       "runs_per_day": 5,
       "max_rows_read": 410,
-      "note": "v3.96: opsctl taskmaster list, run by hand a few times a day, never polled. Measured 406 rows with every list full: at most 100 waiting, 1 running and 100 settled checks (job_checks_lane_state), each with its job by primary key, so the bound is the cap and not 1.5 times."
+      "note": "v3.97: opsctl taskmaster list, run by hand a few times a day, never polled. Measured 406 rows with every list full: at most 100 waiting, 1 running and 100 settled checks (job_checks_lane_state), each with its job by primary key, so the bound is the cap and not 1.5 times."
     },
     {
       "name": "GET /v1/checks",
       "runs_per_day": 1,
       "max_rows_read": 1210,
-      "note": "v3.96: no page calls it yet, counted once a day for a look by hand; the page that shows it (part 2) raises this to its own loads. Measured 1205 rows with every list of 3 lanes full, the most it can read. A lane or state filter reads its share."
+      "note": "v3.97: no page calls it yet, counted once a day for a look by hand; the page that shows it (part 2) raises this to its own loads. Measured 1205 rows with every list of 3 lanes full, the most it can read. A lane or state filter reads its share."
     },
     {
       "name": "GET /v1/owner-todos",
       "runs_per_day": 1,
       "max_rows_read": 1810,
-      "note": "v3.96: as GET /v1/checks: no page calls it yet. Measured 1800 rows with 100 open, done and dismissed to-dos in each of 3 lanes (owner_todos_lane_state), the most it can read; state=open is at most 600."
+      "note": "v3.97: as GET /v1/checks: no page calls it yet. Measured 1800 rows with 100 open, done and dismissed to-dos in each of 3 lanes (owner_todos_lane_state), the most it can read; state=open is at most 600."
     },
     {
       "name": "GET /d/v1/jobs/check-0/check",
       "runs_per_day": 10,
       "max_rows_read": 42,
-      "note": "v3.96: opsctl taskmaster dry-run, by hand. Measured 28 rows for a job after two fix rounds of 3 jobs: its checks, fixes and to-dos by job id."
+      "note": "v3.97: opsctl taskmaster dry-run, by hand. Measured 28 rows for a job after two fix rounds of 3 jobs: its checks, fixes and to-dos by job id."
     },
     {
       "name": "POST /d/v1/jobs/check-1/owner-todos",
       "runs_per_day": 20,
       "max_rows_read": 9,
-      "note": "v3.96: a Builder or the Taskmaster records a step only the owner can do, a few a day. Measured 6 rows, all by key."
+      "note": "v3.97: a Builder or the Taskmaster records a step only the owner can do, a few a day. Measured 6 rows, all by key."
     },
     {
       "name": "POST /v1/owner-todos/{id}/done",
       "runs_per_day": 10,
       "max_rows_read": 27,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.96: the owner ticks a step, a few a day. Measured 18 rows, with the fresh check it queues. allow_scan correlated:jobs: the to-do's job by primary key."
+      "note": "v3.97: the owner ticks a step, a few a day. Measured 18 rows, with the fresh check it queues. allow_scan correlated:jobs: the to-do's job by primary key."
     },
     {
       "name": "POST /v1/owner-todos/{id}/dismiss",
       "runs_per_day": 10,
       "max_rows_read": 15,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.96: the owner dismisses a step, a few a day. Measured 10 rows. allow_scan correlated:jobs: the to-do's job by primary key."
+      "note": "v3.97: the owner dismisses a step, a few a day. Measured 10 rows. allow_scan correlated:jobs: the to-do's job by primary key."
     }
   ]
 }
