@@ -212,6 +212,7 @@ async function requestFor(name: string): Promise<Request> {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
+  if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
     await seedChecks();
@@ -253,6 +254,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/console/finish", "POST /v1/jobs/job-100/flags"]));
+  });
+
+  it("d0227580: GET /jobs/history and POST /runs have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/jobs/history", "POST /d/v1/runs"]));
   });
 
   it("v3.97: every Taskmaster route has a budget entry", () => {

@@ -91,6 +91,8 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
   const lane = o.lane ? "r.lane = ?2" : "?2 IS NULL";
   const open = o.running ? " AND r.ended_at IS NULL" : "";
   const order = o.running ? "+started_at" : "started_at";
+  // A `?4 IS NULL OR` term cannot use UNIQUE(device_id, run_key), so the one-run read-back drops it: https://www.sqlite.org/optoverview.html
+  const one = o.deviceId && o.runKey ? "r.device_id = ?4 AND r.run_key = ?5" : "(?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)";
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM (
        SELECT r.id, r.device_id, d.name AS device_name, r.lane, r.run_key, r.role, r.agent, r.job_id, j.title AS job_title, r.repo,
@@ -98,7 +100,7 @@ async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null
          r.cost_usd, r.num_turns, r.duration_ms, r.updated_at,
          (r.ended_at IS NULL AND COALESCE(j.state NOT IN ${FINISHED}, 1) AND max(r.updated_at, COALESCE(d.last_seen_at, '')) > ?1) AS running
        FROM agent_runs r JOIN devices d ON d.id = r.device_id LEFT JOIN jobs j ON j.id = r.job_id
-       WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND (?4 IS NULL OR r.device_id = ?4) AND (?5 IS NULL OR r.run_key = ?5)${o.agent ? " AND r.agent = ?8" : ""}
+       WHERE ${lane}${open} AND (?3 IS NULL OR r.started_at >= ?3) AND ${one}${o.agent ? " AND r.agent = ?8" : ""}
      ) WHERE ?6 = 0 OR running = 1
      ORDER BY ${order} DESC, id DESC LIMIT ?7`,
   ).bind(stale, o.lane ?? null, o.since ?? null, o.deviceId ?? null, o.runKey ?? null, o.running ? 1 : 0, o.limit ?? 50, ...(o.agent ? [o.agent] : [])).all<RunRow>();
