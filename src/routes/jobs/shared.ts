@@ -247,6 +247,8 @@ export const AGENTS = ["ops-builder", "local-builder", "agent-researcher", "agen
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
 /** SQL on `jobs`: its Builder was removed from the hub (an audit job's agent is its auditor). */
 export const AGENT_REMOVED = `(auditor IS NULL AND agent NOT IN ${AGENT_SQL})`;
+/** SQL assignment on `jobs`: drops a requested agent that was removed, which no qualify could match. */
+export const KEEP_LIVE_REQUEST = `requested_agent = CASE WHEN requested_agent IN ${AGENT_SQL} THEN requested_agent END`;
 
 const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
   WHEN ${DECISION} = 'job.approved' AND NOT ${AGENT_REMOVED} THEN 'approved'
@@ -260,7 +262,7 @@ const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
 export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = ${to}, requested_agent = CASE WHEN requested_agent IN ${AGENT_SQL} THEN requested_agent END, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, ${KEEP_LIVE_REQUEST}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id, ...gb),
     eventFor(db, "jobs", token, m, JOB_DATA),

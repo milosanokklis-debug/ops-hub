@@ -2814,7 +2814,8 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Migration 0067** runs once. `awaiting_approval` and `approved` jobs on a removed agent go to `qualifying` with `agent`
   null, no lease, attempts 0 and a `decision_note`; the owner approves the new handoff. Jobs not yet building lose a removed
   `requested_agent`. Building, review and ended jobs are not touched.
-- **Retry and reopen.** A retried job on a removed agent goes to `qualifying`, without its removed `requested_agent`. A
+- **Retry, lapsed lease and reopen.** A job on a removed agent that is retried, or whose lease expires while building, goes
+  to `qualifying` (not `approved`), without its removed `requested_agent`. A
   reopened one stays in `review` with a devops flag: no Builder can take it.
 - **D1 reads per day.** No new query.
 - **Client.** No release: the `Agent` type keeps both names, so old jobs still type.
