@@ -63,6 +63,14 @@ describe("retired agents ui-forge and ui-builder", () => {
     expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, QUALIFY)).status).toBe(200);
   });
 
+  it("a retried audit job, whose agent is the auditor, stays approved", async () => {
+    const d = await makeDevice("work");
+    const id = await approvedOnRetired(d);
+    await set(id, "state = 'dead', agent = 'agent-audit', requested_agent = NULL, auditor = 'agent-audit'");
+    expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200);
+    expect(await read(id)).toMatchObject({ state: "approved", agent: "agent-audit" });
+  });
+
   it("a reopened job of one waits in review for Devops, since no Builder can take it", async () => {
     const d = await makeDevice("work");
     const id = await approvedOnRetired(d);
