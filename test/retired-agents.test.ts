@@ -79,15 +79,32 @@ describe("retired agents ui-forge and ui-builder", () => {
     expect(await read(id)).toMatchObject({ state: "approved", agent: "agent-audit" });
   });
 
-  it.each([["working", 1], ["waiting on the owner", 0]])("a running job of one that is %s goes to the Qualifier when its lease expires", async (_, attempts) => {
-    const d = await makeDevice("work");
-    const id = await approvedOnRetired(d);
+  const lapse = async (id: string) => {
     await set(id, "state = 'building', attempts = 0, claimed_by = 'dev-x', lease_expires_at = '2026-01-01T00:00:00.000Z'");
-    if (attempts === 0) {
-      await env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, 'q', '2026-01-01T00:00:00.000Z', 'owner')").bind(crypto.randomUUID(), id).run();
-    }
     await expireLeases(env.DB, Date.now());
-    expect(await read(id)).toMatchObject({ state: "qualifying", requested_agent: null, attempts });
+  };
+
+  it("a running job of one goes to the Qualifier when its lease expires", async () => {
+    const id = await approvedOnRetired(await makeDevice("work"));
+    await lapse(id);
+    expect(await read(id)).toMatchObject({ state: "qualifying", requested_agent: null, attempts: 1 });
+  });
+
+  it("one that waits on the owner goes to the Qualifier after the answer", async () => {
+    const id = await approvedOnRetired(await makeDevice("work"));
+    const q = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, 'q', '2026-01-01T00:00:00.000Z', 'owner')").bind(q, id).run();
+    await lapse(id);
+    expect(await read(id)).toMatchObject({ state: "needs_answers", requested_agent: null, attempts: 0 });
+    expect((await personCall("POST", `/questions/${q}/answer`, { answer: "yes" })).status).toBe(200);
+    expect((await read(id)).state).toBe("qualifying");
+  });
+
+  it("a running job of a live agent goes back to approved and keeps its requested agent", async () => {
+    const id = await approvedOnRetired(await makeDevice("work"));
+    await set(id, "agent = 'ui-qa', requested_agent = 'ui-qa'");
+    await lapse(id);
+    expect(await read(id)).toMatchObject({ state: "approved", agent: "ui-qa", requested_agent: "ui-qa" });
   });
 
   it("a reopened job of one waits in review for Devops, since no Builder can take it", async () => {
