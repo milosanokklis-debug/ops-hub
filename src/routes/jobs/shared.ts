@@ -245,9 +245,11 @@ export const APPROVED = `COALESCE(${DECISION},
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "local-builder", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+/** SQL on `jobs`: its Builder was removed from the hub (an audit job's agent is its auditor). */
+export const AGENT_REMOVED = `(auditor IS NULL AND agent NOT IN ${AGENT_SQL})`;
 
 const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
-  WHEN ${DECISION} = 'job.approved' AND agent IN ${AGENT_SQL} THEN 'approved'
+  WHEN ${DECISION} = 'job.approved' AND NOT ${AGENT_REMOVED} THEN 'approved'
   ELSE 'qualifying' END`;
 /**
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
