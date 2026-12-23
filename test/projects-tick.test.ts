@@ -254,7 +254,7 @@ describe("v3.48 dead jobs of an AUTO project are retried", () => {
     await projectsLoop(env.DB, now - 3 * 86_400_000);
     const [a] = await sectionJobs(p.id);
     if (approved) await env.DB.prepare("INSERT INTO events (at, actor, type, subject_id) VALUES (?, 'person:o', 'job.approved', ?)").bind(minsAgo(mins + 60), a.id).run();
-    await env.DB.prepare("UPDATE jobs SET state = 'dead', attempts = 3, note = 'repo clone mismatch', auto_retries = ?, updated_at = ? WHERE id = ?").bind(retries, minsAgo(mins), a.id).run();
+    await env.DB.prepare("UPDATE jobs SET state = 'dead', agent = 'ops-builder', attempts = 3, note = 'repo clone mismatch', auto_retries = ?, updated_at = ? WHERE id = ?").bind(retries, minsAgo(mins), a.id).run();
     return a.id;
   };
   const row = (id: string) => env.DB.prepare("SELECT state, attempts, auto_retries FROM jobs WHERE id = ?").bind(id).first<{ state: string; attempts: number; auto_retries: number }>();
