@@ -1,5 +1,6 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { expireLeases } from "../src/lease";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn } from "./console-helpers";
 
@@ -19,7 +20,6 @@ async function qualifying(d: TestDevice): Promise<string> {
   return id;
 }
 
-/** A job the owner approved, whose agent was retired afterwards. */
 async function approvedOnRetired(d: TestDevice): Promise<string> {
   const id = await qualifying(d);
   expect((await deviceCall(d, "POST", `/queue/${id}/qualify`, QUALIFY)).status).toBe(200);
@@ -77,6 +77,17 @@ describe("retired agents ui-forge and ui-builder", () => {
     await set(id, "state = 'dead', agent = 'agent-audit', requested_agent = NULL, auditor = 'agent-audit'");
     expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200);
     expect(await read(id)).toMatchObject({ state: "approved", agent: "agent-audit" });
+  });
+
+  it.each([["working", 1], ["waiting on the owner", 0]])("a running job of one that is %s goes to the Qualifier when its lease expires", async (_, attempts) => {
+    const d = await makeDevice("work");
+    const id = await approvedOnRetired(d);
+    await set(id, "state = 'building', attempts = 0, claimed_by = 'dev-x', lease_expires_at = '2026-01-01T00:00:00.000Z'");
+    if (attempts === 0) {
+      await env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?, ?, 'q', '2026-01-01T00:00:00.000Z', 'owner')").bind(crypto.randomUUID(), id).run();
+    }
+    await expireLeases(env.DB, Date.now());
+    expect(await read(id)).toMatchObject({ state: "qualifying", requested_agent: null, attempts });
   });
 
   it("a reopened job of one waits in review for Devops, since no Builder can take it", async () => {
