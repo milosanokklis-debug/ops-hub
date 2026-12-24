@@ -129,6 +129,17 @@ describe("f25e64b8 a job with an open after-merge item is not done", () => {
     expect((await jobRow(unheld)).state).toBe("done");
   });
 
+  it("f25e64b8 a merged PR the hub did not know of keeps the items due when the known ones were dropped", async () => {
+    const d = await makeDevice("work");
+    const pr = prUrl();
+    const id = await reviewJob(d, [pr]);
+    expect((await settle(d, id, { url: pr, state: "dropped", reason: "replaced" })).status).toBe(200);
+    for (const merged of [prUrl(), pr]) {
+      expect((await errorOf(await complete(d, id, { merged_prs: [merged] }))).error).toBe("after_merge_open");
+    }
+    expect((await jobRow(id)).state).toBe("review");
+  });
+
   it("f25e64b8 a failed result is not held", async () => {
     const d = await makeDevice("work");
     const id = await reviewJob(d, [prUrl()]);
