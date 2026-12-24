@@ -8,7 +8,7 @@ import type {
   Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
-  AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, SettlePrInput, UnfinishedPr, UsageWindowsInput,
+  AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, AfterMergeInput, SettlePrInput, UnfinishedPr, UsageWindowsInput,
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
   CheckFilter, CheckFixInput, CheckFixResult, CheckResultInput, ClaimedCheck, JobCheck, JobCheckStatus, OwnerTodo, OwnerTodoFilter, OwnerTodoInput,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
@@ -271,6 +271,8 @@ export function deviceClient(o: DeviceClientOptions) {
         setDrive: (id: string, drive: Drive) => t<Job>("POST", `${job(id)}/drive`, { drive }),
         /** v3.25, owner turns only: lets a PLAN job merge. */
         allowMerge: (id: string, note?: string) => t<Job>("POST", `${job(id)}/allow-merge`, note === undefined ? {} : { note }),
+        /** v3.101, owner turns only */
+        setAfterMerge: (id: string, p: AfterMergeInput) => t<Job>("POST", `${job(id)}/after-merge`, p),
         /** v3.64, owner turns only: approves the job's infra cost (never Grafana). */
         approveInfra: (id: string, note?: string) => t<Job>("POST", `${job(id)}/infra-approve`, note === undefined ? {} : { note }),
         /** v3.36: a project in PLAN drive in the console's lane, created_by console:<lane>. */
@@ -379,6 +381,8 @@ export function personClient(o: PersonClientOptions) {
     postJobChat: (id: string, text: string) => send<JobChatMessage>("POST", `/jobs/${seg(id)}/chat`, { text }),
     /** Lets a PLAN job merge; the listener merges it once CI is green. */
     allowMerge: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/allow-merge`, note === undefined ? {} : { note }),
+    /** v3.101 */
+    setAfterMerge: (id: string, p: AfterMergeInput) => send<Job>("POST", `/jobs/${seg(id)}/after-merge`, p),
     /** v3.64: approves the job's infra cost from qualifying on: on the estimate, or on Kevin's review once it exists. */
     approveInfra: (id: string, note?: string) => send<Job>("POST", `/jobs/${seg(id)}/infra-approve`, note === undefined ? {} : { note }),
     /** v3.78: the job's proofs, oldest first. */

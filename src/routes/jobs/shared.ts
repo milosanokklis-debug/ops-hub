@@ -4,7 +4,7 @@ import { eventFor, newToken, type EventMeta } from "../../events";
 import { HttpError, json, notFound } from "../../http";
 import type { Ctx } from "../../router";
 import { enqueue, helpmeeNotice } from "../../notify";
-import { LANES, PR_URL, prUrls } from "../../validate";
+import { badBody, LANES, PR_URL, prUrls } from "../../validate";
 import { wrongLane } from "../tasks";
 
 export const LEASE_MS = 10 * 60 * 1000;
@@ -17,7 +17,7 @@ export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "re
 /** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
 export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
-export const JSON_COLS = ["related_repos", "pr_urls"] as const;
+export const JSON_COLS = ["related_repos", "pr_urls", "after_merge"] as const;
 /**
  * Contract v3.24: the job state as reads show it. Cancel stores `failed` with a note starting "cancelled"; reads show
  * that as `cancelled`. Writes and guards use the stored `state`.
@@ -116,7 +116,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), estimate: estimateOf(r.estimate), infra_estimate: estimateOf(r.infra_estimate), infra_review: estimateOf(r.infra_review), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), after_merge: list(r.after_merge), estimate: estimateOf(r.estimate), infra_estimate: estimateOf(r.infra_estimate), infra_review: estimateOf(r.infra_review), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -377,12 +377,30 @@ export const mergedPrs = (db: D1Database, id: string, token: string, now: string
 export const UNSETTLED = "state != 'merged' AND dropped_at IS NULL";
 /**
  * SQL (one row, in a query on `jobs`): `total` and `urls` (a JSON list): the job's PRs, from pr_url (free text: only one
- * recordPrs recorded), pr_urls and its job_prs rows together; `open`: a JSON list of those not settled. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
+ * recordPrs recorded), pr_urls and its job_prs rows together; `open`: a JSON list of those not settled; `kept`: how many are not dropped. `given` and `settled` are SQL of JSON url lists: PRs this write adds, and PRs it settles.
  */
 export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS total, json_group_array(u.url) AS urls,
-    json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open
+    json_group_array(u.url) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND NOT (${UNSETTLED})) AND u.url NOT IN (SELECT value FROM json_each(${settled}))) AS open,
+    COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM job_prs s WHERE s.url = u.url AND s.state != 'merged' AND s.dropped_at IS NOT NULL)) AS kept
   FROM (SELECT url FROM job_prs WHERE url = jobs.pr_url UNION SELECT value FROM json_each(COALESCE(jobs.pr_urls, '[]')) UNION SELECT url FROM job_prs WHERE job_id = jobs.id
     UNION SELECT value FROM json_each(${given})) u`;
+
+/** v3.101: SQL on `jobs`: the after-merge items without a passing proof, as a JSON list (the same rule as opsctl's proof.py). */
+export const AFTER_MERGE_OPEN = `(SELECT json_group_array(a.value) FROM json_each(jobs.after_merge) a WHERE NOT EXISTS (SELECT 1 FROM job_proofs f
+  WHERE f.job_id = jobs.id AND f.step = a.value AND f.kind NOT IN ('test-red', 'rerun')
+    AND (f.exit_code = 0 OR (f.exit_code IS NULL AND f.link IS NOT NULL AND f.kind IN ('screenshot', 'file', 'commit')))))`;
+/** v3.101: SQL on `jobs`: no after-merge item is open. */
+export const AFTER_MERGE_PROVEN = `(jobs.after_merge = '[]' OR ${AFTER_MERGE_OPEN} = '[]')`;
+/** v3.101: SQL on `jobs`: no after-merge item holds `done`: none is open, or every PR of the job was dropped, so nothing shipped. A write that merges a PR uses AFTER_MERGE_PROVEN. */
+export const AFTER_MERGE_CLEAR = `(${AFTER_MERGE_PROVEN} OR (SELECT p.total > 0 AND p.kept = 0 FROM (${jobPrs()}) p))`;
+
+/** v3.101: a list of proof step keys, "1".."999" or "done:1".."done:999", each once. */
+export function afterMergeKeys(v: unknown, name: string): string[] {
+  if (!Array.isArray(v) || v.length > 100 || v.some((k) => typeof k !== "string" || !/^(done:)?[1-9]\d{0,2}$/.test(k)) || new Set(v).size !== v.length) {
+    throw badBody(`${name} must be a list of at most 100 different step keys: 1..999 or done:1..done:999`);
+  }
+  return v as string[];
+}
 
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;

@@ -208,7 +208,7 @@
       "name": "GET /d/v1/jobs/job-100/proofs",
       "runs_per_day": 400,
       "max_rows_read": 301,
-      "note": "v3.78: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
+      "note": "v3.78: opsctl job qa-request, done and proof check (about 4 per job, 50 jobs a day: 200), plus the listener: at most hourly per held PLAN job (2 at once: 48), and on a merged job with open after-merge items (v3.101) only while the job keeps changing or the read fails, about 9 in its first hour and 6 in each later one: a few such jobs a day, about 2 hours each, is 60, and one that changes all day 148. The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "GET /v1/jobs/job-100/proofs",
@@ -592,6 +592,20 @@
       "runs_per_day": 40,
       "max_rows_read": 100,
       "note": "v3.98: once per PR of a done job in a repo without the webhook, or dropped (measured 66 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /v1/jobs/{half-done}/after-merge",
+      "runs_per_day": 5,
+      "max_rows_read": 50,
+      "note": "v3.101: the owner marks after-merge items by hand, a few times a day, never polled (measured 33 + 50%): the job by primary key, the guarded update, its event and audit row, the read-back. allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /d/v1/console/jobs/{half-done}/after-merge",
+      "runs_per_day": 5,
+      "max_rows_read": 56,
+      "note": "v3.101: the same handler from a console in an owner turn (opsctl console after-merge), plus the turn's checks (measured 37 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
       "allow_scan": ["correlated:jobs"]
     },
     {

@@ -242,6 +242,16 @@ async function requestFor(name: string): Promise<Request> {
   if (path === "/d/v1/prs?unfinished=1") await seedHalfDone();
   if (path === "/d/v1/jobs/{half-done}/reopen") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/reopen`, { reason: "PR open", open_prs: [HALF_DONE_PR] });
   if (path === "/d/v1/jobs/{half-done}/prs/settle") return deviceReq(work, method, `/jobs/${await seedHalfDone()}/prs/settle`, { url: HALF_DONE_PR, state: "merged" });
+  if (path.endsWith("/jobs/{half-done}/after-merge")) {
+    const id = await seedHalfDone();
+    await env.DB.prepare("UPDATE jobs SET state = 'review', closed_at = NULL WHERE id = ?").bind(id).run();
+    const body = { items: ["3", "done:2"], reason: "proven after the deploy" };
+    if (path.startsWith("/v1/")) return personReq(method, `/jobs/${id}/after-merge`, body);
+    const token = await consoleTurn(work);
+    const req = await deviceReq(work, method, `/console/jobs/${id}/after-merge`, body);
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -296,6 +306,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect(runs["GET /d/v1/prs?unfinished=1"] % 144).toBe(0);
     expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/jobs/{half-done}/reopen", "POST /d/v1/jobs/{half-done}/prs/settle"]));
+  });
+
+  it("f25e64b8: both after-merge routes have a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/{half-done}/after-merge", "POST /d/v1/console/jobs/{half-done}/after-merge"]));
   });
 
   it("every tick loop has a budget entry", () => {

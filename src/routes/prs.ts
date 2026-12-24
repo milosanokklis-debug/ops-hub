@@ -4,7 +4,7 @@ import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { isoTime, oneOf, onlyKeys, prUrls, reqStr } from "../validate";
-import { APPROVED, closeQuestions, JOB_DATA, jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
+import { AFTER_MERGE_CLEAR, APPROVED, closeQuestions, JOB_DATA, jobHead, jobPrs, oneJob, UNSETTLED } from "./jobs/shared";
 import { readLane } from "./lane-query";
 
 /** Records that a PR of the job merged, or that it is deliberately dropped (with the reason), so it no longer holds `done`. */
@@ -35,7 +35,7 @@ async function settle(c: Ctx): Promise<Response> {
     // Nobody holds the job, so nobody would complete it.
     db.prepare(
       `UPDATE jobs SET state = 'done', closed_at = ?1, updated_at = ?1, wtoken = ?2
-       WHERE id = ?3 AND flow = 'v3' AND state = 'review' AND claimed_by IS NULL AND (SELECT p.open FROM (${jobPrs()}) p) = '[]'`,
+       WHERE id = ?3 AND flow = 'v3' AND state = 'review' AND claimed_by IS NULL AND (SELECT p.open FROM (${jobPrs()}) p) = '[]' AND ${AFTER_MERGE_CLEAR}`,
     ).bind(now, token, id),
     eventFor(db, "jobs", token, m, JOB_DATA),
     ...closeQuestions(db, token, { ...m, type: "question.closed" }),
