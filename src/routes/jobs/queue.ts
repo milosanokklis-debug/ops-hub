@@ -7,7 +7,7 @@ import { jsonBody, type Ctx } from "../../router";
 import { badBody, bool, int, oneOf, onlyKeys, PR_URL, prUrls, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
-import { AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AFTER_MERGE_CLEAR, AFTER_MERGE_OPEN, afterMergeKeys, AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -121,7 +121,7 @@ export function complete(c: Ctx): Promise<Response> {
     return {
       set: sets.join(", "),
       binds,
-      ...(result === "done" && cur.flow === "v3" ? { guard: `(SELECT p.total < 2 OR p.open = '[]' FROM (${prs}) p)`, guardBinds: prBinds } : {}),
+      ...(result === "done" && cur.flow === "v3" ? { guard: `(SELECT p.total < 2 OR p.open = '[]' FROM (${prs}) p) AND ${AFTER_MERGE_CLEAR}`, guardBinds: prBinds } : {}),
       extra: (token) => [
         ...closeQuestions(c.env.DB, token, meta(c, "question.closed")),
         ...recordPrs(c.env.DB, c.params[0], token, iso(c.now), named),
@@ -132,18 +132,21 @@ export function complete(c: Ctx): Promise<Response> {
   return op.catch(async (e) => {
     if (result !== "done" || !(e instanceof HttpError && e.error === "lease_lost")) throw e;
     const held = await c.env.DB.prepare(
-      `SELECT (SELECT p.open FROM (${prs}) p) AS open FROM jobs
+      `SELECT (SELECT CASE WHEN p.total < 2 THEN '[]' ELSE p.open END FROM (${prs}) p) AS open,
+         CASE WHEN ${AFTER_MERGE_CLEAR} THEN '[]' ELSE ${AFTER_MERGE_OPEN} END AS items FROM jobs
        WHERE id = ? AND flow = 'v3' AND claimed_by = ? AND (state = 'review' OR (state IN ${RUNNING} AND lease_expires_at > ?))`,
-    ).bind(...prBinds, c.params[0], deviceId(c.caller), iso(c.now)).first<{ open: string }>();
+    ).bind(...prBinds, c.params[0], deviceId(c.caller), iso(c.now)).first<{ open: string; items: string }>();
     const open = held ? (JSON.parse(held.open) as string[]) : [];
-    if (!open.length) throw e;
-    throw new HttpError(409, "prs_open", `the job is not done: ${open.join(", ")} not merged; merge each one, or drop it with a reason`);
+    if (open.length) throw new HttpError(409, "prs_open", `the job is not done: ${open.join(", ")} not merged; merge each one, or drop it with a reason`);
+    const items = held ? (JSON.parse(held.items) as string[]) : [];
+    if (items.length) throw new HttpError(409, "after_merge_open", `the job is not done: no passing proof yet for the after-merge items ${items.join(", ")}; prove each one, then complete the job again`);
+    throw e;
   });
 }
 
 export async function qualify(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "repo", "related_repos", "estimate", "infra_estimate"]);
+  onlyKeys(b, ["handoff", "brief", "agent", "tier", "mode", "reasoning", "repo", "related_repos", "estimate", "infra_estimate", "after_merge"]);
   const handoff = reqStr(b.handoff, "handoff", 100_000);
   const brief = reqStr(b.brief, "brief", 2000);
   const agent = oneOf(b.agent, "agent", AGENTS);
@@ -156,6 +159,8 @@ export async function qualify(c: Ctx): Promise<Response> {
   const estimate = b.estimate === undefined ? null : JSON.stringify(estimateBody(b.estimate));
   // v3.64: optional on every lane (opsctl requires it on the work lane); stored as JSON text, null when not given.
   const infra = keepApproval(b.infra_estimate === undefined ? null : JSON.stringify(infraEstimateBody(b.infra_estimate)));
+  const afterMerge = b.after_merge === undefined ? [] : afterMergeKeys(b.after_merge, "after_merge");
+  if (afterMerge.length && agent === "local-builder") throw badBody("a local-builder job has no merge: after_merge must be empty");
   // v3.4: never while an owner question is open (lane and existence are checked first).
   const head = await jobHead(c, c.params[0]);
   if (head.requested_agent && head.requested_agent !== agent) throw new HttpError(422, "agent_mismatch", `the owner requested agent ${head.requested_agent}; qualify with it`);
@@ -183,8 +188,8 @@ export async function qualify(c: Ctx): Promise<Response> {
     if (cur.flow !== "v3" || cur.state !== "qualifying") throw badState(`a ${cur.state} job cannot be qualified`);
     return {
       guard: `NOT ${PLAN_UNREAD}`,
-      set: `handoff = ?, handoff_at = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, ${infra.set}, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL`,
-      binds: [handoff, iso(c.now), brief, agent, tier, mode, reasoning, repo, related, estimate, ...infra.binds],
+      set: `handoff = ?, handoff_at = ?, brief = ?, agent = ?, tier = ?, mode = ?, reasoning = ?, repo = COALESCE(?, repo), related_repos = COALESCE(?, related_repos), estimate = ?, after_merge = ?, ${infra.set}, state = 'awaiting_approval', lease_expires_at = NULL, claimed_by = NULL`,
+      binds: [handoff, iso(c.now), brief, agent, tier, mode, reasoning, repo, related, estimate, JSON.stringify(afterMerge), ...infra.binds],
     };
   });
 }
