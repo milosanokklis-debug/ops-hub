@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { afterMergeKeys, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -217,5 +217,35 @@ export async function allowMerge(c: Ctx): Promise<Response> {
     auditRow(db, c, `merge allowed by ${m.actor}${note ? `: ${note}` : ""}`, "jobs", token),
   ]);
   if (upd.results.length === 0) throw badState("only a PLAN job not yet done or allowed can be allowed to merge");
+  return json(await oneJob(db, id));
+}
+
+const AFTER_MERGE_STATES = ["approved", "building", "review"];
+
+/** v3.101: the owner (a person, or the console in an owner turn) replaces the list of steps and Done-when items proven only after the merge. */
+export async function setAfterMerge(c: Ctx): Promise<Response> {
+  if (c.caller.kind === "device" && !c.caller.console) throw forbidden("only the owner, or the console in an owner turn, marks after-merge items");
+  ownerTurnOnly(c, "marks after-merge items");
+  const b = jsonBody(c);
+  onlyKeys(b, ["items", "reason"]);
+  const items = afterMergeKeys(b.items, "items");
+  const reason = reqStr(b.reason, "reason", 2000);
+  const id = c.params[0];
+  await jobHead(c, id);
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, "job.after_merge");
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET after_merge = ?, updated_at = ?, wtoken = ?
+       WHERE id = ? AND flow = 'v3' AND agent IS NOT 'local-builder' AND state IN (SELECT value FROM json_each(?)) RETURNING id`,
+    ).bind(JSON.stringify(items), m.at, token, id, JSON.stringify(AFTER_MERGE_STATES)),
+    db.prepare(
+      `INSERT INTO events (at, actor, type, subject_id, data)
+       SELECT ?, ?, ?, id, json_object('state', state, 'attempts', attempts, 'after_merge', json(after_merge), 'reason', ?) FROM jobs WHERE wtoken = ?`,
+    ).bind(m.at, m.actor, m.type, reason, token),
+    auditRow(db, c, `after-merge items set to ${items.join(", ") || "none"} by ${m.actor}: ${reason}`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) throw badState(`only an ${AFTER_MERGE_STATES.join(", ")} job that merges a PR takes after-merge items`);
   return json(await oneJob(db, id));
 }

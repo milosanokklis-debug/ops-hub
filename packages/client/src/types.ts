@@ -92,6 +92,8 @@ export interface Job {
   related_repos?: string[];
   /** Every PR the job opened, one per repo; pr_url stays the primary repo's. */
   pr_urls?: string[];
+  /** v3.101: the steps ("3") and Done-when items ("done:2") proven only after the merge; the job is not done before. */
+  after_merge?: string[];
   /** repo followed by related_repos: every repo the job touches, so a device can lock them all. */
   repos?: string[];
   /** v3.25: plan (the owner shapes the plan with the Qualifier and allows the merge) or auto. Absent from an older hub. */
@@ -185,7 +187,7 @@ export interface ClosedJob {
   /** When the job was completed or cancelled, or stopped for good (failed, dead); null on an old job whose event is missing. */
   closed_at: string | null;
 }
-export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate; /** v3.64 */ infra_estimate?: InfraEstimateInput }
+export interface QualifyInput { handoff: string; brief: string; agent: string; tier: Tier; mode: Mode; reasoning: string; /** v3.51: sets the main repo of a job created without one */ repo?: string; /** replaces the list set at create */ related_repos?: string[]; /** v3.32 */ estimate?: Estimate; /** v3.64 */ infra_estimate?: InfraEstimateInput; /** v3.101 */ after_merge?: string[] }
 export interface JobProgressInput { text: string; issue_url?: string; pr_url?: string; step?: number; of?: number; session_ref?: string; branch?: string; pr_urls?: string[] }
 /** The holder raises its job to critical; lowering is refused. */
 export interface RaiseModeInput { mode: "critical"; reason: string }
@@ -195,6 +197,8 @@ export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_
 /** v3.98: open_prs: the job's PRs still open on GitHub, at least one. */
 export interface ReopenInput { reason: string; open_prs: string[] }
 /** v3.98: a drop needs a reason. */
+/** v3.101: replaces the job's after-merge items ([] clears them). */
+export interface AfterMergeInput { items: string[]; reason: string }
 export type SettlePrInput = { url: string; state: "merged"; reason?: string } | { url: string; state: "dropped"; reason: string };
 
 /** v3.41: PC metrics on a heartbeat; each optional. */

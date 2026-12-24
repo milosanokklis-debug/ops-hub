@@ -108,6 +108,11 @@ in a console turn, `setDrive` and `allowMerge` (owner turns only). Rules: `docs/
 `allowMerge` and `Job.merge_allowed_at`/`merge_allowed_by` are legacy: kept for compatibility, no effect on merging
 (a PLAN job merges like an AUTO job, per its mode, on green CI).
 
+## After-merge items (0.51.0, contract v3.101)
+
+`Job.after_merge` lists the steps (`"3"`) and Done-when items (`"done:2"`) proven only after the merge. A person, or a
+console turn of the owner, replaces it with `setAfterMerge(id, { items, reason })`. Rules: `docs/contract.md` v3.101.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim

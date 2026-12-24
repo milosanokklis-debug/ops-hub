@@ -104,6 +104,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /checks/claim, /checks/:id/release, /result, /fix; GET /checks, /jobs/:id/check; POST /jobs/:id/owner-todos; GET /owner-todos, POST /owner-todos/:id/done, /dismiss; POST /runs role `taskmaster`; setting `taskmaster_daily` | The Taskmaster tests finished jobs: a queue of checks, their results, fix jobs, and steps only the owner can do. No job state or existing route changes. Migrations 0061, 0062; client 0.47.0; an older hub answers 404; see v3.97 | v3.97 |
 | Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0066; client 0.50.0; see v3.98 | v3.98 |
 | GET /jobs/closed | Optional `group` (a project id, a repo for its jobs outside projects, or `none`) and `failed=1` (adds that group's failed and dead jobs). `closed_at` is now also set when a job is dead. Migration 0065; client 0.49.0; an older hub answers 422; see v3.99 | v3.99 |
+| POST /queue/:id/qualify, new POST /jobs/:id/after-merge and /console/jobs/:id/after-merge, POST /queue/:id/complete, the PR webhook, POST /jobs/:id/prs/settle | Job field `after_merge`: steps and Done-when items proven only after the merge. A job with an unproven one stays in its state when its last PR merges, and `complete` is 409 `after_merge_open`. An empty list changes nothing. Migration 0068; client 0.51.0; an older hub answers 422 or 404; see v3.101 | v3.101 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -535,6 +536,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | progress | ProgressEntry[] | The progress log, oldest first (v3.8) |
 | related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
 | pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
+| after_merge | string[] | The steps (`"3"`) and Done-when items (`"done:2"`) proven only after the merge (v3.101); `[]` for most jobs |
 | repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
 | drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
 | merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto`. Legacy: kept for compatibility, no effect on merging. |
@@ -2804,3 +2806,25 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Client 0.49.0:** `group` and `failed` on `ClosedJobFilter`, the wider `state` on `ClosedJob`.
 - **D1 reads per day.** About 60 timeline opens, usually one page of at most 201 rows through the index
   `jobs_group_closed`: about 12,000. Never polled.
+
+## Contract v3.101: steps and Done-when items proven after the merge
+
+- **`jobs.after_merge`** (migration 0068): a JSON list of proof step keys, `"3"` (step 3) or `"done:2"` (the second
+  Done-when item), default `[]`. Job reads return it on v3 jobs. The handoff text is never edited.
+- **POST /queue/:id/qualify** takes optional `after_merge` (at most 100 different keys, `1`..`999` or
+  `done:1`..`done:999`, else 422). Without it the list becomes `[]`. A `local-builder` job has no merge: 422 for a
+  list that is not empty.
+- **An item is proven** by one job proof (v3.78) with its key: `exit_code` 0, or no exit code and a `screenshot`,
+  `file` or `commit` link. A `test-red` or `rerun` proof never counts. No sha is compared.
+- **`done` waits.** While an item is unproven, the merge webhook and `prs/settle` record the PR as merged and leave the
+  job in its state with its holder, and `POST /queue/:id/complete` with `done` is 409 `after_merge_open`; the detail
+  names the open items. An open PR of a multi-PR job is reported first (`prs_open`). With every item proven,
+  `complete` ends the job. A job whose PRs were all dropped ends without them: nothing shipped.
+- **POST /jobs/:id/after-merge** (person) and **POST /console/jobs/:id/after-merge** (owner turn) `{items, reason}`
+  replace the list on an `approved`, `building` or `review` job; `[]` clears it. `reason` (at most 2,000 characters) is
+  required, 422 without it. A console `event` turn or a device is 403 `forbidden`; another state or a `local-builder`
+  job is 409 `bad_state`. Writes a `job.after_merge` event (`{state, attempts, after_merge, reason}`) and a progress
+  entry with who and why. Returns the Job.
+- **Client 0.51.0:** `Job.after_merge`, `after_merge` on `QualifyInput`, `setAfterMerge`, type `AfterMergeInput`.
+- **D1 reads per day.** Only a job with a non-empty list reads more: its proofs (at most 300 rows through
+  `job_proofs_job`) for each item, once per merge, settle or complete. A few jobs a day, never polled.
