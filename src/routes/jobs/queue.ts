@@ -7,7 +7,7 @@ import { jsonBody, type Ctx } from "../../router";
 import { badBody, bool, int, oneOf, onlyKeys, PR_URL, prUrls, relatedRepos, repoList, repoName, reqStr, str } from "../../validate";
 import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
-import { AFTER_MERGE_CLEAR, AFTER_MERGE_OPEN, afterMergeKeys, AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
+import { AFTER_MERGE_CLEAR, AFTER_MERGE_OPEN, AFTER_MERGE_PROVEN, afterMergeKeys, AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
@@ -103,6 +103,7 @@ export function complete(c: Ctx): Promise<Response> {
   const named = [pr, ...(b.pr_urls === undefined ? [] : prUrls(b.pr_urls)), ...merged];
   const prBinds = [JSON.stringify(merged), JSON.stringify(named.filter((u) => u && PR_URL.test(u)))];
   const prs = jobPrs("?", "?");
+  const clear = merged.length ? AFTER_MERGE_PROVEN : AFTER_MERGE_CLEAR;
   const op = leaseOp(c, result === "done" ? "job.done" : "job.failed", (cur) => {
     // Fields not given keep their value.
     const sets = ["pr_url = CASE WHEN ? THEN ? ELSE pr_url END", "note = CASE WHEN ? THEN ? ELSE note END", "lease_expires_at = NULL"];
@@ -121,7 +122,7 @@ export function complete(c: Ctx): Promise<Response> {
     return {
       set: sets.join(", "),
       binds,
-      ...(result === "done" && cur.flow === "v3" ? { guard: `(SELECT p.total < 2 OR p.open = '[]' FROM (${prs}) p) AND ${AFTER_MERGE_CLEAR}`, guardBinds: prBinds } : {}),
+      ...(result === "done" && cur.flow === "v3" ? { guard: `(SELECT p.total < 2 OR p.open = '[]' FROM (${prs}) p) AND ${clear}`, guardBinds: prBinds } : {}),
       extra: (token) => [
         ...closeQuestions(c.env.DB, token, meta(c, "question.closed")),
         ...recordPrs(c.env.DB, c.params[0], token, iso(c.now), named),
@@ -133,7 +134,7 @@ export function complete(c: Ctx): Promise<Response> {
     if (result !== "done" || !(e instanceof HttpError && e.error === "lease_lost")) throw e;
     const held = await c.env.DB.prepare(
       `SELECT (SELECT CASE WHEN p.total < 2 THEN '[]' ELSE p.open END FROM (${prs}) p) AS open,
-         CASE WHEN ${AFTER_MERGE_CLEAR} THEN '[]' ELSE ${AFTER_MERGE_OPEN} END AS items FROM jobs
+         CASE WHEN ${clear} THEN '[]' ELSE ${AFTER_MERGE_OPEN} END AS items FROM jobs
        WHERE id = ? AND flow = 'v3' AND claimed_by = ? AND (state = 'review' OR (state IN ${RUNNING} AND lease_expires_at > ?))`,
     ).bind(...prBinds, c.params[0], deviceId(c.caller), iso(c.now)).first<{ open: string; items: string }>();
     const open = held ? (JSON.parse(held.open) as string[]) : [];

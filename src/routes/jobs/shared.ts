@@ -389,8 +389,10 @@ export const jobPrs = (given = "'[]'", settled = "'[]'") => `SELECT COUNT(*) AS 
 export const AFTER_MERGE_OPEN = `(SELECT json_group_array(a.value) FROM json_each(jobs.after_merge) a WHERE NOT EXISTS (SELECT 1 FROM job_proofs f
   WHERE f.job_id = jobs.id AND f.step = a.value AND f.kind NOT IN ('test-red', 'rerun')
     AND (f.exit_code = 0 OR (f.exit_code IS NULL AND f.link IS NOT NULL AND f.kind IN ('screenshot', 'file', 'commit')))))`;
-/** v3.101: SQL on `jobs`: no after-merge item holds `done`: none is open, or every PR of the job was dropped, so nothing shipped. */
-export const AFTER_MERGE_CLEAR = `(jobs.after_merge = '[]' OR ${AFTER_MERGE_OPEN} = '[]' OR (SELECT p.total > 0 AND p.kept = 0 FROM (${jobPrs()}) p))`;
+/** v3.101: SQL on `jobs`: no after-merge item is open. */
+export const AFTER_MERGE_PROVEN = `(jobs.after_merge = '[]' OR ${AFTER_MERGE_OPEN} = '[]')`;
+/** v3.101: SQL on `jobs`: no after-merge item holds `done`: none is open, or every PR of the job was dropped, so nothing shipped. A write that merges a PR uses AFTER_MERGE_PROVEN. */
+export const AFTER_MERGE_CLEAR = `(${AFTER_MERGE_PROVEN} OR (SELECT p.total > 0 AND p.kept = 0 FROM (${jobPrs()}) p))`;
 
 /** v3.101: a list of proof step keys, "1".."999" or "done:1".."done:999", each once. */
 export function afterMergeKeys(v: unknown, name: string): string[] {

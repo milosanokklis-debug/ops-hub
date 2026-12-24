@@ -2819,7 +2819,8 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **`done` waits.** While an item is unproven, the merge webhook and `prs/settle` record the PR as merged and leave the
   job in its state with its holder, and `POST /queue/:id/complete` with `done` is 409 `after_merge_open`; the detail
   names the open items. An open PR of a multi-PR job is reported first (`prs_open`). With every item proven,
-  `complete` ends the job. A job whose PRs were all dropped ends without them: nothing shipped.
+  `complete` ends the job; on a job nobody holds, settling a PR again does. A job whose PRs were all dropped ends
+  without them: nothing shipped.
 - **POST /jobs/:id/after-merge** (person) and **POST /console/jobs/:id/after-merge** (owner turn) `{items, reason}`
   replace the list on an `approved`, `building` or `review` job; `[]` clears it. `reason` (at most 2,000 characters) is
   required, 422 without it. A console `event` turn or a device is 403 `forbidden`; another state or a `local-builder`

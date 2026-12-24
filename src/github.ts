@@ -1,6 +1,6 @@
 /** GitHub webhook (contract v2.10): verify, store once per delivery, process in the timer. */
 import { HttpError, json } from "./http";
-import { AFTER_MERGE_CLEAR, closeQuestions, JOB_DATA, jobPrs } from "./routes/jobs/shared";
+import { AFTER_MERGE_PROVEN, closeQuestions, JOB_DATA, jobPrs } from "./routes/jobs/shared";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
 import { badBody } from "./validate";
@@ -98,7 +98,7 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
            WHERE state NOT IN ('done', 'dead')
              AND (pr_url = ?3 OR (flow = 'v3' AND state != 'failed' AND (instr(pr_urls, json_quote(?3)) > 0 OR id IN (SELECT job_id FROM job_prs WHERE url = ?3))))
              AND (flow != 'v3' OR (NOT (state = 'building' AND COALESCE(related_repos, '[]') != '[]')
-               AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]' AND ${AFTER_MERGE_CLEAR}))`,
+               AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]' AND ${AFTER_MERGE_PROVEN}))`,
         ).bind(now, token, url),
         eventFor(db, "jobs", token, m, JOB_DATA),
         ...closeQuestions(db, token, { ...m, type: "question.closed" }),
