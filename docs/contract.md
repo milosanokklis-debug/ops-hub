@@ -2829,4 +2829,7 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Client 0.51.0:** `Job.after_merge`, `after_merge` on `QualifyInput`, `setAfterMerge`, type `AfterMergeInput`.
 - **D1 reads per day.** About 350 rows for the two after-merge routes: 5 calls a day each, 33 rows for a person and 37
   for a console (`budget/d1-budget.json`). Else only a job with a non-empty list reads more: its proofs (at most 300 rows
-  through `job_proofs_job`) for each item, once per merge, settle or complete. A few jobs a day, never polled.
+  through `job_proofs_job`) for each item, once per merge, settle or complete. A few jobs a day. While such a
+  job is merged with an open item, opsctl's listener also reads `GET /jobs/:id/proofs`: only when the job changed or the
+  last read failed, 1 to 10 minutes apart, about 9 in the first hour and at most 148 a day (301 rows each). That fits
+  the route's 400 runs a day in the budget file.

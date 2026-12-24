@@ -208,7 +208,7 @@
       "name": "GET /d/v1/jobs/job-100/proofs",
       "runs_per_day": 400,
       "max_rows_read": 301,
-      "note": "v3.78: opsctl job qa-request, done and proof check (a few per job, 50 jobs a day), plus the listener's merge path at most hourly per held job. The job head and at most 300 proofs through job_proofs_job."
+      "note": "v3.78: opsctl job qa-request, done and proof check (about 4 per job, 50 jobs a day: 200), plus the listener: at most hourly per held PLAN job (2 at once: 48), and on a merged job with open after-merge items (v3.101) at most 148 a day, only while the job keeps changing or the read fails (about 9 in its first hour). The job head and at most 300 proofs through job_proofs_job."
     },
     {
       "name": "GET /v1/jobs/job-100/proofs",
