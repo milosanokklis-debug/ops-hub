@@ -2827,5 +2827,6 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
   job is 409 `bad_state`. Writes a `job.after_merge` event (`{state, attempts, after_merge, reason}`) and a progress
   entry with who and why. Returns the Job.
 - **Client 0.51.0:** `Job.after_merge`, `after_merge` on `QualifyInput`, `setAfterMerge`, type `AfterMergeInput`.
-- **D1 reads per day.** Only a job with a non-empty list reads more: its proofs (at most 300 rows through
-  `job_proofs_job`) for each item, once per merge, settle or complete. A few jobs a day, never polled.
+- **D1 reads per day.** About 350 rows for the two after-merge routes: 5 calls a day each, 33 rows for a person and 37
+  for a console (`budget/d1-budget.json`). Else only a job with a non-empty list reads more: its proofs (at most 300 rows
+  through `job_proofs_job`) for each item, once per merge, settle or complete. A few jobs a day, never polled.

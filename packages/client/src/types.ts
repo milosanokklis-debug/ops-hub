@@ -196,9 +196,9 @@ export interface ReportInput { note: string; state?: "running" | "review"; /** v
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; /** v3.98: the PRs the holder saw merged on GitHub */ merged_prs?: string[]; note?: string }
 /** v3.98: open_prs: the job's PRs still open on GitHub, at least one. */
 export interface ReopenInput { reason: string; open_prs: string[] }
-/** v3.98: a drop needs a reason. */
 /** v3.101: replaces the job's after-merge items ([] clears them). */
 export interface AfterMergeInput { items: string[]; reason: string }
+/** v3.98: a drop needs a reason. */
 export type SettlePrInput = { url: string; state: "merged"; reason?: string } | { url: string; state: "dropped"; reason: string };
 
 /** v3.41: PC metrics on a heartbeat; each optional. */

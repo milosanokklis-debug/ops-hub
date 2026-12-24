@@ -595,6 +595,20 @@
       "allow_scan": ["correlated:jobs"]
     },
     {
+      "name": "POST /v1/jobs/{half-done}/after-merge",
+      "runs_per_day": 5,
+      "max_rows_read": 50,
+      "note": "v3.101: the owner marks after-merge items by hand, a few times a day, never polled (measured 33 + 50%): the job by primary key, the guarded update, its event and audit row, the read-back. allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /d/v1/console/jobs/{half-done}/after-merge",
+      "runs_per_day": 5,
+      "max_rows_read": 56,
+      "note": "v3.101: the same handler from a console in an owner turn (opsctl console after-merge), plus the turn's checks (measured 37 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
       "max_rows_read": 1050,
