@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { deviceCall, makeDevice, type TestDevice } from "./helpers";
+import { consoleCall, consoleTurn } from "./console-helpers";
+import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { buildingJob, jobRow, prEvent, prRow, prUrl, review } from "./multi-pr-helpers";
 
 const LIST = '["2","done:1"]';
@@ -132,5 +133,58 @@ describe("f25e64b8 a job with an open after-merge item is not done", () => {
     const d = await makeDevice("work");
     const id = await reviewJob(d, [prUrl()]);
     expect((await complete(d, id, { result: "failed" })).status).toBe(200);
+  });
+});
+
+describe("f25e64b8 the owner marks after-merge items on a job", () => {
+  const body = { items: ["3", "done:2"], reason: "only provable in prod" };
+  const audit = async (id: string) => (await env.DB.prepare("SELECT actor, text FROM job_progress WHERE job_id = ? AND text LIKE 'after-merge items%'").bind(id).all<{ actor: string; text: string }>()).results;
+  const events = async (id: string) => (await env.DB.prepare("SELECT actor, data FROM events WHERE subject_id = ? AND type = 'job.after_merge'").bind(id).all<{ actor: string; data: string }>()).results;
+
+  it("f25e64b8 a person replaces the list on an approved, building or review job, with an event and an audit row", async () => {
+    const d = await makeDevice("work");
+    for (const state of ["approved", "building", "review"]) {
+      const id = await buildingJob(d, { state, after_merge: LIST });
+      const r = await personCall("POST", `/jobs/${id}/after-merge`, body);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ state, after_merge: ["3", "done:2"] });
+      const [row] = await audit(id);
+      expect(row.actor).toMatch(/^person:/);
+      expect(row.text).toContain("3, done:2");
+      expect(row.text).toContain("only provable in prod");
+      const [event] = await events(id);
+      expect(event.actor).toBe(row.actor);
+      expect(JSON.parse(event.data)).toMatchObject({ after_merge: ["3", "done:2"], reason: "only provable in prod" });
+      expect(await jobRow(id)).toMatchObject({ claimed_by: d.id });
+    }
+    const id = await buildingJob(d, { after_merge: LIST });
+    expect(await (await personCall("POST", `/jobs/${id}/after-merge`, { items: [], reason: "undo" })).json()).toMatchObject({ after_merge: [] });
+  });
+
+  it("f25e64b8 the console may in an owner turn; an event turn and a plain device get 403", async () => {
+    const d = await makeDevice("work");
+    const id = await reviewJob(d, [prUrl()], "[]");
+    expect((await consoleCall(d, "POST", `/console/jobs/${id}/after-merge`, body, await consoleTurn(d, "event"))).status).toBe(403);
+    const plain = await deviceCall(d, "POST", `/jobs/${id}/after-merge`, body);
+    expect(plain.status).toBe(403);
+    expect(await jobRow(id)).toMatchObject({ after_merge: "[]" });
+    expect(await events(id)).toHaveLength(0);
+    const own = await consoleCall(d, "POST", `/console/jobs/${id}/after-merge`, body, await consoleTurn(d, "owner"));
+    expect(own.status).toBe(200);
+    expect(await own.json()).toMatchObject({ after_merge: ["3", "done:2"] });
+    expect((await audit(id))[0].actor).toBe("console:work");
+  });
+
+  it("f25e64b8 a missing reason or a bad key is 422; a done, unapproved or local-builder job is 409", async () => {
+    const d = await makeDevice("work");
+    const id = await reviewJob(d, [prUrl()], "[]");
+    for (const bad of [{ items: ["3"] }, { items: ["3"], reason: "" }, { items: ["x"], reason: "r" }, { reason: "r" }]) {
+      expect((await personCall("POST", `/jobs/${id}/after-merge`, bad)).status).toBe(422);
+    }
+    for (const over of [{ state: "done" }, { state: "qualifying" }, { agent: "local-builder" }]) {
+      const other = await buildingJob(d, over);
+      expect((await personCall("POST", `/jobs/${other}/after-merge`, body)).status).toBe(409);
+      expect(await jobRow(other)).toMatchObject({ after_merge: "[]" });
+    }
   });
 });
