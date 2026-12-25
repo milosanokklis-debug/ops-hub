@@ -94,4 +94,19 @@ describe("90eed52a a held local job ends as not achieved", () => {
     await refused(await end(d, id, q), "not_approved", id);
     expect((await end(d, id, await question(d, id))).status).toBe(200);
   });
+
+  it("an approval not used yet counts after the job is claimed again; a used one is refused as used", async () => {
+    const d = await makeDevice("work");
+    const id = await localJob(d);
+    const q = await question(d, id);
+    const again = async () => expect((await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).status).toBe(200);
+    expect((await deviceCall(d, "POST", `/queue/${id}/complete`, { result: "failed" })).status).toBe(200);
+    await again();
+    expect((await end(d, id, q)).status).toBe(200);
+    expect((await personCall("POST", `/jobs/${id}/retry`, {})).status).toBe(200);
+    await again();
+    const r = await end(d, id, q);
+    expect(r.status).toBe(409);
+    expect(JSON.stringify(await r.json())).toContain("not used for an earlier not_achieved end");
+  });
 });
