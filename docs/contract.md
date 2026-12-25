@@ -2849,5 +2849,5 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
   questions close, `attempts` stays, and a `job.not_achieved` event (`{state, attempts}`) is written. The job is not
   claimable; a person's or the console's retry (v3.48) starts it again.
 - **Client 0.52.0:** `complete` also takes the type `NotAchievedInput`.
-- **D1 reads per day.** One question by id and the job's `job.not_achieved` events through `events_subject_type`: about
+- **D1 reads per day.** One question by id and the job's `job.not_achieved` events since it was asked through `events_type_at`: about
   3 rows per call, a few calls a day.

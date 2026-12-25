@@ -106,7 +106,7 @@ async function notAchieved(c: Ctx, b: Record<string, unknown>): Promise<Response
     if (cur.agent !== "local-builder" || cur.state !== "building" || cur.claimed_by !== deviceId(c.caller)) {
       throw badState("only the holder of a building local-builder job ends it as not achieved");
     }
-    if (!approved) throw new HttpError(409, "not_approved", "question_id must name this job's NOT ACHIEVED: question to BigBossSteven, asked in this run and answered APPROVED");
+    if (!approved) throw new HttpError(409, "not_approved", "question_id must name this job's NOT ACHIEVED: question to BigBossSteven, answered APPROVED and not used for an earlier not_achieved end");
     return {
       set: "state = 'failed', note = ?, closed_at = ?, claimed_by = NULL, lease_expires_at = NULL",
       binds: [`not achieved: ${reason}`, iso(c.now)],
