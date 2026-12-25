@@ -5,7 +5,7 @@ import type {
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConciergeConsole, ConciergeMessage, ConsoleArchive, ConsoleArchiveInput,
-  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, NotAchievedInput, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, AfterMergeInput, SettlePrInput, UnfinishedPr, UsageWindowsInput,
@@ -209,7 +209,7 @@ export function deviceClient(o: DeviceClientOptions) {
     /** v3.98: a done job (or this device's review job) with an open PR goes back to a Builder; 409 when it may not. */
     reopenJob: (id: string, r: ReopenInput) => send<Job>("POST", `/jobs/${seg(id)}/reopen`, r),
     /** v3.98: 409 `prs_open` for done while one of several PRs is neither merged nor dropped. */
-    complete: (id: string, c: CompleteInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
+    complete: (id: string, c: CompleteInput | NotAchievedInput) => send<Job>("POST", `/queue/${seg(id)}/complete`, c),
     /** v3.97: the lane's next check with its one-time token, or null. `idle` false: only one that has waited 6 hours. */
     claimCheck: (idle: boolean) => send<ClaimedCheck | null>("POST", "/checks/claim", { idle }),
     /** v3.97: back to waiting for an hour, uncounted; `failed`: the run ended without a result, which counts as a try. */

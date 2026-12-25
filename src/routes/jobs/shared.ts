@@ -214,14 +214,14 @@ export const CLOSED_ANSWER = "(closed: the job left this run unanswered)";
 /**
  * Statements that close the open questions of the job rows carrying `jobToken`, one event each, so a job
  * back in the queue starts its next run with no open question. Run in the same batch after the job update.
- * A v3 job keeps its open questions on a retry (v3.3): only done and dead close them.
+ * A v3 job keeps its open questions on a retry (v3.3): only done, dead and failed (not achieved, v3.102) close them.
  */
 export function closeQuestions(db: D1Database, jobToken: string, m: EventMeta): D1PreparedStatement[] {
   const qtoken = newToken();
   return [
     db.prepare(
       `UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ?
-       WHERE answer IS NULL AND job_id IN (SELECT id FROM jobs WHERE wtoken = ? AND (flow = 'v1' OR state IN ('done', 'dead')))`,
+       WHERE answer IS NULL AND job_id IN (SELECT id FROM jobs WHERE wtoken = ? AND (flow = 'v1' OR state IN ('done', 'dead', 'failed')))`,
     ).bind(CLOSED_ANSWER, m.at, m.actor, qtoken, jobToken),
     eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
   ];
@@ -264,7 +264,7 @@ export function resetJob(db: D1Database, id: string, token: string, m: EventMeta
 
 /** The job's lane, flow and state; 404 when unknown, 403 when a device of the other lane asks. */
 export async function jobHead(c: Ctx, id: string): Promise<Head> {
-  const cur = await c.env.DB.prepare("SELECT lane, flow, state, requested_agent, project_id, project_role FROM jobs WHERE id = ?").bind(id).first<Head>();
+  const cur = await c.env.DB.prepare("SELECT lane, flow, state, agent, claimed_by, requested_agent, project_id, project_role FROM jobs WHERE id = ?").bind(id).first<Head>();
   if (!cur) throw notFound("no such job");
   if (c.caller.lane && cur.lane !== c.caller.lane) throw wrongLane();
   return cur;
@@ -321,7 +321,7 @@ export function deviceId(caller: Caller): string {
   return caller.deviceId;
 }
 
-export interface Head { lane: string; flow: string; state: string; requested_agent: string | null; project_id: string | null; project_role: string | null }
+export interface Head { lane: string; flow: string; state: string; agent: string | null; claimed_by: string | null; requested_agent: string | null; project_id: string | null; project_role: string | null }
 export interface LeaseChange { set: string; binds: unknown[]; /** An extra condition on the job row, ANDed into the update (with its binds): a lost race is a lost lease. */ guard?: string; guardBinds?: unknown[]; extra?: (token: string) => D1PreparedStatement[] }
 
 /**

@@ -113,6 +113,11 @@ in a console turn, `setDrive` and `allowMerge` (owner turns only). Rules: `docs/
 `Job.after_merge` lists the steps (`"3"`) and Done-when items (`"done:2"`) proven only after the merge. A person, or a
 console turn of the owner, replaces it with `setAfterMerge(id, { items, reason })`. Rules: `docs/contract.md` v3.101.
 
+## Not achieved (0.52.0, contract v3.102)
+
+`complete(id, { result: "not_achieved", note, question_id })` ends a held `local-builder` job whose steps could not run,
+once BigBossSteven approved its `NOT ACHIEVED:` question. Rules: `docs/contract.md` v3.102.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
