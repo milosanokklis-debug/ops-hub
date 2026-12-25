@@ -118,6 +118,13 @@ console turn of the owner, replaces it with `setAfterMerge(id, { items, reason }
 `complete(id, { result: "not_achieved", note, question_id })` ends a held `local-builder` job whose steps could not run,
 once BigBossSteven approved its `NOT ACHIEVED:` question. Rules: `docs/contract.md` v3.102.
 
+## Managed projects and priorities (0.53.0, contract v3.103)
+
+`createProject` takes `mode` (`classic` or `managed`) and `goal`; `patchProject(id, { goal?, mode? })` changes them. A
+managed project starts only with a goal. `createJob` and `createProjectJob` take `priority` (0 to 3, default 2). Jobs
+carry `priority` and `board_id`, projects `mode` and `goal`, all absent from an older hub. Rules: `docs/contract.md`
+v3.103.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
