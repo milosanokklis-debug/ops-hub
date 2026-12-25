@@ -5,6 +5,7 @@
  */
 import { HttpError, notFound } from "../http";
 import type { Ctx, Route } from "../router";
+import { setBoard, setPriority } from "./boards";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
@@ -74,6 +75,8 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/approve$/, bases: ["device"], handler: onJob(approve) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/priority$/, bases: ["device"], handler: onJob(setPriority) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/board$/, bases: ["device"], handler: laneOnly(setBoard) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/after-merge$/, bases: ["device"], handler: onJob(setAfterMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/infra-approve$/, bases: ["device"], handler: onJob(approveInfra) },

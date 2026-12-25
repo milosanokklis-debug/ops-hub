@@ -1,11 +1,14 @@
 /** Contract v3.104: the Kanban boards, a project's or one of the standing ones (migration 0069). */
 import type { Lane } from "../auth";
+import { priorityBody } from "../boards";
+import { eventFor, newToken } from "../events";
 import { json, notFound } from "../http";
-import type { Ctx, Route } from "../router";
+import { logChange } from "../projects";
+import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
-import { onlyKeys } from "../validate";
+import { badBody, onlyKeys, reqStr } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { estimateOf, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, estimateOf, forbidden, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -21,15 +24,16 @@ const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_sin
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
 
-/** The board; 404 when unknown, 403 wrong_lane when a device of another lane asks. */
-async function loadBoard(c: Ctx, id: string): Promise<Board> {
-  const board = await c.env.DB.prepare(
-    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state FROM projects WHERE id = ?1
-     UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL FROM standing_boards WHERE id = ?1`,
-  ).bind(id).first<Board>();
-  if (!board) throw notFound("no such board");
-  if (c.caller.lane && board.lane !== c.caller.lane) throw wrongLane();
-  return board;
+/** The board and whether it is a workspace project's; 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
+async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<{ board: Board; workspace: boolean }> {
+  const row = await db.prepare(
+    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace FROM projects WHERE id = ?1
+     UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0 FROM standing_boards WHERE id = ?1`,
+  ).bind(id).first<Board & { workspace: number }>();
+  if (!row) throw notFound("no such board");
+  if (lane && row.lane !== lane) throw wrongLane();
+  const { workspace, ...board } = row;
+  return { board, workspace: workspace === 1 };
 }
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
@@ -37,8 +41,8 @@ interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls
 /** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. */
 async function getBoard(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
-  const board = await loadBoard(c, c.params[0]);
   const db = c.env.DB;
+  const { board } = await loadBoard(db, c.params[0], c.caller.lane);
   const closed = (done: 0 | 1) => db.prepare(
     `SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND (state = 'done') = ${done} AND ${CLOSED} ORDER BY ${CLOSED_AT} DESC, id DESC LIMIT ${CLOSED_LIMIT}`,
   ).bind(board.id);
@@ -129,7 +133,84 @@ async function listBoards(c: Ctx): Promise<Response> {
   })));
 }
 
+interface Placed { lane: Lane; state: string; priority: number; project_id: string | null; project_role: string | null; board_id: string }
+
+/** The job to change; 404 when unknown, 403 wrong_lane for a caller of another lane. */
+async function placedJob(c: Ctx, id: string): Promise<Placed> {
+  const job = await c.env.DB.prepare(`SELECT lane, state, priority, project_id, project_role, ${BOARD} AS board_id FROM jobs WHERE id = ?`).bind(id).first<Placed>();
+  if (!job) throw notFound("no such job");
+  if (c.caller.lane && job.lane !== c.caller.lane) throw wrongLane();
+  return job;
+}
+
+/** A lane device (the project manager runs on one) changes only jobs of standing boards and managed projects. */
+function deviceMayChange(c: Ctx, board: Board): void {
+  if (c.caller.kind === "device" && !c.caller.console && board.kind === "project" && board.mode !== "managed") throw forbidden("a device changes only jobs on a standing board or in a managed project");
+}
+
+/**
+ * One guarded change of job `id`: `set` applies only while `guard` holds, with its event, its audit entry and a change
+ * log entry on each of `projects`, in one batch. 409 when the job or the target changed since it was read.
+ */
+async function changeJob(c: Ctx, id: string, set: string, binds: unknown[], guard: string, gb: unknown[], ch: { type: string; audit: string; log: string; projects: (string | null)[] }): Promise<Response> {
+  const db = c.env.DB;
+  const token = newToken();
+  const m = meta(c, ch.type);
+  const [upd] = await db.batch([
+    db.prepare(`UPDATE jobs SET ${set}, updated_at = ?, wtoken = ? WHERE id = ? AND ${guard} RETURNING id`).bind(...binds, m.at, token, id, ...gb),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    auditRow(db, c, `${ch.audit} by ${m.actor}`, "jobs", token),
+    ...ch.projects.filter((p) => p !== null).map((projectId) => logChange(db, "jobs", token, { kind: "job", text: ch.log, jobId: id, projectId }, m.actor, m.at)),
+  ]);
+  if (upd.results.length === 0) throw badState("the job changed meanwhile; read it again");
+  return json(await oneJob(db, id));
+}
+
+/** POST /jobs/:id/priority: the owner on any job, a lane device on a standing board or in a managed project. */
+export async function setPriority(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["priority"]);
+  const priority = priorityBody(b.priority);
+  if (priority === undefined) throw badBody("priority is required");
+  ownerTurnOnly(c, "changes a job's priority");
+  const id = c.params[0];
+  const job = await placedJob(c, id);
+  deviceMayChange(c, (await loadBoard(c.env.DB, job.board_id, job.lane)).board);
+  if (job.priority === priority) return json(await oneJob(c.env.DB, id));
+  if (["done", "failed"].includes(job.state)) throw badState("the priority of a closed job cannot change");
+  const change = `priority ${job.priority} -> ${priority}`;
+  return changeJob(c, id, "priority = ?", [priority], "state NOT IN ('done', 'failed') AND priority = ?", [job.priority],
+    { type: "job.priority", audit: change, log: `job ${id} ${change}`, projects: [job.project_id] });
+}
+
+/** POST /jobs/:id/board: moves an open job to another board of its lane. It keeps its state, so a running one runs on. */
+export async function setBoard(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["board_id"]);
+  const target = reqStr(b.board_id, "board_id", 200);
+  ownerTurnOnly(c, "moves a job");
+  const db = c.env.DB;
+  const id = c.params[0];
+  const job = await placedJob(c, id);
+  const from = await loadBoard(db, job.board_id, job.lane);
+  const to = await loadBoard(db, target, job.lane);
+  deviceMayChange(c, from.board);
+  deviceMayChange(c, to.board);
+  if (job.board_id === target) return json(await oneJob(db, id));
+  if (["done", "failed", "dead"].includes(job.state)) throw badState("a closed job cannot move");
+  if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
+  if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
+  if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
+  const project = to.board.kind === "project" ? target : null;
+  const change = `board ${job.board_id} -> ${target}`;
+  return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
+    `${OPEN} AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state NOT IN ('done', 'archived')))`, [job.board_id, project, project],
+    { type: "job.moved", audit: change, log: `job ${id} moved: ${change}`, projects: [job.project_id, project] });
+}
+
 export const boardRoutes: Route[] = [
   { method: "GET", pattern: /^\/boards$/, bases: ["device", "person"], handler: listBoards },
   { method: "GET", pattern: /^\/boards\/([^/]+)$/, bases: ["device", "person"], handler: getBoard },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/priority$/, bases: ["device", "person"], handler: setPriority },
+  { method: "POST", pattern: /^\/jobs\/([^/]+)\/board$/, bases: ["device", "person"], handler: setBoard },
 ];

@@ -644,6 +644,24 @@
       "allow_scan": [
         "correlated:jobs"
       ]
+    },
+    {
+      "name": "POST /v1/jobs/job-400/priority",
+      "runs_per_day": 20,
+      "max_rows_read": 60,
+      "note": "v3.104: the owner or the project manager changes a job's priority, about 20 a day: the job and its board by primary key, the guarded write with its event and log entries by wtoken, the job read back (measured 49). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "POST /v1/jobs/job-400/board",
+      "runs_per_day": 10,
+      "max_rows_read": 80,
+      "note": "v3.104: moves a job to another board, about 10 a day: as the priority change, plus the target board and a change log entry on each project (measured 64). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     }
   ]
 }
