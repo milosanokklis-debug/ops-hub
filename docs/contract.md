@@ -106,6 +106,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs/closed | Optional `group` (a project id, a repo for its jobs outside projects, or `none`) and `failed=1` (adds that group's failed and dead jobs). `closed_at` is now also set when a job is dead. Migration 0065; client 0.49.0; an older hub answers 422; see v3.99 | v3.99 |
 | POST /queue/:id/qualify, new POST /jobs/:id/after-merge and /console/jobs/:id/after-merge, POST /queue/:id/complete, the PR webhook, POST /jobs/:id/prs/settle | Job field `after_merge`: steps and Done-when items proven only after the merge. A job with an unproven one stays in its state when its last PR merges, and `complete` is 409 `after_merge_open`. An empty list changes nothing. Migration 0068; client 0.51.0; an older hub answers 422 or 404; see v3.101 | v3.101 |
 | POST /queue/:id/complete | New result `not_achieved` with `note` (the reason) and `question_id`: the holder ends a building `local-builder` job as `failed`, note `not achieved: <reason>`, once BigBossSteven approved the question (else 409 `not_approved`). `done` and `failed` are unchanged. No migration; client 0.52.0; an older hub answers 422; see v3.102 | v3.102 |
+| POST /projects, PATCH /projects/:id, POST /projects/:id/state, POST /jobs, POST /projects/:id/jobs, POST /queue/claim, all job and project reads | Projects gain `mode` (`classic` or `managed`) and `goal`; a managed project without a goal does not start (409 `bad_state`). Jobs gain `priority` (0 to 3, default 2) and `board_id`; the claim takes the lowest priority number first, then the oldest. Every new request field is optional. Migration 0069; client 0.53.0; an older hub answers 422 to them; see v3.103 | v3.103 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -538,6 +539,8 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
 | pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
 | after_merge | string[] | The steps (`"3"`) and Done-when items (`"done:2"`) proven only after the merge (v3.101); `[]` for most jobs |
+| priority | integer | 0 (most urgent) to 3 (v3.103) |
+| board_id | string | The board the job is on: its project's id, else a standing board's (v3.103) |
 | repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
 | drive | string | `plan` or `auto` (v3.25): who drives the job. Default `auto`; migration 0015 gave old jobs `auto` |
 | merge_allowed_at | string or null | When the owner allowed a PLAN job to merge (v3.25); null until then, always null for `auto`. Legacy: kept for compatibility, no effect on merging. |
@@ -1161,6 +1164,8 @@ Project:
 | drive | string | `plan` or `auto`. Every project starts in `plan`; only a person changes it |
 | state | string | `planning`, `active`, `paused`, `done` or `archived` |
 | repos | string[] | 1 to 10 `owner/name`; the first is the planning job's repo |
+| mode | string | `classic` (default) or `managed` (v3.103) |
+| goal | string or null | What a managed project must reach, up to 4000 chars (v3.103) |
 | idempotency_key, created_by, created_at, updated_at | string | |
 
 Section: `key` (1 to 40 of `a-z0-9-`, unique in the project), `position` (body order), `title`, `summary` (up to
@@ -2866,3 +2871,53 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Client 0.52.0:** `complete` also takes the type `NotAchievedInput`.
 - **D1 reads per day.** One question by id and the `job.not_achieved` events since it was asked, through
   `events_type_at`: about 3 rows per call, a few calls a day.
+
+## Contract v3.103: managed projects, job priority and standing boards
+
+The data model of AI-managed projects. Board reads, moving a job or changing its priority, and the project field
+`limits` come in later versions.
+
+**Projects**
+
+- **Fields.** `mode` is `classic` (the default, and every project made before) or `managed`. `goal` is text or null.
+  GET /projects, GET /projects/:id and every route that returns a project carry both.
+- **POST /projects** takes optional `mode` and `goal` (trimmed, not blank, at most 4000 characters), else 422. A
+  `workspace` starts at once, so `managed` with it is 422. The hub-improver's proposal (v3.65) is always classic.
+- **PATCH /projects/:id** takes `label` (v3.87), `goal` or `mode`, at least one. A person sets `goal` in any state and
+  `mode` only while the project is `planning` (else 409 `bad_state`). A device of the lane sets only `goal`, only while
+  `planning` (else 403 `forbidden`). A set goal is replaced, never cleared. Each change is logged.
+- **POST /projects/:id/state** to `active` on a managed project without a goal is 409 `bad_state`; the detail names the
+  goal. Classic projects start, run and finish as before.
+
+**Jobs**
+
+- **Fields.** `priority` is 0 (most urgent) to 3. `board_id` is the one board the job is on: its project's id, else the
+  id of a standing board. Full v3 jobs, summaries and the `dry_run` preview of POST /admin/findings/:id/fix carry them;
+  a v1 job keeps its v1 shape.
+- **POST /jobs** and **POST /projects/:id/jobs** take an optional integer `priority` from 0 to 3, else 422. It wins over
+  the default:
+
+| Job | Default priority |
+|---|---|
+| Kit-fault report from Devops (v3.53) | 0 |
+| Taskmaster fix (v3.97); fix of an auditor finding (v3.42) | 1 |
+| Everything else, every project job included | 2 |
+| Audit run or audit test; fix of a finding by `agent-improver` or `hub-improver` | 3 |
+
+- **Standing boards**, table `standing_boards (id, lane, name)`:
+
+| Id | Lane | Name | Jobs without a project |
+|---|---|---|---|
+| `hub-fixes` | hub | Hub fixes | Priority 0 and 1 |
+| `agent-improvement` | hub | Agent improvement | Priority 3 |
+| `general-hub` | hub | General | Priority 2 |
+| `general-personal`, `general-work` | personal, work | General | All of that lane |
+
+- **Storage.** Migration 0069. `jobs.standing_board` is null exactly when `project_id` is set. The migration places every
+  existing job by the same rule and leaves `updated_at` alone.
+- **POST /queue/claim** offers the waiting job with the lowest `priority` number, then the oldest, for every stage. The
+  filters are unchanged. `GET /jobs` keeps its `created_at` order.
+- **Client 0.53.0:** `patchProject`, `mode` and `goal` on `ProjectInput`, `Project` and `ProjectSummary`, `priority` on
+  `JobInput` and `ProjectJobInput`, `priority` and `board_id` on `Job` and `JobSummary`.
+- **D1 reads per day.** No new query. The claim keeps its 300 runs a day and its bound of 99 rows (about 30k rows a day),
+  through the partial index `jobs_waiting`, which costs one more index write when a job enters or leaves a waiting state.

@@ -72,7 +72,7 @@ async function postKitFault(c: Ctx): Promise<Response> {
   const [ins] = await db.batch([
     ...jobInsert(db, {
       id, lane: "hub", repo, related, title, prompt, key: `kit-fault:${fingerprint}:${filed!.n + 1}`, drive: "auto",
-      projectId: null, role: null, sectionKey: null, actor: k.actor, at, token,
+      projectId: null, role: null, sectionKey: null, actor: k.actor, at, token, purpose: "kit_fault",
     }, "1", []),
     db.prepare("INSERT INTO kit_faults (id, fingerprint, job_id, device_id, lane, source_job_id, sighting, created_at) SELECT ?, ?, id, ?, ?, ?, 0, ? FROM jobs WHERE wtoken = ?")
       .bind(crypto.randomUUID(), fingerprint, k.deviceId, k.lane, source, at, token),

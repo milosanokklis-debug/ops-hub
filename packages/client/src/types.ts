@@ -94,6 +94,10 @@ export interface Job {
   pr_urls?: string[];
   /** v3.101: the steps ("3") and Done-when items ("done:2") proven only after the merge; the job is not done before. */
   after_merge?: string[];
+  /** v3.103: 0 (most urgent) to 3; a waiting job with a lower number is claimed first. Absent from an older hub. */
+  priority?: Priority;
+  /** v3.103: the board the job is on: its project's id, else a standing board's. Absent from an older hub. */
+  board_id?: string;
   /** repo followed by related_repos: every repo the job touches, so a device can lock them all. */
   repos?: string[];
   /** v3.25: plan (the owner shapes the plan with the Qualifier and allows the merge) or auto. Absent from an older hub. */
@@ -171,12 +175,14 @@ export type ClaimProofItem =
 export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
 export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent }
+/** v3.103: 0 devops and fast fixes, 1 fixes, 2 planned work (the default), 3 improvements. */
+export type Priority = 0 | 1 | 2 | 3;
+export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent; /** v3.103, default 2 */ priority?: Priority }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }
 export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
 /** v3.15 compact list item: only the fields below. */
-export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null }
+export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null; /** v3.103: absent from an older hub */ priority?: Priority; /** v3.103: absent from an older hub */ board_id?: string }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
 /** v3.95: one lane's closed jobs; a person must name the lane, a device reads its own. */
@@ -506,13 +512,17 @@ export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | 
 export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "note";
 /** v3.76: a coding project is planned in sections; a workspace has no repos and no plan, and opens active with its console. */
 export type ProjectKind = "coding" | "workspace";
+/** v3.103: a managed project starts only with a goal; a classic one works as before. */
+export type ProjectMode = "classic" | "managed";
+/** v3.103: at least one. A device sets only `goal`, while the project is planning; a person sets `mode` while planning and `goal` at any time. */
+export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode }
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
-export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string }
+export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103, default classic; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
-export type ProposeProjectInput = Omit<ProjectInput, "lane">;
+export type ProposeProjectInput = Omit<ProjectInput, "lane" | "mode" | "goal">;
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
-export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string }
+export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
 export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {
@@ -532,6 +542,10 @@ export interface Project {
   verified_at?: string | null;
   /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
   label?: string | null;
+  /** v3.103: absent from an older hub (classic). */
+  mode?: ProjectMode;
+  /** v3.103: absent from an older hub. */
+  goal?: string | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
@@ -553,6 +567,10 @@ export interface ProjectSummary {
   sections: { total: number } & Record<SectionState, number>;
   /** v3.87: the owner's own label, separate from `state` (absent from an older hub). */
   label?: string | null;
+  /** v3.103: absent from an older hub (classic). */
+  mode?: ProjectMode;
+  /** v3.103: absent from an older hub. */
+  goal?: string | null;
   /** v3.34: the seq of the project's last change log entry (0 when none); a poller refetches the project only when it grows. */
   change_seq: number;
   /** v3.37: the latest planning job's estimate (absent from an older hub). */

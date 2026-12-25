@@ -1,5 +1,6 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import type { Lane } from "../auth";
+import { priorityBody } from "../boards";
 import { loadSettings } from "../settings";
 import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
 import { assertHubRepos } from "../hub-repos";
@@ -15,10 +16,12 @@ import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
-const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at";
+const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at, mode, goal";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 /** v3.76: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
 const KINDS = ["coding", "workspace"] as const;
+/** v3.103: a managed project needs a goal before it starts; a classic one works as before. */
+const PROJECT_MODES = ["classic", "managed"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
@@ -30,7 +33,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: (typeof PROJECT_MODES)[number]; goal: string | null }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -79,7 +82,7 @@ async function full(db: D1Database, p: ProjectRow) {
 /** POST /projects: a project in PLAN drive, with its planning job (PLAN, qualifying) in the same batch. */
 export async function createProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "kind", "title", "proposal", "repos", "idempotency_key"]);
+  onlyKeys(b, ["lane", "kind", "title", "proposal", "repos", "idempotency_key", "mode", "goal"]);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
   if (key.startsWith("hub-improver:")) throw badBody("hub-improver: keys belong to POST /queue/:id/project");
   return insertProject(c, oneOf(b.lane, "lane", LANES), b, key);
@@ -99,6 +102,14 @@ async function proposeProject(c: Ctx): Promise<Response> {
   return insertProject(c, "hub", b, `hub-improver:${id}`);
 }
 
+const WORKSPACE_CLASSIC = "a workspace starts at once, so it cannot be managed";
+
+function goalBody(v: unknown): string {
+  const goal = reqStr(v, "goal", 4000).trim();
+  if (!goal) throw badBody("goal must not be blank");
+  return goal;
+}
+
 /**
  * A project in PLAN drive and its planning job, idempotent on `key`; 201 when new, 200 with the stored one. v3.76: a
  * workspace has no repos and no planning job; it is active at once with its console open.
@@ -109,6 +120,9 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
   const proposal = reqStr(b.proposal, "proposal", 100_000);
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
   if (kind === "workspace" && repos.length) throw badBody("a workspace has no repos");
+  const mode = b.mode === undefined ? "classic" : oneOf(b.mode, "mode", PROJECT_MODES);
+  if (kind === "workspace" && mode === "managed") throw badBody(WORKSPACE_CLASSIC);
+  const goal = b.goal === undefined ? null : goalBody(b.goal);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
@@ -117,9 +131,9 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
   const m = meta(c, "project.created");
   const res = await db.batch([
     db.prepare(
-      `INSERT INTO projects (id, lane, kind, state, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(id, lane, kind, kind === "workspace" ? "active" : "planning", title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token),
+      `INSERT INTO projects (id, lane, kind, state, title, proposal, repos, idempotency_key, created_by, created_at, updated_at, wtoken, mode, goal)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(id, lane, kind, kind === "workspace" ? "active" : "planning", title, proposal, JSON.stringify(repos), key, m.actor, m.at, m.at, token, mode, goal),
     eventFor(db, "projects", token, m, PROJECT_DATA),
     ...(kind === "workspace" ? [
       logChange(db, "projects", token, { kind: "scope", text: "workspace created" }, m.actor, m.at),
@@ -150,7 +164,7 @@ export async function listProjects(c: Ctx): Promise<Response> {
   const state = q.state === undefined ? null : oneOf(q.state, "state", PROJECT_STATES);
   const db = c.env.DB;
   const { results } = await db.prepare(
-    `SELECT id, lane, kind, title, state, label, drive, doc_version, updated_at, verify_requested_at, verified_at,
+    `SELECT id, lane, kind, title, state, label, drive, doc_version, updated_at, verify_requested_at, verified_at, mode, goal,
        COALESCE((SELECT MAX(seq) FROM project_changes c WHERE c.project_id = projects.id), 0) AS change_seq,
        (SELECT estimate FROM jobs j WHERE j.project_id = projects.id AND j.project_role = 'plan' ORDER BY j.created_at DESC, j.id DESC LIMIT 1) AS estimate
      FROM projects WHERE (?1 IS NULL OR lane = ?1) AND (?2 IS NULL OR state = ?2) AND (?3 IS NULL OR id = ?3) ORDER BY updated_at DESC, id LIMIT 1000`,
@@ -290,15 +304,16 @@ function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] 
   ];
 }
 
-/** POST /projects/:id/state: going active needs a section; a device may only start, pause and resume. */
+/** POST /projects/:id/state: going active needs a section, and a goal when managed; a device may only start, pause and resume. */
 async function setState(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["state"]);
   const state = oneOf(b.state, "state", PROJECT_STATES);
   const p = await head(c, c.params[0]);
   if (c.caller.kind !== "person" && !DEVICE_MOVES.includes(`${p.state}>${state}`)) throw forbidden(`a device may not move a project from ${p.state} to ${state}`);
-  const ok = await write(c, p.id, "state = ?", [state], "state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id))",
+  const ok = await write(c, p.id, "state = ?", [state], "state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id) AND (mode = 'classic' OR goal IS NOT NULL))",
     [p.state, state], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` }, (token) => (p.state === "planning" && state === "active" ? closePlanJob(c, p.id, token) : []));
+  if (!ok && state === "active" && p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
   if (!ok) throw badState(state === "active" ? "a project goes active only with at least one section" : `the project is no longer ${p.state}`);
   return json(await full(c.env.DB, await head(c, p.id)));
 }
@@ -316,15 +331,39 @@ async function setDrive(c: Ctx): Promise<Response> {
 
 const LABEL = /^[a-z0-9][a-z0-9 -]{0,23}$/;
 
-/** PATCH /projects/:id (v3.87): only a person sets or clears the project's label, the owner's own tag beside its state. */
+function labelBody(v: unknown): string | null {
+  const label = v === null ? null : str(v, "label")!.trim().toLowerCase();
+  if (label !== null && !LABEL.test(label)) throw badBody("label must be 1-24 of a-z, 0-9, space or -, starting with a letter or digit");
+  return label;
+}
+
+/**
+ * PATCH /projects/:id: the label (v3.87, the owner's own tag beside the state), goal and mode (v3.103). A person sets
+ * all of them, the mode only while planning; a device sets only the goal, and only while planning.
+ */
 async function patchProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["label"]);
-  const label = b.label === null ? null : str(b.label, "label")!.trim().toLowerCase();
-  if (label !== null && !LABEL.test(label)) throw badBody("label must be 1-24 of a-z, 0-9, space or -, starting with a letter or digit");
-  if (c.caller.kind !== "person") throw forbidden("only a person labels a project");
+  onlyKeys(b, ["label", "goal", "mode"]);
+  if (Object.keys(b).length === 0) throw badBody("give label, goal or mode");
+  const label = b.label === undefined ? undefined : labelBody(b.label);
+  const goal = b.goal === undefined ? undefined : goalBody(b.goal);
+  const mode = b.mode === undefined ? undefined : oneOf(b.mode, "mode", PROJECT_MODES);
+  const person = c.caller.kind === "person";
+  if (!person && label !== undefined) throw forbidden("only a person labels a project");
+  if (!person && mode !== undefined) throw forbidden("only a person changes a project's mode");
   const p = await head(c, c.params[0]);
-  await write(c, p.id, "label = ?", [label], "1", [], "project.change", { kind: "note", text: `label ${p.label ?? "none"} -> ${label ?? "none"}` });
+  if (!person && p.state !== "planning") throw forbidden("a device sets the goal only while the project is planning");
+  if (mode === "managed" && p.kind === "workspace") throw badBody(WORKSPACE_CLASSIC);
+
+  const sets: { col: string; value: string | null; log: Change }[] = [];
+  if (label !== undefined) sets.push({ col: "label", value: label, log: { kind: "note", text: `label ${p.label ?? "none"} -> ${label ?? "none"}` } });
+  if (goal !== undefined) sets.push({ col: "goal", value: goal, log: { kind: "scope", text: `goal set: ${goal}` } });
+  if (mode !== undefined) sets.push({ col: "mode", value: mode, log: { kind: "scope", text: `mode ${p.mode} -> ${mode}` } });
+  const [first, ...rest] = sets;
+  const guard = person && mode === undefined ? "1" : "state = 'planning'";
+  const ok = await write(c, p.id, sets.map((s) => `${s.col} = ?`).join(", "), sets.map((s) => s.value), guard, [], "project.change", first.log,
+    (token) => rest.map((s) => logChange(c.env.DB, "projects", token, s.log, c.caller.actor, iso(c.now))));
+  if (!ok) throw badState("the mode changes only while the project is planning, and so does a goal set by a device");
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
@@ -402,7 +441,8 @@ async function startSections(c: Ctx): Promise<Response> {
 /** POST /projects/:id/jobs: a job started by hand (project_role change); v3.68: pm: keys (the project manager) are capped per 24 h. */
 async function createJob(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key"]);
+  onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key", "priority"]);
+  const priority = priorityBody(b.priority);
   const title = reqStr(b.title, "title", 1000);
   const prompt = reqStr(b.prompt, "prompt", 100_000);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
@@ -425,7 +465,7 @@ async function createJob(c: Ctx): Promise<Response> {
   const cap = manager ? " AND (SELECT COUNT(*) FROM jobs WHERE idempotency_key >= ? AND idempotency_key < ? AND created_at > ?) < ?" : "";
   const capBinds = manager ? [pmPrefix, `project:${p.id}:job:pm;`, iso(c.now - 86_400_000), MANAGER_JOBS_PER_DAY] : [];
   const res = await db.batch([
-    ...jobInsert(db, { id, lane: p.lane, repo, related, title, prompt, key: jobKey, drive, projectId: p.id, role: "change", sectionKey: null, actor: m.actor, at: m.at, token },
+    ...jobInsert(db, { id, lane: p.lane, repo, related, title, prompt, key: jobKey, drive, projectId: p.id, role: "change", sectionKey: null, actor: m.actor, at: m.at, token, priority },
       `EXISTS (SELECT 1 FROM projects WHERE id = ? AND state != 'archived')${cap}`, [p.id, ...capBinds]),
     logChange(db, "jobs", token, { kind: "job", text: `job ${id} started: ${title}`, jobId: id }, m.actor, m.at),
     db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(m.at, p.id, token),

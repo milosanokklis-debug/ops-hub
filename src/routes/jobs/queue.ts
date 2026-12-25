@@ -9,6 +9,9 @@ import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
 import { AFTER_MERGE_CLEAR, AFTER_MERGE_OPEN, AFTER_MERGE_PROVEN, afterMergeKeys, AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
+/** The predicate of the jobs_waiting index (migration 0069), spelled out: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes */
+const WAITING = "j.state IN ('ready', 'qualifying', 'approved')";
+
 export async function claim(c: Ctx): Promise<Response> {
   // The v1 claim ignored its body; only an object with a stage picks a v3 stage (v3.3).
   let b: unknown = null;
@@ -43,7 +46,7 @@ export async function claim(c: Ctx): Promise<Response> {
     db.prepare(
       `UPDATE jobs SET state = ?6, claimed_by = ?1, lease_expires_at = ?2, updated_at = ?3, wtoken = ?4, last_activity_at = ?3,
          chat_device_id = CASE WHEN ?6 = 'qualifying' THEN ?1 END
-       WHERE id = (SELECT id FROM jobs j WHERE j.lane = ?5 AND ${repos} AND ${pick}${skip} AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.created_at, j.id LIMIT 1)
+       WHERE id = (SELECT id FROM jobs j WHERE j.lane = ?5 AND ${WAITING} AND ${repos} AND ${pick}${skip} AND (?8 IS NULL OR j.agent = ?8) ORDER BY j.priority, j.created_at, j.id LIMIT 1)
          AND state = ?7
        RETURNING id`,
     ).bind(deviceId(c.caller), iso(c.now + LEASE_MS), iso(c.now), token, c.caller.lane, to, from, agent, excluded),

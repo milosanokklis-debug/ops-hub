@@ -282,7 +282,7 @@ async function fix(c: Ctx): Promise<Response> {
   const [ins] = await db.batch([
     ...jobInsert(db, {
       id, lane: check.lane, repo, related, title, prompt, key: `check-fix:${check.id}:${fingerprint}`, drive: "auto",
-      projectId: null, role: null, sectionKey: null, actor: c.caller.actor, at, token,
+      projectId: null, role: null, sectionKey: null, actor: c.caller.actor, at, token, purpose: "check_fix",
     }, `EXISTS (SELECT 1 FROM job_checks WHERE id = ? AND state = 'checking' AND token_hash = ?)
         AND (SELECT COUNT(*) FROM check_fixes WHERE check_id = ? AND created = 1) < ${MAX_FIX_JOBS}`, [check.id, check.hash, check.id]),
     db.prepare("INSERT INTO check_fixes (id, check_id, job_id, fix_job_id, fingerprint, created, created_at) SELECT ?, ?, ?, id, ?, 1, ? FROM jobs WHERE wtoken = ?")
