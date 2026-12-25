@@ -1,5 +1,5 @@
 import { eventFor, newToken } from "./events";
-import { closeQuestions, JOB_DATA, MAX_ATTEMPTS } from "./routes/jobs/shared";
+import { AGENT_REMOVED, closeQuestions, JOB_DATA, KEEP_LIVE_REQUEST, MAX_ATTEMPTS } from "./routes/jobs/shared";
 
 const EXPIRED = "state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?";
 const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FROM questions q WHERE q.job_id = jobs.id AND q.audience = 'owner' AND q.answer IS NULL))`;
@@ -11,6 +11,8 @@ const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FRO
  * approved, under the same attempts rule; their open questions stay unless the job went dead.
  * v3.26: a building job with an open owner question (the Builder waits on the owner) returns to approved with its
  * attempts unchanged, so a PC off while the owner thinks never kills it.
+ * v3.100: a building job whose agent was removed from the hub goes to qualifying instead of approved, or to
+ * needs_answers while its owner question is open.
  * One batch, one event per changed job or question. True when a lease expired.
  */
 export async function expireLeases(db: D1Database, nowMs: number): Promise<boolean> {
@@ -22,7 +24,8 @@ export async function expireLeases(db: D1Database, nowMs: number): Promise<boole
   await db.batch([
     db.prepare(
       `UPDATE jobs SET attempts = attempts + CASE WHEN ${OWNER_WAIT} THEN 0 ELSE 1 END,
-         state = CASE WHEN ${OWNER_WAIT} THEN 'approved' WHEN attempts + 1 >= ? THEN 'dead' WHEN state = 'building' THEN 'approved' WHEN state = 'qualifying' THEN 'qualifying' ELSE 'ready' END,
+         state = CASE WHEN ${OWNER_WAIT} THEN CASE WHEN ${AGENT_REMOVED} THEN 'needs_answers' ELSE 'approved' END WHEN attempts + 1 >= ? THEN 'dead' WHEN state = 'qualifying' OR (state = 'building' AND ${AGENT_REMOVED}) THEN 'qualifying' WHEN state = 'building' THEN 'approved' ELSE 'ready' END,
+         ${KEEP_LIVE_REQUEST},
          closed_at = CASE WHEN NOT ${OWNER_WAIT} AND attempts + 1 >= ? THEN ? ELSE closed_at END,
          lease_expires_at = NULL, claimed_by = NULL, updated_at = ?, wtoken = ?
        WHERE ${EXPIRED}`,

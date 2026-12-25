@@ -242,8 +242,16 @@ const DECISION = "(SELECT type FROM events WHERE subject_id = jobs.id AND type I
 export const APPROVED = `COALESCE(${DECISION},
   (SELECT 'job.approved' FROM events WHERE subject_id = jobs.id AND type = 'job.created' AND json_extract(data, '$.state') = 'approved'), '') = 'job.approved'`;
 
+/** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
+export const AGENTS = ["ops-builder", "local-builder", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
+export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+/** SQL on `jobs`: its Builder was removed from the hub (an audit job's agent is its auditor). */
+export const AGENT_REMOVED = `(auditor IS NULL AND agent NOT IN ${AGENT_SQL})`;
+/** SQL assignment on `jobs`: drops a requested agent that was removed, which no qualify could match. */
+export const KEEP_LIVE_REQUEST = `requested_agent = CASE WHEN requested_agent IN ${AGENT_SQL} THEN requested_agent END`;
+
 const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
-  WHEN ${DECISION} = 'job.approved' THEN 'approved'
+  WHEN ${DECISION} = 'job.approved' AND NOT ${AGENT_REMOVED} THEN 'approved'
   ELSE 'qualifying' END`;
 /**
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
@@ -254,7 +262,7 @@ const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
 export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = ${to}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, ${KEEP_LIVE_REQUEST}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id, ...gb),
     eventFor(db, "jobs", token, m, JOB_DATA),
@@ -402,11 +410,6 @@ export function afterMergeKeys(v: unknown, name: string): string[] {
   return v as string[];
 }
 
-/** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
-export const AGENTS = ["ops-builder", "ui-builder", "local-builder", "ui-forge", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
-/** v3.67: still valid agents; the planner badges them. */
-export const DEPRECATED_AGENTS = ["ui-builder", "ui-forge"] as const;
-export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
 /** SQL on `jobs`: a valid agent, tier and mode, as approval needs. */
 export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')`;
 

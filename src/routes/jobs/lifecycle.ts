@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { afterMergeKeys, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -126,7 +126,7 @@ export async function retry(c: Ctx): Promise<Response> {
 /** After this many reopens a job no longer goes back to a Builder: it waits in review for Devops. */
 const MAX_REOPENS = 2;
 /** SQL on `jobs`: reopening gives the job to Devops, not to a Builder. */
-const PARKED = `(reopens >= ${MAX_REOPENS} OR (project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects WHERE id = jobs.project_id AND state = 'active')))`;
+const PARKED = `(reopens >= ${MAX_REOPENS} OR ${AGENT_REMOVED} OR (project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects WHERE id = jobs.project_id AND state = 'active')))`;
 /**
  * SQL on `jobs`: another open job of the lane that lists a PR of the JSON list `?`, or names one or this job in its text.
  * shortcut: a longer PR number with the same start also matches, when a refusal until that job closes is a problem.

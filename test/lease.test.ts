@@ -115,7 +115,7 @@ describe("lease timer", () => {
 });
 
 describe("v3.26 a building job waiting on the owner keeps its attempts on lease expiry", () => {
-  const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ui-forge", tier: "opus", mode: "light", reasoning: "A new page." };
+  const QUALIFY = { handoff: "# Handoff\n\nDo the thing.", brief: "Adds the thing.", agent: "ui-layout", tier: "opus", mode: "light", reasoning: "A new page." };
   const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 
   /** A v3 job building on d with attempts 2, an expired lease and one open question for the audience. */

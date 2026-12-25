@@ -524,7 +524,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | flow | string | v1 or v3 |
 | handoff | string or null | The Qualifier's refined handoff document (markdown) |
 | brief | string or null | A short brief the website reads aloud for approval |
-| agent | string or null | The Builder definition the Qualifier picked: one of the eleven agents of v3.67 (`ops-builder`, `ui-builder`, `local-builder`, `ui-forge`, `agent-researcher`, `agent-maker`, `ui-tokens`, `ui-components`, `ui-layout`, `ui-state`, `ui-qa`). The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder). Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
+| agent | string or null | The Builder definition the Qualifier picked: one of the nine agents of v3.100 (`ops-builder`, `local-builder`, `agent-researcher`, `agent-maker`, `ui-tokens`, `ui-components`, `ui-layout`, `ui-state`, `ui-qa`). The hub refuses any other value on qualify (the legacy `builder` too; migration 0012 turned stored ones into ops-builder); old jobs may still name `ui-builder` or `ui-forge`. Null only before qualification (draft, qualifying); from awaiting_approval on it is always set |
 | tier | string or null | `opus` or `sonnet`. Null only before qualification; from awaiting_approval on it is always set (migration 0012 defaulted old jobs to sonnet) |
 | mode | string or null | `light` or `critical`: how the job is built. Qualify sets it: a missing mode is stored as `light`, an unknown one is refused; from awaiting_approval on it is always set (migration 0013 gave old jobs `light`; null only before qualification). The holder may raise it with `POST /queue/:id/mode`; it is never lowered |
 | reasoning | string or null | One line on why that agent and tier |
@@ -2807,6 +2807,21 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
 - **Client 0.49.0:** `group` and `failed` on `ClosedJobFilter`, the wider `state` on `ClosedJob`.
 - **D1 reads per day.** About 60 timeline opens, usually one page of at most 201 rows through the index
   `jobs_group_closed`: about 12,000. Never polled.
+
+## Contract v3.100: ui-builder and ui-forge are removed
+- **Agents.** Nine Builder agents are left: `ops-builder`, `local-builder`, `agent-researcher`, `agent-maker`, `ui-tokens`,
+  `ui-components`, `ui-layout`, `ui-state`, `ui-qa`. Every body that names an agent (qualify, `requested_agent`, claim,
+  fix jobs) answers 422 `bad_body` to `ui-builder` and `ui-forge`; approve refuses a job on one until it is qualified again.
+- **GET /agents** keeps its shape: `{ agents: [the nine, in order], deprecated: [] }`.
+- **Old jobs** that name them read as before.
+- **Migration 0067** runs once. `awaiting_approval` and `approved` jobs on a removed agent go to `qualifying` with `agent`
+  null, no lease, attempts 0 and a `decision_note`; the owner approves the new handoff. Jobs not yet building lose a removed
+  `requested_agent`. Building, review and ended jobs are not touched.
+- **Retry, lapsed lease and reopen.** A job on a removed agent that is retried, or whose lease expires while building, goes
+  to `qualifying` (not `approved`), without its removed `requested_agent`; with an open owner question a lapsed one goes to
+  `needs_answers` until it is answered. A reopened one stays in `review` with a devops flag: no Builder can take it.
+- **D1 reads per day.** No new query.
+- **Client.** No release: the `Agent` type keeps both names, so old jobs still type.
 
 ## Contract v3.101: steps and Done-when items proven after the merge
 
