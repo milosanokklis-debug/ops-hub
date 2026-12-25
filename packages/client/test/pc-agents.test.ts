@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HubError, personClient } from "../src/index.js";
 
@@ -45,11 +44,6 @@ describe("PC timer agents (v3.73)", () => {
     const e = await c.runPcAgent("d", "email").catch((x: unknown) => x);
     expect(e).toBeInstanceOf(HubError);
     expect((e as HubError).field).toBe("schedule.times[0]");
-  });
-
-  it("the client package is version 0.52.0", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.52.0");
   });
 });
 

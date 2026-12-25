@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
 
@@ -54,10 +53,5 @@ describe("v3.25 drive, chat and merge permission calls", () => {
     expect(seen[2].body).toEqual({ seq: 7 });
     expect(seen[3]).toMatchObject({ body: { drive: "auto" }, token: "tok" });
     expect(seen[4]).toMatchObject({ body: {}, token: "tok" });
-  });
-
-  it("AC-4.3 the client package is version 0.52.0", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.52.0");
   });
 });

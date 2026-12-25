@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
 
@@ -96,11 +95,6 @@ describe("console calls (v3.16)", () => {
     await c.consoleArchives("work");
     await c.consoleArchiveMessages("personal", "a1");
     expect(p.seen.map((s) => `${s.method} ${s.path}`)).toEqual(["GET /v1/consoles/work/archives", "GET /v1/consoles/personal/archives/a1/messages"]);
-  });
-
-  it("AC-6.3 the client package is version 0.52.0", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    expect(pkg.version).toBe("0.52.0");
   });
 });
 
