@@ -133,8 +133,14 @@ const tokensOf = (s: Sums) => s.input_tokens + s.output_tokens + s.cache_read_to
 /** The groups' sums per value of `key`, costliest first, then most tokens; runs without that value are left out. */
 function sumBy(groups: RunGroup[], key: "role" | "job_id" | "repo"): { first: RunGroup; sums: Sums }[] {
   const by = new Map<string, RunGroup[]>();
-  for (const g of groups) if (g[key] !== null) by.set(g[key], [...(by.get(g[key]) ?? []), g]);
-  return [...by.values()].map((g) => ({ first: g[0]!, sums: sumOf(g) }))
+  for (const g of groups) {
+    const value = g[key];
+    if (value === null) continue;
+    const same = by.get(value);
+    if (same) same.push(g);
+    else by.set(value, [g]);
+  }
+  return [...by.values()].map((g) => ({ first: g.find((x) => x.repo !== null) ?? g[0]!, sums: sumOf(g) }))
     .sort((a, b) => b.sums.cost_usd - a.sums.cost_usd || tokensOf(b.sums) - tokensOf(a.sums));
 }
 
@@ -147,7 +153,6 @@ async function summary(c: Ctx): Promise<Response> {
   const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given.replace(" ", "+"), "since");
   if (Date.parse(since) < c.now - RUN_KEEP_MS) throw badBody("since must be within the last 30 days");
   const lane = readLane(c);
-  // Runs that ended in the window (indexed by lane, ended_at), read once: every sum below comes from these groups.
   const { results: groups } = await c.env.DB.prepare(
     `SELECT g.*, j.title, j.project_role FROM (
        SELECT r.role, r.job_id, r.repo, count(*) AS runs, ${SUM_COLS.slice(1).map((k) => `COALESCE(sum(r.${k}), 0) AS ${k}`).join(", ")}

@@ -2966,8 +2966,8 @@ An array of every standing board and every project that is not `archived`. Each 
 - **Closed jobs.** The priority of a done, failed or cancelled job, and the board of one of these or a dead job, is 409
   `bad_state`.
 - **Moves.** A board of another lane is 403 `wrong_lane`. 409 `bad_state`: a `plan` or `section` job, into or out of a
-  `workspace` project, into a `done` or `archived` project. A device cannot move an AUTO job in `awaiting_approval` into an
-  AUTO project (403 `forbidden`).
+  `workspace` project, into a `done` or `archived` project. A device cannot move an AUTO job that is
+  not approved yet (`draft`, `qualifying`, `needs_answers`, `awaiting_approval`) into an AUTO project (403 `forbidden`).
 - **On a project** the job gets `project_role: "change"`; on a standing board it has no project. State, holder, lease and
   idempotency key stay, so a running job runs on and a project's daily cap on `pm:` jobs (v3.68) still counts a job where
   it was created.

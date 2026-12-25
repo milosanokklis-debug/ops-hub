@@ -8,7 +8,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, onlyKeys, reqStr } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { auditRow, badState, estimateOf, forbidden, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, DRIVE_STATES, estimateOf, forbidden, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -205,7 +205,7 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
-  if (isDevice(c) && to.auto && job.state === "awaiting_approval" && job.drive === "auto") throw forbidden("the job waits for the owner's approval, and an AUTO project would approve it");
+  if (isDevice(c) && to.auto && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and an AUTO project would approve it");
   const project = to.board.kind === "project" ? target : null;
   const change = `board ${job.board_id} -> ${target}`;
   return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
