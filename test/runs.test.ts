@@ -219,6 +219,16 @@ describe("v3.18 GET /runs/summary", () => {
     expect(days).toMatchObject({ lane: "work", days: 7 });
   });
 
+  it("names a job's repo when another of its runs has none", async () => {
+    const w = await makeDevice("work");
+    const id = await job("work", "o/named", "Named");
+    await post(w, { run_key: "n1", role: "builder", job_id: id, started_at: ago(30), ...end() });
+    await post(w, { run_key: "n2", role: "auditor", job_id: id, started_at: ago(30), ...end() });
+    await env.DB.prepare("UPDATE agent_runs SET repo = NULL WHERE job_id = ? AND role = 'auditor'").bind(id).run();
+    const day = (await (await deviceCall(w, "GET", "/runs/summary?days=1")).json()) as Record<string, any>;
+    expect(day.by_job.find((r: any) => r.job_id === id)).toMatchObject({ repo: "o/named", runs: 2 });
+  });
+
   it("orders equal-cost groups by their summed tokens, not one row's tokens", async () => {
     const w = await makeDevice("work");
     const zero = { cost_usd: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };

@@ -125,6 +125,13 @@ managed project starts only with a goal. `createJob` and `createProjectJob` take
 carry `priority` and `board_id`, projects `mode` and `goal`, all absent from an older hub. Rules: `docs/contract.md`
 v3.103.
 
+## Boards (0.54.0, contract v3.104)
+
+`listBoards({ lane? })` gives every board with its progress, what waits on the owner and the project manager's last
+change. `getBoard(id)` gives one board's jobs by state, with `state_since`. `setJobPriority(id, priority)` and
+`moveJob(id, boardId)` change a job; `consoleTurn(token)` has both for owner turns. An older hub answers 404. Rules:
+`docs/contract.md` v3.104.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim
