@@ -16,8 +16,8 @@ const row = (id: string) => db.prepare("SELECT state, priority, project_id, proj
 async function job(s: { state?: string; note?: string; project?: string; role?: string; board?: string; lane?: string } = {}): Promise<string> {
   const id = `bc-${++n}`;
   await db.prepare(
-    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, note, created_at, updated_at, flow, project_id, project_role, standing_board)
-     VALUES (?1, ?2, 'o/r', '.', 'T', 'p', ?1, ?3, ?4, ?5, ?5, 'v3', ?6, ?7, ?8)`,
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, drive, state, note, created_at, updated_at, flow, project_id, project_role, standing_board)
+     VALUES (?1, ?2, 'o/r', '.', 'T', 'p', ?1, 'auto', ?3, ?4, ?5, ?5, 'v3', ?6, ?7, ?8)`,
   ).bind(id, s.lane ?? "work", s.state ?? "building", s.note ?? null, OLD, s.project ?? null, s.project ? s.role ?? "change" : null, s.project ? null : s.board ?? `general-${s.lane ?? "work"}`).run();
   return id;
 }
@@ -181,8 +181,8 @@ describe("who may change a job's priority or board (v3.104)", () => {
   });
 
   it("a device cannot move a job that waits for the owner's approval into an AUTO project, which would approve it", async () => {
-    const [auto, plan] = [await managed({ drive: "auto" }), await managed({ drive: "plan" })];
-    await db.prepare("UPDATE projects SET state = 'active' WHERE id = ?").bind(auto.id).run();
+    const [auto, plan] = [await managed(), await managed()];
+    await db.prepare("UPDATE projects SET state = 'active', drive = 'auto' WHERE id = ?").bind(auto.id).run();
     const go = (id: string, board: string) => deviceCall(work, "POST", `/jobs/${id}/board`, { board_id: board });
     const waiting = await job({ state: "awaiting_approval" });
     expect(await refusal(await go(waiting, auto.id))).toEqual([403, "forbidden"]);
