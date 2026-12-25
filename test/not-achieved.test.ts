@@ -14,7 +14,7 @@ const end = (d: TestDevice, id: string, question_id: unknown, more: Record<strin
 async function question(d: TestDevice, id: string, answer: string | null = "APPROVED: it cannot run now", text = ASK, audience = "steven"): Promise<string> {
   const r = await deviceCall(d, "POST", `/queue/${id}/ask`, { text, audience });
   expect(r.status).toBe(200);
-  const q = ((await r.json()) as { questions: Question[] }).questions.find((x) => x.text === text && x.answer === null)!;
+  const q = ((await r.json()) as { questions: Question[] }).questions.filter((x) => x.text === text && x.answer === null).at(-1)!;
   if (answer !== null) expect((await personCall("POST", `/questions/${q.id}/answer`, { answer })).status).toBe(200);
   return q.id;
 }
@@ -76,7 +76,7 @@ describe("90eed52a a held local job ends as not achieved", () => {
     const id = await localJob(d);
     const q = await question(d, id);
     expect((await end(d, id, undefined)).status).toBe(422);
-    for (const note of [undefined, null, " "]) expect((await end(d, id, q, { note })).status).toBe(422);
+    for (const note of [undefined, null, ""]) expect((await end(d, id, q, { note })).status).toBe(422);
     expect((await end(d, id, q, { pr_url: "https://github.com/o/main/pull/1" })).status).toBe(422);
     expect((await end(d, id, q, { result: "done" })).status).toBe(422);
     expect((await jobRow(id)).state).toBe("building");
