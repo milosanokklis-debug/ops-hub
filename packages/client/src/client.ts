@@ -1,5 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
+  Board, BoardOverview, Priority,
   Agent, AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
@@ -134,6 +135,15 @@ function taskCalls(send: Send) {
     unfinishedPrs: (q?: { lane?: Lane }) => send<UnfinishedPr[]>("GET", withQuery("/prs", { ...q, unfinished: "1" })),
     /** v3.98: records that a PR of the job merged, or is dropped with a reason, so it no longer holds `done`. */
     settlePr: (id: string, p: SettlePrInput) => send<Job>("POST", `/jobs/${seg(id)}/prs/settle`, p),
+    // v3.104 boards: a device reads only its own lane's
+    /** Every standing board and every project that is not archived, with its progress and what waits on the owner. */
+    listBoards: (q?: { lane?: Lane }) => send<BoardOverview[]>("GET", withQuery("/boards", q)),
+    /** One board by project id or standing board id: its open jobs and its newest closed ones, by state. */
+    getBoard: (id: string) => send<Board>("GET", `/boards/${seg(id)}`),
+    /** A device only on a standing board or in a managed project (403 otherwise). */
+    setJobPriority: (id: string, priority: Priority) => send<Job>("POST", `/jobs/${seg(id)}/priority`, { priority }),
+    /** Moves an open job to another board of its lane; a plan or section job stays (409). A device as setJobPriority. */
+    moveJob: (id: string, boardId: string) => send<Job>("POST", `/jobs/${seg(id)}/board`, { board_id: boardId }),
     // v3.27 projects (a device reads and writes only its own lane's)
     /** A project in PLAN drive with its planning job (qualifying, PLAN); a replay of the key returns the same project. */
     createProject: (p: ProjectInput) => send<Project>("POST", "/projects", p),
@@ -271,6 +281,10 @@ export function deviceClient(o: DeviceClientOptions) {
         answerQuestion: (jobId: string, questionId: string, answer: string) => t<Job>("POST", `${job(jobId)}/questions/${seg(questionId)}/answer`, { answer }),
         /** v3.25, owner turns only (an event turn is 403): before approval. */
         setDrive: (id: string, drive: Drive) => t<Job>("POST", `${job(id)}/drive`, { drive }),
+        /** v3.104, owner turns only */
+        setJobPriority: (id: string, priority: Priority) => t<Job>("POST", `${job(id)}/priority`, { priority }),
+        /** v3.104, owner turns only; a project console's turn is 403 wrong_project. */
+        moveJob: (id: string, boardId: string) => t<Job>("POST", `${job(id)}/board`, { board_id: boardId }),
         /** v3.25, owner turns only: lets a PLAN job merge. */
         allowMerge: (id: string, note?: string) => t<Job>("POST", `${job(id)}/allow-merge`, note === undefined ? {} : { note }),
         /** v3.101, owner turns only */

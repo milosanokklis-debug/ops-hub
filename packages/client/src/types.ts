@@ -558,6 +558,21 @@ export interface Project {
   /** Agent runs of change jobs (shown, never counted). */
   usage_manual: ProjectUsage;
 }
+/** v3.104: a project's board, or one of the standing ones (mode, goal and state are null). */
+export interface BoardInfo { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: ProjectMode | null; goal: string | null; state: ProjectState | null }
+/** v3.104: state_since is when the job entered its state. */
+export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null }
+/** v3.104: jobs by state; a state without jobs is absent. Closed ones: the newest 20 done, and the newest 20 failed, dead or cancelled. */
+export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>> }
+/** v3.104 */
+export interface BoardOverview extends BoardInfo {
+  /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */
+  progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } };
+  /** items: the oldest 10 */
+  needs_owner: { questions: number; helpmee: number; approvals: number; items: { job_id: string; title: string; kind: "question" | "helpmee" | "approval" }[] };
+  /** The project's latest change that starts with "manager:"; null on a standing board. */
+  pm: { at: string; actor: string; text: string } | null;
+}
 export interface ProjectSummary {
   id: string; lane: Lane; /** v3.76; absent from an older hub (coding) */ kind?: ProjectKind; title: string; state: ProjectState; drive: Drive; doc_version: number; updated_at: string;
   /** v3.77: set when every section of an AUTO project is done or skipped; the project waits for the manager's finish. Absent from an older hub. */
