@@ -312,6 +312,11 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/{half-done}/after-merge", "POST /d/v1/console/jobs/{half-done}/after-merge"]));
   });
 
+  it("v3.104: the board reads have budget entries at the website's 30 s poll", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect([runs["GET /v1/boards/seed-p1"], runs["GET /v1/boards/general-work"]]).toEqual([960, 960]);
+  });
+
   it("every tick loop has a budget entry", () => {
     const names = hubLoops(env, NOW, () => {}).map(([n]) => `loop:${n}`);
     expect(loops.map((e) => e.name).sort()).toEqual(names.sort());

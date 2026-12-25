@@ -3,13 +3,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 const all = env.TEST_MIGRATIONS;
 const db = env.MIG_DB;
+const CREATED = "2026-11-30T10:00:00.000Z";
 const AT = "2026-12-01T10:00:00.000Z";
 const LATER = "2026-12-02T10:00:00.000Z";
 
 const job = (id: string, lane: string, key: string, extra: { project?: string; auditor?: string; board?: string; priority?: number } = {}) => db.prepare(
   `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, project_id, auditor, standing_board, priority)
-   VALUES (?1, ?2, 'o/r', '.', 't', 'p', ?3, 'ready', 0, ?4, ?4, 'v3', ?5, ?6, ?7, ?8)`,
-).bind(id, lane, key, AT, extra.project ?? null, extra.auditor ?? null, extra.board ?? null, extra.priority ?? 2).run();
+   VALUES (?1, ?2, 'o/r', '.', 't', 'p', ?3, 'ready', 0, ?9, ?4, 'v3', ?5, ?6, ?7, ?8)`,
+).bind(id, lane, key, AT, extra.project ?? null, extra.auditor ?? null, extra.board ?? null, extra.priority ?? 2, CREATED).run();
 const since = (id: string) => db.prepare("SELECT state_since FROM jobs WHERE id = ?").bind(id).first<string | null>("state_since");
 
 describe("migration 0070 (boards)", () => {

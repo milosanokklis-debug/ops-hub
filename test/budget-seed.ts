@@ -11,6 +11,10 @@ const ago = (spanMs: number, n: number) => `strftime('%Y-%m-%dT%H:%M:%fZ', (?1 -
 const lane = `CASE i % 3 WHEN 0 THEN 'personal' WHEN 1 THEN 'work' ELSE 'hub' END`;
 const device = `CASE i % 3 WHEN 0 THEN '${DEVICES[0]}' WHEN 1 THEN '${DEVICES[1]}' ELSE '${DEVICES[2]}' END`;
 const DAY = 86_400_000;
+/** v3.104: 2 projects a lane with 19 jobs each (4 open): the newest 90 jobs and the newest 12 pairs of open ones; the rest is on standing boards. */
+const PROJECTS = 6;
+const onProject = "(i <= 90 OR (i % 100 < 2 AND i <= 1201))";
+const board = `CASE WHEN i % 3 < 2 THEN 'general-' || ${lane} ELSE CASE i / 3 % 3 WHEN 0 THEN 'hub-fixes' WHEN 1 THEN 'agent-improvement' ELSE 'general-hub' END END`;
 const HOUR = 3_600_000;
 
 /** devices.last_seen_at from the newest heartbeat, as POST /heartbeat keeps it (migration 0057's backfill). */
@@ -18,6 +22,7 @@ export const STAMP_LAST_SEEN = "UPDATE devices SET last_seen_at = m.at FROM (SEL
 
 export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes): Promise<void> {
   const at = new Date(nowMs).toISOString();
+  const dayAgo = new Date(nowMs - DAY).toISOString();
   await db.batch([
     ...DEVICES.map((id, k) => db.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES (?, ?, ?, 'x', ?)").bind(id, id, LANES[k], at)),
     // v3.75: Canvas set up on the personal PC and one finished sign-in request.
@@ -28,11 +33,24 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
       SELECT ${device}, 'conn-' || i, 'mcp_server', 'connected', ?2, ?2 FROM s`).bind(nowMs, at),
     db.prepare(`${series(n.heartbeats)} INSERT INTO heartbeats (device_id, at, running_jobs, disk_free_gb, cpu_pct, mem_pct, load1)
       SELECT ${device}, ${ago(7 * DAY, n.heartbeats)}, '[]', 100, 10, 50, 0.5 FROM s`).bind(nowMs),
+    // v3.104: every project managed or classic, active or paused, with 3 finished sections, a running one and 50 changes, 5 by its manager.
+    db.prepare(`${series(PROJECTS)} INSERT INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+      SELECT 'seed-p' || (i % ${PROJECTS}), ${lane}, 'Project ' || i, 'p', 'auto', CASE WHEN i <= 3 THEN 'active' ELSE 'paused' END, CASE WHEN i <= 3 THEN 'managed' ELSE 'classic' END, 'g', '["o/repo1"]', 'seed-p' || i, 'seed', ?2, ?2 FROM s`).bind(nowMs, at),
+    db.prepare(`${series(50 * PROJECTS)} INSERT INTO project_changes (project_id, kind, text, actor, created_at)
+      SELECT 'seed-p' || (i % ${PROJECTS}), 'note', CASE WHEN i % 60 < 6 THEN 'manager: step done' ELSE 'job started' END, 'seed', ?2 FROM s`).bind(nowMs, at),
     // About 1% of jobs open, the rest done.
-    db.prepare(`${series(n.jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff)
+    db.prepare(`${series(n.jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, handoff, project_id, project_role, standing_board)
       SELECT 'job-' || i, ${lane}, 'o/repo' || (i % 12), '.', 'Job ' || i, 'do the thing ' || i, 'idem-' || i,
         CASE WHEN i % 100 = 0 THEN 'building' WHEN i % 100 = 1 THEN 'awaiting_approval' ELSE 'done' END,
-        ${ago(180 * DAY, n.jobs)}, ${ago(180 * DAY, n.jobs)}, CASE WHEN i % 100 > 1 THEN ${ago(180 * DAY, n.jobs)} END, 'v3', '# handoff' FROM s`).bind(nowMs),
+        ${ago(180 * DAY, n.jobs)}, ${ago(180 * DAY, n.jobs)}, CASE WHEN i % 100 > 1 THEN ${ago(180 * DAY, n.jobs)} END, 'v3', '# handoff',
+        CASE WHEN ${onProject} THEN 'seed-p' || (i % ${PROJECTS}) END, CASE WHEN ${onProject} THEN CASE WHEN i <= 18 OR i BETWEEN 100 AND 301 THEN 'section' WHEN i <= 24 THEN 'plan' ELSE 'change' END END,
+        CASE WHEN NOT ${onProject} THEN ${board} END FROM s`).bind(nowMs),
+    db.prepare(`${series(4 * PROJECTS)} INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, tries, logged_state, created_at, updated_at)
+      SELECT 'seed-s' || i, j.project_id, 's' || i, i, 'S', 's', 'o/repo1', j.id, 1, 'done', ?2, ?2
+      FROM s JOIN jobs j ON j.id = 'job-' || CASE WHEN i <= 18 THEN i ELSE 100 * ((i - 19) / 2 + 1) + (i - 19) % 2 END`).bind(nowMs, at),
+    // Two owner questions, two of BigBossSteven's and two HELPMEE flags are open.
+    db.prepare(`${series(4)} INSERT INTO questions (id, job_id, text, asked_at, audience) SELECT 'seed-q' || i, 'job-' || (100 * i), 'q?', ?2, CASE WHEN i <= 2 THEN 'owner' ELSE 'steven' END FROM s`).bind(nowMs, dayAgo),
+    db.prepare(`${series(2)} INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) SELECT 'seed-f' || i, 'job-' || (300 * i), 'helpmee', 'r', 'seed', ?2 FROM s`).bind(nowMs, dayAgo),
     db.prepare(`${series(n.agent_runs)} INSERT INTO agent_runs (device_id, lane, run_key, role, agent, job_id, repo, started_at, ended_at, outcome,
         model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms, updated_at)
       SELECT ${device}, ${lane}, 'run-' || i, 'builder', 'ops-builder', 'job-' || (1 + i % ${n.jobs}), 'o/repo' || (i % 12),
