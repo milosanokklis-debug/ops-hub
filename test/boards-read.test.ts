@@ -100,3 +100,108 @@ describe("GET /boards/:id (v3.104)", () => {
     expect((await personCall("GET", "/boards/general-work?x=1")).status).toBe(422);
   });
 });
+
+describe("GET /boards (v3.104)", () => {
+  type Overview = Record<string, any> & { id: string; lane: string };
+  const list = async (r: Promise<Response>) => {
+    const res = await r;
+    expect(res.status).toBe(200);
+    return (await res.json()) as Overview[];
+  };
+  const one = async (id: string) => (await list(personCall("GET", "/boards"))).find((b) => b.id === id)!;
+  const emptied = async (o: Parameters<typeof newProject>[0] = {}) => {
+    const p = await newProject(o);
+    await db.prepare("DELETE FROM jobs WHERE project_id = ?").bind(p.id).run();
+    return p;
+  };
+  const section = (projectId: string, key: string, jobId: string | null, skipped: string | null = null) =>
+    db.prepare("INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, skipped_at, created_at, updated_at) VALUES (?1, ?2, ?3, 1, 't', 's', 'o/r', ?4, ?5, ?6, ?6)")
+      .bind(`${projectId}-${key}`, projectId, key, jobId, skipped, at(0)).run();
+  const change = (projectId: string, text: string, min: number) =>
+    db.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) VALUES (?, 'note', ?, 'device:pm', ?)").bind(projectId, text, at(min)).run();
+
+  it("a person sees the boards of every lane, ?lane= narrows them, a device sees only its own lane", async () => {
+    const p = await emptied();
+    const all = await list(personCall("GET", "/boards"));
+    expect(all.map((b) => b.id)).toEqual(expect.arrayContaining([p.id, "general-work", "general-personal", "general-hub", "hub-fixes"]));
+    for (const narrowed of [await list(personCall("GET", "/boards?lane=hub")), await list(deviceCall(hub, "GET", "/boards"))]) {
+      expect(narrowed).toEqual(all.filter((b) => b.lane === "hub"));
+    }
+    const r = await deviceCall(hub, "GET", "/boards?lane=work");
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, "wrong_lane"]);
+    expect((await personCall("GET", "/boards?x=1")).status).toBe(422);
+  });
+
+  it("a project's progress leaves its plan jobs out and counts its sections; an archived project is left out, a classic one is not", async () => {
+    const p = await emptied({ title: "Overview", goal: "G", mode: "managed" });
+    await job("o-plan", { project: p.id, role: "plan", state: "done", closed: at(1) });
+    await job("o-sec-done", { project: p.id, role: "section", state: "done", closed: at(1) });
+    await job("o-sec-run", { project: p.id, role: "section", state: "building" });
+    await job("o-wait", { project: p.id, state: "approved" });
+    await job("o-failed", { project: p.id, state: "failed", closed: at(1) });
+    await job("o-cancelled", { project: p.id, state: "failed", note: "cancelled: no", closed: at(1) });
+    await section(p.id, "a", "o-sec-done");
+    await section(p.id, "b", "o-sec-run");
+    await section(p.id, "c", null, at(2));
+    await section(p.id, "d", null);
+    expect(await one(p.id)).toEqual({
+      id: p.id, lane: "work", kind: "project", name: "Overview", mode: "managed", goal: "G", state: "planning",
+      progress: { open: 3, running: 1, done: 1, total: 5, sections: { done: 1, total: 4 } },
+      needs_owner: { questions: 0, helpmee: 0, approvals: 0, items: [] },
+      pm: null,
+    });
+
+    const classic = await emptied({ title: "Old way" });
+    expect(await one(classic.id)).toMatchObject({ mode: "classic", progress: { open: 0, running: 0, done: 0, total: 0, sections: { done: 0, total: 0 } } });
+    await db.prepare("UPDATE projects SET state = 'archived' WHERE id = ?").bind(classic.id).run();
+    expect(await one(classic.id)).toBeUndefined();
+  });
+
+  it("a standing board's done counts only the last 7 days", async () => {
+    const before = await one("general-personal");
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    const own = { board: "general-personal", lane: "personal" };
+    await job("w-new", { ...own, state: "done", closed: daysAgo(6) });
+    await job("w-old", { ...own, state: "done", closed: daysAgo(8) });
+    await job("w-failed", { ...own, state: "failed", closed: daysAgo(1) });
+    await job("w-run", { ...own, state: "building" });
+    await job("w-queued", { ...own, state: "approved" });
+    const after = await one("general-personal");
+    expect(before.progress).toEqual({ open: 0, running: 0, done: 0, total: 0 });
+    expect(after.progress).toEqual({ open: 2, running: 1, done: 1, total: 3 });
+    expect(after).toMatchObject({ kind: "standing", name: "General", mode: null, goal: null, state: null, pm: null });
+  });
+
+  it("needs_owner: owner questions, helpmee flags (also on a done plan job) and approvals, oldest first", async () => {
+    const p = await emptied();
+    await job("n-plan", { project: p.id, role: "plan", state: "done", closed: at(1) });
+    await job("n-ask", { project: p.id });
+    await job("n-wait", { project: p.id, state: "awaiting_approval", created: 3 });
+    await flag("nf1", "n-plan", "helpmee");
+    await flag("nf2", "n-ask", "devops");
+    await flag("nf3", "n-ask", "helpmee", at(3));
+    await question("nq1", "n-ask", "owner");
+    await question("nq2", "n-ask", "steven");
+    await question("nq3", "n-ask", "owner", "yes");
+    expect((await one(p.id)).needs_owner).toEqual({
+      questions: 1, helpmee: 1, approvals: 1,
+      items: [{ job_id: "n-ask", title: "T n-ask", kind: "question" }, { job_id: "n-plan", title: "T n-plan", kind: "helpmee" }, { job_id: "n-wait", title: "T n-wait", kind: "approval" }],
+    });
+  });
+
+  it("needs_owner lists at most 10 items and still counts them all", async () => {
+    const p = await emptied();
+    for (let i = 0; i < 12; i++) await job(`m-${i}`, { project: p.id, state: "awaiting_approval", created: i });
+    const { approvals, items } = (await one(p.id)).needs_owner;
+    expect(approvals).toBe(12);
+    expect(items.map((x: { job_id: string }) => x.job_id)).toEqual(Array.from({ length: 10 }, (_, i) => `m-${i}`));
+  });
+
+  it("pm is the project's latest change that starts with manager:", async () => {
+    const p = await emptied({ mode: "managed", goal: "G" });
+    await change(p.id, "manager: first", 1);
+    await change(p.id, "manager: moved two jobs", 2);
+    await change(p.id, "the manager: is quoted", 3);
+    expect((await one(p.id)).pm).toEqual({ at: at(2), actor: "device:pm", text: "manager: moved two jobs" });
+  });
+});

@@ -314,7 +314,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.104: the board reads have budget entries at the website's 30 s poll", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
-    expect([runs["GET /v1/boards/seed-p1"], runs["GET /v1/boards/general-work"]]).toEqual([960, 960]);
+    expect([runs["GET /v1/boards/seed-p1"], runs["GET /v1/boards/general-work"], runs["GET /v1/boards"]]).toEqual([960, 960, 960]);
   });
 
   it("every tick loop has a budget entry", () => {
