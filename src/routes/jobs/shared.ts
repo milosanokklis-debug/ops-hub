@@ -48,7 +48,10 @@ export const Q_COLS = "id, job_id, text, answer, asked_at, answered_at, audience
 /** Event data for a job change. */
 export const JOB_DATA = `json_object('state', ${READ_STATE}, 'attempts', attempts)`;
 /** Job states in which the holder works under a lease (v1 and v3). */
-export const RUNNING = "('claimed', 'questions', 'running', 'building')";
+export const RUNNING_STATES = ["claimed", "questions", "running", "building"];
+export const RUNNING = `('${RUNNING_STATES.join("', '")}')`;
+/** An open job of a project: not done, dead or cancelled, so a failed one still counts. Comparisons, not an IN list: D1 counts a row read for each evaluation of one. */
+export const PROJECT_JOB_OPEN = "state <> 'done' AND state <> 'dead' AND NOT (state = 'failed' AND COALESCE(note, '') LIKE 'cancelled%')";
 
 export type JobRow = Record<(typeof V1_COLS)[number] | (typeof V3_COLS)[number] | (typeof JSON_COLS)[number] | "estimate" | (typeof INFRA_COLS)[number], unknown> & { id: string; lane: string; flow: string; state: string; scheduled?: string | null; chat_last_seq?: number; chat_unread?: number; chat_read_seq?: number };
 export const FLAG_COLS = "id, job_id, kind, reason, set_by, set_at, cleared_at, cleared_by";
