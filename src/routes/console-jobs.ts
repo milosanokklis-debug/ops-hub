@@ -9,7 +9,7 @@ import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { addSchedule, createProject, listProjects, listSchedules, patchSchedule, stopSchedule, turnNote, turnProject } from "./projects";
-import { allowMerge, approve, cancel, reject, retry, setDrive, submit } from "./jobs/lifecycle";
+import { allowMerge, approve, cancel, reject, retry, setAfterMerge, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { approveInfra } from "./jobs/infra";
 import { reschedule } from "./jobs/schedule";
@@ -75,6 +75,7 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/reject$/, bases: ["device"], handler: onJob(reject) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/drive$/, bases: ["device"], handler: onJob(setDrive) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/allow-merge$/, bases: ["device"], handler: onJob(allowMerge) },
+  { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/after-merge$/, bases: ["device"], handler: onJob(setAfterMerge) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/infra-approve$/, bases: ["device"], handler: onJob(approveInfra) },
   { method: "PATCH", pattern: /^\/console\/jobs\/([^/]+)\/schedule$/, bases: ["device"], handler: onJob(reschedule) },
   { method: "POST", pattern: /^\/console\/jobs\/([^/]+)\/cancel$/, bases: ["device"], handler: onJob(cancel) },

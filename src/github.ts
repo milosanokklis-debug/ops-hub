@@ -1,6 +1,6 @@
 /** GitHub webhook (contract v2.10): verify, store once per delivery, process in the timer. */
 import { HttpError, json } from "./http";
-import { closeQuestions, JOB_DATA, jobPrs } from "./routes/jobs/shared";
+import { AFTER_MERGE_PROVEN, closeQuestions, JOB_DATA, jobPrs } from "./routes/jobs/shared";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
 import { badBody } from "./validate";
@@ -92,13 +92,13 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
       const m = { at: now, actor: "github", type: "job.done" };
       stmts.push(
         db.prepare("UPDATE job_prs SET state = 'merged', merged_at = COALESCE(merged_at, ?), closed_at = COALESCE(closed_at, ?) WHERE url = ?").bind(now, now, url),
-        // A v3 job ends with its last unsettled PR; one still building with related repos may have a PR it has not reported yet.
+        // A v3 job ends with its last unsettled PR; one still building with related repos may have a PR it has not reported yet, and an open after-merge item keeps it (v3.101).
         db.prepare(
           `UPDATE jobs SET state = 'done', lease_expires_at = NULL, closed_at = ?1, updated_at = ?1, wtoken = ?2
            WHERE state NOT IN ('done', 'dead')
              AND (pr_url = ?3 OR (flow = 'v3' AND state != 'failed' AND (instr(pr_urls, json_quote(?3)) > 0 OR id IN (SELECT job_id FROM job_prs WHERE url = ?3))))
              AND (flow != 'v3' OR (NOT (state = 'building' AND COALESCE(related_repos, '[]') != '[]')
-               AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]'))`,
+               AND (SELECT p.open FROM (${jobPrs("'[]'", "json_array(?3)")}) p) = '[]' AND ${AFTER_MERGE_PROVEN}))`,
         ).bind(now, token, url),
         eventFor(db, "jobs", token, m, JOB_DATA),
         ...closeQuestions(db, token, { ...m, type: "question.closed" }),
