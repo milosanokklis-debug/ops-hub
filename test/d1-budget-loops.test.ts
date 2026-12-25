@@ -259,6 +259,9 @@ async function requestFor(name: string): Promise<Request> {
     return deviceReq(work, method, path.slice(5), { proof: "PRs merged, CI green, criteria met" });
   }
   if (path.endsWith("/proofs") && method === "POST") return deviceReq(work, method, path.slice(5), { step: "1", kind: "lint", exit_code: 0 });
+  // job-400 is an open job on a standing board of seed-p1's lane.
+  if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
+  if (path === "/v1/jobs/job-400/board") return personReq(method, path.slice(3), { board_id: "seed-p1" });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
@@ -315,6 +318,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   it("v3.104: the board reads have budget entries at the website's 30 s poll", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect([runs["GET /v1/boards/seed-p1"], runs["GET /v1/boards/general-work"], runs["GET /v1/boards"]]).toEqual([960, 960, 960]);
+  });
+
+  it("v3.104: changing a job's priority and board have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/job-400/priority", "POST /v1/jobs/job-400/board"]));
   });
 
   it("every tick loop has a budget entry", () => {
