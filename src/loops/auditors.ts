@@ -43,7 +43,7 @@ async function openAudit(db: D1Database, a: AuditorRow, repos: string[], nowMs: 
   await db.batch([
     ...approvedJobInsert(db, {
       id: crypto.randomUUID(), repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title,
-      agent: a.key, tier: "opus", mode: "light", auditor: a.key, key: `audit:${a.key}:${a.next_run_at}`, actor: HUB, at: now, token: newToken(),
+      agent: a.key, tier: "opus", mode: "light", auditor: a.key, key: `audit:${a.key}:${a.next_run_at}`, actor: HUB, at: now, token: newToken(), purpose: "audit",
     }, `EXISTS (SELECT 1 FROM improvement_agents a WHERE a.key = ? AND a.next_run_at = ? AND ${DUE})`, [a.key, a.next_run_at, now]),
     advance(db, a, nowMs),
   ]);

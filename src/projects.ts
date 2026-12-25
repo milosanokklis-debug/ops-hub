@@ -1,4 +1,5 @@
 /** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
+import { placeJob, type Purpose } from "./boards";
 import { eventFor, newToken } from "./events";
 import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
@@ -69,6 +70,7 @@ export function findCycle(deps: Map<string, string[]>): string | null {
 export interface NewJob {
   id: string; lane: string; repo: string; related: string[]; title: string; prompt: string; key: string; drive: string;
   projectId: string | null; role: ProjectRole | null; sectionKey: string | null; actor: string; at: string; token: string;
+  purpose?: Purpose; priority?: number;
 }
 
 /**
@@ -76,11 +78,12 @@ export interface NewJob {
  * only while `guard` (SQL with binds `gb`) holds and the idempotency key is new; the event follows the row's `token`.
  */
 export function jobInsert(db: D1Database, j: NewJob, guard: string, gb: unknown[]): D1PreparedStatement[] {
+  const { priority, standing_board } = placeJob(j);
   return [
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive, project_id, section_key, project_role)
-       SELECT ?, ?, ?, '.', ?, ?, ?, 'qualifying', 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(j.id, j.lane, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.drive, j.projectId, j.sectionKey, j.role, ...gb),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive, project_id, section_key, project_role, priority, standing_board)
+       SELECT ?, ?, ?, '.', ?, ?, ?, 'qualifying', 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.lane, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.drive, j.projectId, j.sectionKey, j.role, priority, standing_board, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
 }

@@ -1,3 +1,4 @@
+import { placeJob, priorityBody } from "../../boards";
 import { iso } from "../../time";
 import { eventFor, newToken } from "../../events";
 import { HttpError, json, notFound } from "../../http";
@@ -10,9 +11,10 @@ import { activity, AGENTS, conciergeLog, DRIVES, JOB_COLS, JOB_DATA, meta, progr
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "requested_agent", "start_at", "after", "repeat"]);
+  onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "requested_agent", "start_at", "after", "repeat", "priority"]);
   const drive = b.drive === undefined ? "auto" : oneOf(b.drive, "drive", DRIVES);
   const requested = b.requested_agent === undefined ? null : oneOf(b.requested_agent, "requested_agent", AGENTS);
+  const priority = priorityBody(b.priority);
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {
     lane: oneOf(b.lane, "lane", LANES),
@@ -44,19 +46,21 @@ export async function create(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const at = iso(c.now);
   const token = newToken();
+  const projectId = c.caller.projectId ?? null;
+  const place = placeJob({ lane: j.lane, projectId, priority });
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role, priority, standing_board)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`,
     ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null, requested,
-      c.caller.projectId ?? null, c.caller.projectId ? "change" : null),
+      projectId, projectId ? "change" : null, place.priority, place.standing_board),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
     ...conciergeLog(db, c, "jobs", token),
   ]);
   const { wtoken, ...row } = (sel.results as (JobRow & { wtoken: string })[])[0];
   if (c.caller.lane && row.lane !== c.caller.lane) throw wrongLane();
-  if (wtoken !== token && row.project_id !== (c.caller.projectId ?? null)) {
+  if (wtoken !== token && row.project_id !== projectId) {
     throw new HttpError(409, "idempotency_conflict", "this idempotency_key belongs to a job in another project or outside any project");
   }
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);

@@ -3,9 +3,9 @@ import type { Ctx } from "../../router";
 import { badBody, isoTime, onlyKeys, oneOf } from "../../validate";
 import { seqParam } from "../console-shared";
 import { HELD } from "./schedule";
-import { estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
+import { BOARD_COL, estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
-export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate,
+export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate, priority, ${BOARD_COL},
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 

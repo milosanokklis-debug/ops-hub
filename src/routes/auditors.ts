@@ -1,4 +1,5 @@
 /** v3.42: the auditors' backend: registry and kill switch, self-tests, findings, fix jobs and sweep reports. */
+import { fixPurpose, placeJob, type Purpose } from "../boards";
 import { iso } from "../time";
 import { eventFor, newToken } from "../events";
 import { assertHubRepos } from "../hub-repos";
@@ -66,7 +67,7 @@ async function killSwitchOn(db: D1Database): Promise<boolean> {
 
 interface ApprovedJob {
   id: string; repo: string; related: string[]; title: string; prompt: string; handoff: string; brief: string; agent: string; tier: string; mode: string;
-  auditor: string | null; key: string; actor: string; at: string; token: string; test_target?: string; owner_approval?: boolean;
+  auditor: string | null; key: string; actor: string; at: string; token: string; purpose: Purpose; test_target?: string; owner_approval?: boolean;
 }
 
 /**
@@ -74,14 +75,15 @@ interface ApprovedJob {
  * job.created event; with `owner_approval`, a PLAN-drive job in `awaiting_approval` that only the owner approves. The insert happens only while `guard` (SQL with binds `gb`) holds and the idempotency key is new.
  */
 export function approvedJobInsert(db: D1Database, j: ApprovedJob, guard = "1", gb: unknown[] = []): D1PreparedStatement[] {
+  const { priority, standing_board } = placeJob({ lane: "hub", projectId: null, purpose: j.purpose });
   return [
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive,
-         handoff, handoff_at, brief, agent, tier, mode, auditor, test_target)
-       SELECT ?, 'hub', ?, '.', ?, ?, ?, ?, 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+         handoff, handoff_at, brief, agent, tier, mode, auditor, test_target, priority, standing_board)
+       SELECT ?, 'hub', ?, '.', ?, ?, ?, ?, 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
     ).bind(j.id, j.repo, j.title, j.prompt, j.key, j.owner_approval ? "awaiting_approval" : "approved", j.at, j.at, j.token, JSON.stringify(j.related), j.actor,
       j.owner_approval ? "plan" : "auto", j.handoff, j.at, j.brief, j.agent, j.tier, j.mode, j.auditor,
-      j.test_target ?? null, ...gb),
+      j.test_target ?? null, priority, standing_board, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
 }
@@ -231,7 +233,7 @@ async function postTest(c: Ctx): Promise<Response> {
   const title = `Audit test: ${key} on ${label}`;
   const [ins] = await db.batch(approvedJobInsert(db, {
     id, repo: repos[0], related: repos.slice(1), title, prompt: title, handoff: title, brief: title, agent: key, tier: "opus", mode: "light",
-    auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), test_target: target,
+    auditor: key, key: `audit-test:${key}:${id}`, actor: c.caller.actor, at: iso(c.now), token: newToken(), purpose: "audit", test_target: target,
   }, TEST_GUARD, [key]));
   if (ins.meta.changes === 0) {
     await assertTestMayRun(db, key);
@@ -332,7 +334,7 @@ async function knownAuditor(db: D1Database, v: unknown): Promise<string> {
   return key;
 }
 
-interface FindingRow { id: string; metric: string | null; fix_job_id: string | null; proof?: string | null }
+interface FindingRow { id: string; auditor: string; metric: string | null; fix_job_id: string | null; proof?: string | null }
 const findingOf = (r: FindingRow) => ({ ...r, metric: parse(r.metric), proof: parse(r.proof ?? null) });
 const PROOF_MAX = 4000;
 const text = (v: unknown) => typeof v === "string";
@@ -472,7 +474,7 @@ async function postFix(c: Ctx): Promise<Response> {
   const dry = b.dry_run === undefined ? false : bool(b.dry_run, "dry_run");
   const db = c.env.DB;
   const [id] = c.params;
-  const f = await db.prepare(`SELECT f.id, f.fix_job_id, f.proof, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
+  const f = await db.prepare(`SELECT f.id, f.auditor, f.fix_job_id, f.proof, ${FIX_HELD} AS held FROM findings f WHERE f.id = ?`).bind(id).first<FindingRow & { held: number }>();
   if (!f && !dry) throw notFound("no such finding");
   if (f && f.proof === null) throw new HttpError(409, "finding_unproven", `finding ${id} has no proof: file it again with a proof`);
   await assertHubRepos(db, "hub", [repo, ...related]);
@@ -480,16 +482,18 @@ async function postFix(c: Ctx): Promise<Response> {
   const tries = await db.prepare("SELECT count(*) AS n FROM jobs WHERE substr(idempotency_key, 1, length(?1)) = ?1").bind(`finding:${id}:fix:`).first<{ n: number }>();
   const key = `finding:${id}:fix:${tries!.n + 1}`;
   const now = iso(c.now);
+  const purpose = fixPurpose(f?.auditor);
   if (dry) {
+    const { priority, standing_board } = placeJob({ lane: "hub", projectId: null, purpose });
     return json({ dry_run: true, job: {
       lane: "hub", flow: "v3", state: owner ? "awaiting_approval" : "approved", drive: owner ? "plan" : "auto", path: ".", ...j, related_repos: related, repos: [repo, ...related],
-      created_by: c.caller.actor, idempotency_key: key, auditor: null,
+      created_by: c.caller.actor, idempotency_key: key, auditor: null, priority, board_id: standing_board,
     }, ...(f ? {} : { finding: null }) });
   }
   const token = newToken();
   const jobId = crypto.randomUUID();
   await db.batch([
-    ...approvedJobInsert(db, { id: jobId, ...j, owner_approval: owner, auditor: null, key, actor: c.caller.actor, at: now, token },
+    ...approvedJobInsert(db, { id: jobId, ...j, owner_approval: owner, auditor: null, key, actor: c.caller.actor, at: now, token, purpose },
       `EXISTS (SELECT 1 FROM findings f WHERE f.id = ? AND NOT ${FIX_HELD})`, [id]),
     db.prepare("UPDATE findings SET fix_job_id = ?, state = 'fixing', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)")
       .bind(jobId, now, id, token),

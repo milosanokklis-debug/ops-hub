@@ -13,7 +13,7 @@ export const MAX_ATTEMPTS = 3;
 
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
-export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target", "handoff_at", "requested_agent", "created_at"] as const;
+export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target", "handoff_at", "requested_agent", "created_at", "priority", "board_id"] as const;
 /** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
 export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
@@ -31,7 +31,9 @@ const CHAT_COLS = `COALESCE((SELECT MAX(seq) FROM job_messages m WHERE m.job_id 
   chat_read_seq`;
 /** v3.51: a job without a repo stores "" and reads as null. */
 export const REPO_COL = "NULLIF(repo, '') AS repo";
-const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, repo: REPO_COL };
+/** v3.103: the project's board, else the standing board. */
+export const BOARD_COL = "COALESCE(project_id, standing_board) AS board_id";
+const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, repo: REPO_COL, board_id: BOARD_COL };
 /**
  * v3.57: a scheduled job's schedule as JSON text (NULL for an unscheduled job), as a column of a query FROM jobs. due_at
  * is start_at, or the after-job's done time plus the delay (NULL while that job is not done).
