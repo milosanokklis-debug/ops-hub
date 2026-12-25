@@ -10,7 +10,7 @@ describe("migration 0069 (managed projects, priority and standing boards)", () =
     expect(all.map((m) => m.name)).toContain("0069_managed_projects.sql");
     await applyD1Migrations(db, all.filter((m) => m.name < "0069"));
     await db.prepare(
-      "INSERT INTO projects (id, lane, title, proposal, idempotency_key, created_by, created_at, updated_at) VALUES ('p-old', 'hub', 't', 'p', 'k-p', 'person:x', ?1, ?1)",
+      "INSERT INTO projects (id, lane, title, proposal, repos, idempotency_key, created_by, created_at, updated_at) VALUES ('p-old', 'hub', 't', 'p', '[]', 'k-p', 'person:x', ?1, ?1)",
     ).bind(AT).run();
     for (const [id, auditor] of [["f-agent", "agent-improver"], ["f-hub", "hub-improver"], ["f-other", "hub-audit"]]) {
       await db.prepare(
