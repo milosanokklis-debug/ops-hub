@@ -100,6 +100,16 @@ describe("POST /jobs/:id/board (v3.104)", () => {
     expect(await logged(b.id)).toEqual([`job ${id} moved: board ${steps[1]}`, `job ${id} moved: board ${steps[2]}`]);
   });
 
+  it("a running job keeps its holder and its lease", async () => {
+    const id = await job();
+    const lease = () => db.prepare("SELECT claimed_by, lease_expires_at, attempts FROM jobs WHERE id = ?").bind(id).first();
+    await db.prepare("UPDATE jobs SET claimed_by = ?, lease_expires_at = '2099-01-01T00:00:00.000Z' WHERE id = ?").bind(work.id, id).run();
+    const before = await lease();
+    expect((await move(id, (await managed()).id)).status).toBe(200);
+    expect((await priority(id, 0)).status).toBe(200);
+    expect(await lease()).toEqual(before);
+  });
+
   it("the same board answers 200 and writes nothing", async () => {
     const p = await managed();
     for (const [id, board] of [[await job(), "general-work"], [await job({ project: p.id, role: "section" }), p.id]]) {
@@ -168,6 +178,18 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect(await refusal(await go(loose, "general-personal", other))).toEqual([403, "wrong_lane"]);
     expect(await row(old)).toMatchObject({ priority: 2, project_id: classic.id, updated_at: OLD });
     expect(await row(loose)).toMatchObject({ priority: 1, standing_board: "general-work" });
+  });
+
+  it("a device cannot move a job that waits for the owner's approval into an AUTO project, which would approve it", async () => {
+    const [auto, plan] = [await managed({ drive: "auto" }), await managed({ drive: "plan" })];
+    await db.prepare("UPDATE projects SET state = 'active' WHERE id = ?").bind(auto.id).run();
+    const go = (id: string, board: string) => deviceCall(work, "POST", `/jobs/${id}/board`, { board_id: board });
+    const waiting = await job({ state: "awaiting_approval" });
+    expect(await refusal(await go(waiting, auto.id))).toEqual([403, "forbidden"]);
+    expect(await row(waiting)).toMatchObject({ standing_board: "general-work", updated_at: OLD });
+    expect((await go(waiting, plan.id)).status).toBe(200);
+    expect((await go(await job(), auto.id)).status).toBe(200);
+    expect((await move(await job({ state: "awaiting_approval" }), auto.id)).status).toBe(200);
   });
 
   it("the lane console: only in an owner turn, on any job of its lane", async () => {
