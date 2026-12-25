@@ -120,10 +120,23 @@ async function getRuns(c: Ctx): Promise<Response> {
   return json(await listRuns(c, { lane: readLane(c), agent, since: since === null ? null : isoTime(since.replace(" ", "+"), "since"), running: running === "1", limit }));
 }
 
-const SUMS = `count(*) AS runs, COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens,
-  COALESCE(sum(cache_read_tokens), 0) AS cache_read_tokens, COALESCE(sum(cache_write_tokens), 0) AS cache_write_tokens,
-  COALESCE(sum(cost_usd), 0) AS cost_usd, COALESCE(sum(num_turns), 0) AS num_turns`;
-const ORDER = "cost_usd DESC, sum(COALESCE(input_tokens, 0)) + sum(COALESCE(output_tokens, 0)) + sum(COALESCE(cache_read_tokens, 0)) + sum(COALESCE(cache_write_tokens, 0)) DESC";
+const SUM_COLS = ["runs", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "num_turns"] as const;
+type Sums = Record<(typeof SUM_COLS)[number], number>;
+interface RunGroup extends Sums { role: string; job_id: string | null; repo: string | null; title: string | null; project_role: string | null }
+
+function sumOf(groups: RunGroup[]): Sums {
+  return Object.fromEntries(SUM_COLS.map((k) => [k, groups.reduce((n, g) => n + g[k], 0)])) as Sums;
+}
+
+const tokensOf = (s: Sums) => s.input_tokens + s.output_tokens + s.cache_read_tokens + s.cache_write_tokens;
+
+/** The groups' sums per value of `key`, costliest first, then most tokens; runs without that value are left out. */
+function sumBy(groups: RunGroup[], key: "role" | "job_id" | "repo"): { first: RunGroup; sums: Sums }[] {
+  const by = new Map<string, RunGroup[]>();
+  for (const g of groups) if (g[key] !== null) by.set(g[key], [...(by.get(g[key]) ?? []), g]);
+  return [...by.values()].map((g) => ({ first: g[0]!, sums: sumOf(g) }))
+    .sort((a, b) => b.sums.cost_usd - a.sums.cost_usd || tokensOf(b.sums) - tokensOf(a.sums));
+}
 
 async function summary(c: Ctx): Promise<Response> {
   const q = c.url.searchParams;
@@ -134,18 +147,21 @@ async function summary(c: Ctx): Promise<Response> {
   const since = given === null ? iso(c.now - days! * 24 * 3_600_000) : isoTime(given.replace(" ", "+"), "since");
   if (Date.parse(since) < c.now - RUN_KEEP_MS) throw badBody("since must be within the last 30 days");
   const lane = readLane(c);
-  const db = c.env.DB;
-  // Runs that ended in the window, summed on the hub (indexed by lane, ended_at).
-  const where = `WHERE ${lane ? "r.lane = ?1" : "?1 IS NULL"} AND r.ended_at >= ?2`;
-  const [totals, projects, byRole, byJob, byRepo] = await db.batch([
-    db.prepare(`SELECT ${SUMS} FROM agent_runs r ${where}`).bind(lane, since),
-    db.prepare(`SELECT ${SUMS} FROM agent_runs r JOIN jobs j ON j.id = r.job_id ${where} AND j.project_role IN ('plan', 'section')`).bind(lane, since),
-    db.prepare(`SELECT r.role, ${SUMS} FROM agent_runs r ${where} GROUP BY r.role ORDER BY ${ORDER}`).bind(lane, since),
-    db.prepare(`SELECT r.job_id, j.title, r.repo, ${SUMS} FROM agent_runs r LEFT JOIN jobs j ON j.id = r.job_id ${where} AND r.job_id IS NOT NULL
-      GROUP BY r.job_id ORDER BY ${ORDER} LIMIT 20`).bind(lane, since),
-    db.prepare(`SELECT r.repo, ${SUMS} FROM agent_runs r ${where} AND r.repo IS NOT NULL GROUP BY r.repo ORDER BY ${ORDER}`).bind(lane, since),
-  ]);
-  return json({ lane, days, since, totals: totals.results[0], projects: projects.results[0], by_role: byRole.results, by_job: byJob.results, by_repo: byRepo.results });
+  // Runs that ended in the window (indexed by lane, ended_at), read once: every sum below comes from these groups.
+  const { results: groups } = await c.env.DB.prepare(
+    `SELECT g.*, j.title, j.project_role FROM (
+       SELECT r.role, r.job_id, r.repo, count(*) AS runs, ${SUM_COLS.slice(1).map((k) => `COALESCE(sum(r.${k}), 0) AS ${k}`).join(", ")}
+       FROM agent_runs r WHERE ${lane ? "r.lane = ?1" : "?1 IS NULL"} AND r.ended_at >= ?2 GROUP BY r.role, r.job_id, r.repo
+     ) g LEFT JOIN jobs j ON j.id = g.job_id`,
+  ).bind(lane, since).all<RunGroup>();
+  return json({
+    lane, days, since,
+    totals: sumOf(groups),
+    projects: sumOf(groups.filter((g) => g.project_role === "plan" || g.project_role === "section")),
+    by_role: sumBy(groups, "role").map(({ first, sums }) => ({ role: first.role, ...sums })),
+    by_job: sumBy(groups, "job_id").slice(0, 20).map(({ first, sums }) => ({ job_id: first.job_id, title: first.title, repo: first.repo, ...sums })),
+    by_repo: sumBy(groups, "repo").map(({ first, sums }) => ({ repo: first.repo, ...sums })),
+  });
 }
 
 /** Timer: runs older than 30 days go; an open run that is not running any more (job finished, device quiet) ends as unknown. */
