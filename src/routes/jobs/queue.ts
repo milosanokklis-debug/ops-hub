@@ -92,8 +92,32 @@ export function report(c: Ctx): Promise<Response> {
   });
 }
 
-export function complete(c: Ctx): Promise<Response> {
+/** v3.102: the holder of a local job ends it as not achieved, once BigBossSteven approved that; one approval ends one run. */
+async function notAchieved(c: Ctx, b: Record<string, unknown>): Promise<Response> {
+  onlyKeys(b, ["result", "note", "question_id"]);
+  const reason = reqStr(b.note, "note", 10_000);
+  const qid = reqStr(b.question_id, "question_id", 100);
+  const [id] = c.params;
+  const approved = await c.env.DB.prepare(
+    `SELECT 1 FROM questions q WHERE q.id = ? AND q.job_id = ? AND q.audience = 'steven' AND q.text GLOB 'NOT ACHIEVED:*' AND q.answer GLOB 'APPROVED*'
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subject_id = q.job_id AND e.type = 'job.not_achieved' AND e.at >= q.asked_at)`,
+  ).bind(qid, id).first();
+  return leaseOp(c, "job.not_achieved", (cur) => {
+    if (cur.agent !== "local-builder" || cur.state !== "building" || cur.claimed_by !== deviceId(c.caller)) {
+      throw badState("only the holder of a building local-builder job ends it as not achieved");
+    }
+    if (!approved) throw new HttpError(409, "not_approved", "question_id must name this job's NOT ACHIEVED: question to BigBossSteven, answered APPROVED and not used for an earlier not_achieved end");
+    return {
+      set: "state = 'failed', note = ?, closed_at = ?, claimed_by = NULL, lease_expires_at = NULL",
+      binds: [`not achieved: ${reason}`, iso(c.now)],
+      extra: (token) => closeQuestions(c.env.DB, token, meta(c, "question.closed")),
+    };
+  });
+}
+
+export async function complete(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
+  if (b.result === "not_achieved") return notAchieved(c, b);
   onlyKeys(b, ["result", "pr_url", "pr_urls", "merged_prs", "note"]);
   const result = oneOf(b.result, "result", ["done", "failed"] as const);
   const pr = str(b.pr_url, "pr_url", { optional: true, nullable: true, max: 2000 });

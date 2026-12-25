@@ -105,6 +105,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | Jobs with several PRs: the PR webhook, POST /queue/:id/complete (`merged_prs`), new POST /jobs/:id/prs/settle and /jobs/:id/reopen, GET /prs `unfinished=1`, POST /jobs/:id/flags | A job with two or more PRs is `done` only when each is merged or dropped with a reason (409 `prs_open`); a done job with an open PR can be reopened; a flag on a done job is 409 `job_done`. Single-PR and v1 jobs are unchanged. Migration 0066; client 0.50.0; see v3.98 | v3.98 |
 | GET /jobs/closed | Optional `group` (a project id, a repo for its jobs outside projects, or `none`) and `failed=1` (adds that group's failed and dead jobs). `closed_at` is now also set when a job is dead. Migration 0065; client 0.49.0; an older hub answers 422; see v3.99 | v3.99 |
 | POST /queue/:id/qualify, new POST /jobs/:id/after-merge and /console/jobs/:id/after-merge, POST /queue/:id/complete, the PR webhook, POST /jobs/:id/prs/settle | Job field `after_merge`: steps and Done-when items proven only after the merge. A job with an unproven one stays in its state when its last PR merges, and `complete` is 409 `after_merge_open`. An empty list changes nothing. Migration 0068; client 0.51.0; an older hub answers 422 or 404; see v3.101 | v3.101 |
+| POST /queue/:id/complete | New result `not_achieved` with `note` (the reason) and `question_id`: the holder ends a building `local-builder` job as `failed`, note `not achieved: <reason>`, once BigBossSteven approved the question (else 409 `not_approved`). `done` and `failed` are unchanged. No migration; client 0.52.0; an older hub answers 422; see v3.102 | v3.102 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2834,3 +2835,19 @@ check filed. The waiting check of a job that is cancelled settles as `cannot_ver
   last read failed, 1 to 10 minutes apart: about 9 in the first hour, then 6 an hour, at most 148 a day per job, and up
   to 4 more per Builder exit (301 rows each). The route's 400 runs a day in the budget file cover a few such jobs of
   about 2 hours (60 reads), or one that changes all day.
+
+## Contract v3.102: a local job ends as not achieved
+
+- **POST /queue/:id/complete** also takes `{result: "not_achieved", note, question_id}` and no other field. `note` (the
+  reason) and `question_id` are required, else 422. For a local job whose steps cannot run; it never counts as a pass.
+- **The job** must be a `local-builder` job in `building` held by the caller, else 409 `bad_state`; an expired lease is
+  409 `lease_lost` as before.
+- **The question** must be one of this job with audience `steven`, a text that starts with `NOT ACHIEVED:` and an answer
+  that starts with `APPROVED`, asked after the job's last `job.not_achieved` event, so a retried job needs a new
+  approval. Else 409 `not_approved`, and the job stays `building`.
+- **It stores** state `failed`, the note `not achieved: <reason>` and `closed_at`, with no holder and no lease. Open
+  questions close, `attempts` stays, and a `job.not_achieved` event (`{state, attempts}`) is written. The job is not
+  claimable; a person's or the console's retry (v3.48) starts it again.
+- **Client 0.52.0:** `complete` also takes the type `NotAchievedInput`.
+- **D1 reads per day.** One question by id and the `job.not_achieved` events since it was asked, through
+  `events_type_at`: about 3 rows per call, a few calls a day.

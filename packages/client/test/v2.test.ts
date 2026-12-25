@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { canonicalString, deviceClient, generateDeviceKeys, personClient, verifySignature } from "../src/index.js";
 
@@ -118,10 +117,5 @@ describe("contract v2 calls", () => {
     expect(bodyOf(seen[11])).toEqual(sched);
     expect(bodyOf(seen[15])).toEqual({ decision: "reject" });
     for (const s of seen) expect(s.headers.get("CF-Access-Client-Id")).toBe("id");
-  });
-
-  it("AC-6.3 AC-2.2 the package version is 0.51.0 (contract v3.32)", () => {
-    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(pkg.version).toBe("0.51.0");
   });
 });

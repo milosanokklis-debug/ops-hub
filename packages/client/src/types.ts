@@ -194,6 +194,8 @@ export interface RaiseModeInput { mode: "critical"; reason: string }
 export interface FlagInput { kind: FlagKind; reason: string }
 export interface ReportInput { note: string; state?: "running" | "review"; /** v2 */ pr_url?: string; pr_urls?: string[] }
 export interface CompleteInput { result: "done" | "failed"; pr_url?: string; pr_urls?: string[]; /** v3.98: the PRs the holder saw merged on GitHub */ merged_prs?: string[]; note?: string }
+/** v3.102: ends a held local-builder job; note is the reason, question_id the approved NOT ACHIEVED: question. */
+export interface NotAchievedInput { result: "not_achieved"; note: string; question_id: string }
 /** v3.98: open_prs: the job's PRs still open on GitHub, at least one. */
 export interface ReopenInput { reason: string; open_prs: string[] }
 /** v3.101: replaces the job's after-merge items ([] clears them). */
