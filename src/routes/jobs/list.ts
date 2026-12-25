@@ -49,7 +49,7 @@ export async function list(c: Ctx): Promise<Response> {
   // v3.57: scheduled=1 lists only the held drafts.
   const held = q.scheduled !== undefined && oneOf(q.scheduled, "scheduled", ["1"] as const) === "1" ? ` AND ${HELD}` : "";
   // Without a lane, a filter on the state seeks its own index; the unary + keeps the planner off jobs_created (migration
-  // 0070), which would walk every job in order to find the few that match.
+  // 0070), which would walk every job in order to find the few that match: https://www.sqlite.org/optoverview.html
   const order = c.caller.lane === null && (openOnly || state !== null || held !== "") ? "+created_at" : "created_at";
   // v3.46: question, answer and flag writes leave jobs.updated_at alone, so their own times count too (migration 0029).
   const updatedSince = q.updated_since === undefined ? null : isoTime(q.updated_since, "updated_since");

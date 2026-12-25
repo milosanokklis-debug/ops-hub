@@ -75,7 +75,6 @@ async function listBoards(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), ["lane"]);
   const lane = readLane(c);
   const db = c.env.DB;
-  // One poll reads every board, so each statement below groups over all boards instead of running once per board.
   const live = "project_id IN (SELECT id FROM projects WHERE state <> 'archived')";
   const [boards, projects, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
