@@ -24,16 +24,19 @@ const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_sin
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
 
-/** The board and whether it is a workspace project's; 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
-async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<{ board: Board; workspace: boolean }> {
+/** What a move needs beyond the board: a workspace takes and gives no jobs, an AUTO project approves its own. */
+interface LoadedBoard { board: Board; workspace: boolean; auto: boolean }
+
+/** 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
+async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<LoadedBoard> {
   const row = await db.prepare(
-    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace FROM projects WHERE id = ?1
-     UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0 FROM standing_boards WHERE id = ?1`,
-  ).bind(id).first<Board & { workspace: number }>();
+    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, drive = 'auto' AS auto FROM projects WHERE id = ?1
+     UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0, 0 FROM standing_boards WHERE id = ?1`,
+  ).bind(id).first<Board & { workspace: number; auto: number }>();
   if (!row) throw notFound("no such board");
   if (lane && row.lane !== lane) throw wrongLane();
-  const { workspace, ...board } = row;
-  return { board, workspace: workspace === 1 };
+  const { workspace, auto, ...board } = row;
+  return { board, workspace: workspace === 1, auto: auto === 1 };
 }
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
@@ -133,19 +136,21 @@ async function listBoards(c: Ctx): Promise<Response> {
   })));
 }
 
-interface Placed { lane: Lane; state: string; priority: number; project_id: string | null; project_role: string | null; board_id: string }
+interface Placed { lane: Lane; state: string; drive: string; priority: number; project_id: string | null; project_role: string | null; board_id: string }
 
 /** The job to change; 404 when unknown, 403 wrong_lane for a caller of another lane. */
 async function placedJob(c: Ctx, id: string): Promise<Placed> {
-  const job = await c.env.DB.prepare(`SELECT lane, state, priority, project_id, project_role, ${BOARD} AS board_id FROM jobs WHERE id = ?`).bind(id).first<Placed>();
+  const job = await c.env.DB.prepare(`SELECT lane, state, drive, priority, project_id, project_role, ${BOARD} AS board_id FROM jobs WHERE id = ?`).bind(id).first<Placed>();
   if (!job) throw notFound("no such job");
   if (c.caller.lane && job.lane !== c.caller.lane) throw wrongLane();
   return job;
 }
 
+const isDevice = (c: Ctx) => c.caller.kind === "device" && !c.caller.console;
+
 /** A lane device (the project manager runs on one) changes only jobs of standing boards and managed projects. */
 function deviceMayChange(c: Ctx, board: Board): void {
-  if (c.caller.kind === "device" && !c.caller.console && board.kind === "project" && board.mode !== "managed") throw forbidden("a device changes only jobs on a standing board or in a managed project");
+  if (isDevice(c) && board.kind === "project" && board.mode !== "managed") throw forbidden("a device changes only jobs on a standing board or in a managed project");
 }
 
 /**
@@ -179,7 +184,7 @@ export async function setPriority(c: Ctx): Promise<Response> {
   if (job.priority === priority) return json(await oneJob(c.env.DB, id));
   if (["done", "failed"].includes(job.state)) throw badState("the priority of a closed job cannot change");
   const change = `priority ${job.priority} -> ${priority}`;
-  return changeJob(c, id, "priority = ?", [priority], "state NOT IN ('done', 'failed') AND priority = ?", [job.priority],
+  return changeJob(c, id, "priority = ?", [priority], `state NOT IN ('done', 'failed') AND priority = ? AND ${BOARD} = ?`, [job.priority, job.board_id],
     { type: "job.priority", audit: change, log: `job ${id} ${change}`, projects: [job.project_id] });
 }
 
@@ -201,10 +206,11 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
+  if (isDevice(c) && to.auto && job.state === "awaiting_approval" && job.drive === "auto") throw forbidden("the job waits for the owner's approval, and an AUTO project would approve it");
   const project = to.board.kind === "project" ? target : null;
   const change = `board ${job.board_id} -> ${target}`;
   return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
-    `${OPEN} AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state NOT IN ('done', 'archived')))`, [job.board_id, project, project],
+    `state = ? AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state NOT IN ('done', 'archived')))`, [job.state, job.board_id, project, project],
     { type: "job.moved", audit: change, log: `job ${id} moved: ${change}`, projects: [job.project_id, project] });
 }
 
