@@ -180,14 +180,16 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect(await row(loose)).toMatchObject({ priority: 1, standing_board: "general-work" });
   });
 
-  it("a device cannot move a job that waits for the owner's approval into an AUTO project, which would approve it", async () => {
+  it("a device cannot move a job the owner has not approved yet into an AUTO project, which would approve it", async () => {
     const [auto, plan] = [await managed(), await managed()];
     await db.prepare("UPDATE projects SET state = 'active', drive = 'auto' WHERE id = ?").bind(auto.id).run();
     const go = (id: string, board: string) => deviceCall(work, "POST", `/jobs/${id}/board`, { board_id: board });
-    const waiting = await job({ state: "awaiting_approval" });
-    expect(await refusal(await go(waiting, auto.id))).toEqual([403, "forbidden"]);
-    expect(await row(waiting)).toMatchObject({ standing_board: "general-work", updated_at: OLD });
-    expect((await go(waiting, plan.id)).status).toBe(200);
+    for (const state of ["draft", "qualifying", "needs_answers", "awaiting_approval"]) {
+      const waiting = await job({ state });
+      expect(await refusal(await go(waiting, auto.id)), state).toEqual([403, "forbidden"]);
+      expect(await row(waiting)).toMatchObject({ standing_board: "general-work", updated_at: OLD });
+      expect((await go(waiting, plan.id)).status, state).toBe(200);
+    }
     expect((await go(await job(), auto.id)).status).toBe(200);
     expect((await move(await job({ state: "awaiting_approval" }), auto.id)).status).toBe(200);
   });
