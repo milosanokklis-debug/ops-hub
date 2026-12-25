@@ -30,3 +30,5 @@ CREATE INDEX jobs_board_open ON jobs (COALESCE(project_id, standing_board), prio
 CREATE INDEX jobs_board_closed ON jobs (COALESCE(project_id, standing_board), state = 'done', COALESCE(closed_at, ''), id) WHERE state IN ('done', 'failed', 'dead');
 CREATE INDEX questions_owner_open ON questions (job_id) WHERE answer IS NULL AND audience = 'owner';
 CREATE INDEX project_changes_manager ON project_changes (project_id, seq) WHERE text GLOB 'manager:*';
+-- GET /jobs without a filter reads its page in order instead of sorting every job, which makes room for the board reads in budget/d1-budget.json.
+CREATE INDEX jobs_created ON jobs (created_at, id);

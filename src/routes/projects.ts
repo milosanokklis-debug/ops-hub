@@ -11,7 +11,7 @@ import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQu
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
-import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, READ_STATE, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
@@ -171,7 +171,8 @@ export async function listProjects(c: Ctx): Promise<Response> {
   ).bind(lane, state, c.caller.projectId ?? null).all<{ id: string; estimate: unknown }>();
   const ids = JSON.stringify(results.map((p) => p.id));
   const sections = await loadSections(db, results.map((p) => p.id));
-  const open = `${READ_STATE} NOT IN ('done', 'dead', 'cancelled')`;
+  // Comparisons, not an IN list: D1 counts a row read for each evaluation of one, four per job here.
+  const open = "state <> 'done' AND state <> 'dead' AND NOT (state = 'failed' AND COALESCE(note, '') LIKE 'cancelled%')";
   const { results: counts } = await db.prepare(
     `SELECT project_id, COUNT(*) AS total, COUNT(CASE WHEN state = 'done' THEN 1 END) AS done,
        COUNT(CASE WHEN ${open} THEN 1 END) AS open_jobs, COUNT(CASE WHEN ${open} THEN json_extract(estimate, '$.min_minutes') END) AS sized_jobs,
