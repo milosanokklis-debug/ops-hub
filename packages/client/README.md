@@ -132,6 +132,12 @@ change. `getBoard(id)` gives one board's jobs by state, with `state_since`. `set
 `moveJob(id, boardId)` change a job; `consoleTurn(token)` has both for owner turns. An older hub answers 404. Rules:
 `docs/contract.md` v3.104.
 
+## Claude sign-in (0.55.0, contract v3.105)
+
+`startClaudeLogin(deviceId)` asks a device to start `claude auth login`. Poll `claudeLogin(id)`: in state `open` its `url`
+is the sign-in page; send the code that page shows with `sendClaudeLoginCode(id, code)`, then poll until `done`.
+`cancelClaudeLogin(id)` ends it. No token passes the hub. Rules: `docs/contract.md` v3.105.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim

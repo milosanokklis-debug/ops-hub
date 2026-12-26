@@ -32,6 +32,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - boards: `GET /boards`, `GET /boards/:id`
 - changes: `GET /changes`
 - checks: `GET /checks`, `POST[d] /checks/:id/fix`, `POST[d] /checks/:id/release`, `POST[d] /checks/:id/result`, `POST[d] /checks/claim`
+- claude-logins: `POST[p] /claude-logins`, `GET[p] /claude-logins/:id`, `POST[p] /claude-logins/:id/cancel`, `POST[p] /claude-logins/:id/code`, `POST[d] /claude-logins/:id/result`, `POST[d] /claude-logins/:id/take-code`, `POST[d] /claude-logins/:id/url`
 - commands: `GET[p] POST[p] /commands`, `POST[d] /commands/:id/result`, `POST[d] /commands/claim`
 - concierge (:lane = personal, work, hub): `GET[d] /concierge/lanes/:lane/console`, `POST[d] /concierge/lanes/:lane/console/messages`, `GET[d] POST[d] /concierge/lanes/:lane/jobs`, `GET[d] /concierge/lanes/:lane/jobs/:id`, `POST[d] /concierge/lanes/:lane/jobs/:id/approve`, `POST[d] /concierge/lanes/:lane/jobs/:id/cancel`, `POST[d] /concierge/lanes/:lane/jobs/:id/questions/:id/answer`, `POST[d] /concierge/lanes/:lane/jobs/:id/reject`, `POST[d] /concierge/lanes/:lane/jobs/:id/retry`, `POST[d] /concierge/lanes/:lane/jobs/:id/submit`
 - connections: `GET[p] POST[d] /connections`, `POST[p] /connections/:id/:id/helpmee`, `POST[p] /connections/test`

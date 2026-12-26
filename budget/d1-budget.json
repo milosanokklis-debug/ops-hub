@@ -662,6 +662,18 @@
       "allow_scan": [
         "correlated:jobs"
       ]
+    },
+    {
+      "name": "GET /v1/claude-logins/seed-claude",
+      "runs_per_day": 40,
+      "max_rows_read": 4,
+      "note": "v3.105: the planner polls one sign-in every 3 s only while it is active and the tab is visible (a login lasts weeks: at most about one sign-in a day, 40 reads in its usual 2 minutes, never more than 200 in its 10 minute limit; measured 3). The command, its device and its sign-in row by unique keys."
+    },
+    {
+      "name": "POST /d/v1/claude-logins/seed-claude/take-code",
+      "runs_per_day": 40,
+      "max_rows_read": 6,
+      "note": "v3.105: the device asks for the owner's code every 3 s while a sign-in is open (at most about one sign-in a day, 40 in its usual 2 minutes, never more than 200; measured 5). The same unique-key reads plus the device's auth reads."
     }
   ]
 }
