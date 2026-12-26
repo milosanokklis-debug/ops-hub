@@ -107,6 +107,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/qualify, new POST /jobs/:id/after-merge and /console/jobs/:id/after-merge, POST /queue/:id/complete, the PR webhook, POST /jobs/:id/prs/settle | Job field `after_merge`: steps and Done-when items proven only after the merge. A job with an unproven one stays in its state when its last PR merges, and `complete` is 409 `after_merge_open`. An empty list changes nothing. Migration 0068; client 0.51.0; an older hub answers 422 or 404; see v3.101 | v3.101 |
 | POST /queue/:id/complete | New result `not_achieved` with `note` (the reason) and `question_id`: the holder ends a building `local-builder` job as `failed`, note `not achieved: <reason>`, once BigBossSteven approved the question (else 409 `not_approved`). `done` and `failed` are unchanged. No migration; client 0.52.0; an older hub answers 422; see v3.102 | v3.102 |
 | POST /projects, PATCH /projects/:id, POST /projects/:id/state, POST /jobs, POST /projects/:id/jobs, POST /queue/claim, all job and project reads | Projects gain `mode` (`classic` or `managed`) and `goal`; a managed project without a goal does not start (409 `bad_state`). Jobs gain `priority` (0 to 3, default 2) and `board_id`; the claim takes the lowest priority number first, then the oldest. Every new request field is optional. Migration 0069; client 0.53.0; an older hub answers 422 to them; see v3.103 | v3.103 |
+| GET /boards, GET /boards/:id, POST /jobs/:id/priority, POST /jobs/:id/board | New: every board with its progress and what waits on the owner, one board's jobs by state, and changing a job's priority or board. The two POST routes also exist under /console. No existing shape changes. Migration 0070; client 0.54.0; an older hub answers 404; see v3.104 | v3.104 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2921,3 +2922,61 @@ The data model of AI-managed projects. Board reads, moving a job or changing its
   `JobInput` and `ProjectJobInput`, `priority` and `board_id` on `Job` and `JobSummary`.
 - **D1 reads per day.** No new query. The claim keeps its 300 runs a day and its bound of 99 rows (about 30k rows a day),
   through the partial index `jobs_waiting`, which costs one more index write when a job enters or leaves a waiting state.
+
+## Contract v3.104: boards
+
+Reads of one Kanban board and of every board, and two changes to a job. A board is a project's (its id is the project's
+id) or a standing one (v3.103). No existing route or field changes.
+
+**GET /boards/:id** (person, device of the board's lane)
+
+- 404 for an unknown board, 403 `wrong_lane` for a device of another lane. It takes no query keys (422).
+- `{ board, jobs }`. `board` is `{ id, lane, kind, name, mode, goal, state }`; `kind` is `project` or `standing`, and
+  `mode`, `goal` and `state` are null on a standing board.
+- `jobs` maps each read state to its jobs; a state without jobs is absent. A job is the summary shape (`fields=summary`)
+  plus `created_at`, `state_since`, `pr_urls` and `project_role`.
+- Open jobs are ordered by `priority`, then `created_at`. Closed ones are limited to the newest 20 `done` and the newest
+  20 `failed`, `dead` and `cancelled` together, newest first.
+- `state_since` is when the job entered its stored state. For jobs older than migration 0070 it starts as `updated_at`.
+
+**GET /boards** (person: every lane, or `?lane=`; device: its own lane, another is 403 `wrong_lane`)
+
+An array of every standing board and every project that is not `archived`. Each has the `board` fields above and:
+
+- `progress`: `{ open, running, done, total }`. `running` counts the states `claimed`, `questions`, `running` and
+  `building`.
+  - Project: its jobs except plan jobs, as GET /projects counts them, so a failed job that was not cancelled is open. It
+    adds `sections: { done, total }`; a skipped section is in `total` only.
+  - Standing board: `done` counts the last 7 days, `open` leaves out failed and dead jobs, and `total` is `open` + `done`.
+- `needs_owner`: `{ questions, helpmee, approvals, items }`: open questions with audience `owner`, active `helpmee` flags
+  (also on closed and plan jobs) and jobs in `awaiting_approval`. `items` lists the oldest 10 as
+  `{ job_id, title, kind }`, `kind` being `question`, `helpmee` or `approval`.
+- `pm`: `{ at, actor, text }`, the project's latest change log entry whose text starts with `manager:`, else null. Always
+  null on a standing board.
+
+**POST /jobs/:id/priority** `{ priority }` and **POST /jobs/:id/board** `{ board_id }` return the job (v3).
+
+| Caller | May change |
+|---|---|
+| Person | Any job |
+| Lane console, `/console/jobs/:id/priority` and `/board` | Any job of its lane, in an owner turn (else 403 `forbidden`). A project console sets the priority of its own project's jobs and moves none (403 `wrong_project`) |
+| Device | Jobs of its lane on a standing board or in a `managed` project; for a move the target too (else 403 `forbidden`) |
+
+- **The same value or board** is 200 and writes nothing.
+- **Closed jobs.** The priority of a done, failed or cancelled job, and the board of one of these or a dead job, is 409
+  `bad_state`.
+- **Moves.** A board of another lane is 403 `wrong_lane`. 409 `bad_state`: a `plan` or `section` job, into or out of a
+  `workspace` project, into a `done` or `archived` project. A device cannot move an AUTO job that is
+  not approved yet (`draft`, `qualifying`, `needs_answers`, `awaiting_approval`) into an AUTO project (403 `forbidden`).
+- **On a project** the job gets `project_role: "change"`; on a standing board it has no project. State, holder, lease and
+  idempotency key stay, so a running job runs on and a project's daily cap on `pm:` jobs (v3.68) still counts a job where
+  it was created.
+- **Records.** Event `job.priority` or `job.moved`, a job log entry with the old value, the new value and the actor, and
+  a `job` change on each project involved. A job that changed since it was read is 409 `bad_state`.
+- **Migration 0070.** `jobs.state_since` with the trigger `jobs_state_since`, five indexes, and a second run of 0069's
+  board rule for jobs created between the two. A later rebuild of `jobs` must create the trigger again.
+- **Client 0.54.0:** `listBoards`, `getBoard`, `setJobPriority`, `moveJob`, the last two also on `consoleTurn`; types
+  `Board`, `BoardInfo`, `BoardJob`, `BoardOverview`.
+- **D1 reads per day** (bounds in `budget/d1-budget.json`): GET /boards 960 x 520, a project's board 960 x 60, a standing
+  board 960 x 75, priority 20 x 60, board 10 x 80, about 631k rows. Room came from reading the runs of GET /runs/summary
+  once instead of five times and from an index for the order of GET /jobs.

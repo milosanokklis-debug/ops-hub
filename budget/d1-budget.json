@@ -100,8 +100,11 @@
     {
       "name": "loop:projects",
       "runs_per_day": 288,
-      "max_rows_read": 3,
-      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day)"
+      "max_rows_read": 150,
+      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "loop:auditors",
@@ -234,8 +237,8 @@
     {
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
-      "max_rows_read": 34593,
-      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "max_rows_read": 13000,
+      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 34593 -> 13000 (measured 9982, 1.3 times): jobs_created (migration 0070) serves the order without a sort, to make room for the board reads.",
       "allow_scan": [
         "correlated:jobs",
         "correlated:job_progress",
@@ -245,8 +248,8 @@
     {
       "name": "GET /v1/projects?lane=work",
       "runs_per_day": 960,
-      "max_rows_read": 8,
-      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id).",
+      "max_rows_read": 170,
+      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id). 59ee94b5: bound 8 -> 170 (measured 134): the seed now has two projects a lane with about 19 jobs each; it had none.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -260,14 +263,14 @@
     {
       "name": "GET /v1/runs/summary?lane=work&days=1",
       "runs_per_day": 96,
-      "max_rows_read": 3300,
-      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 5 minutes d0227580: bound 3654 -> 3300 to make room for the history and run post entries; measured 2447 with a full 24 hours of seeded runs (1.3 times), less later in the UTC day."
+      "max_rows_read": 900,
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 5 minutes d0227580: bound 3654 -> 3300 to make room for the history and run post entries; measured 2447 with a full 24 hours of seeded runs (1.3 times), less later in the UTC day. 59ee94b5: bound 3300 -> 900: the runs are read once and summed on the hub instead of in five statements (about 600 with a full 24 hours of seeded runs, 1.5 times)."
     },
     {
       "name": "GET /v1/runs/summary?lane=work&days=7",
       "runs_per_day": 16,
-      "max_rows_read": 19800,
-      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes. d781c49c: bound 23405 -> 19800 (measured 15603, 1.27 times) to make room for the multi-PR entries."
+      "max_rows_read": 5300,
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 30 minutes. d781c49c: bound 23405 -> 19800 (measured 15603, 1.27 times) to make room for the multi-PR entries. 59ee94b5: bound 19800 -> 5300 (measured 4056, 1.3 times): the runs are read once, not in five statements."
     },
     {
       "name": "GET /v1/runs?lane=work&running=1&limit=50",
@@ -337,8 +340,8 @@
     {
       "name": "GET /v1/jobs?open=1",
       "runs_per_day": 60,
-      "max_rows_read": 1502,
-      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "max_rows_read": 1320,
+      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 1502 -> 1320 (measured 1015, 1.3 times) to make room for the board reads.",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -611,8 +614,8 @@
     {
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
-      "max_rows_read": 1050,
-      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type.",
+      "max_rows_read": 930,
+      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads.",
       "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
     },
     {
@@ -620,6 +623,45 @@
       "runs_per_day": 750,
       "max_rows_read": 26,
       "note": "d0227580: a run start or end post, about 750 a day: auth, the job by primary key, the upsert and the read-back through UNIQUE(device_id, run_key) (measured 17)."
+    },
+    {
+      "name": "GET /v1/boards/seed-p1",
+      "runs_per_day": 960,
+      "max_rows_read": 60,
+      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22)."
+    },
+    {
+      "name": "GET /v1/boards/general-work",
+      "runs_per_day": 960,
+      "max_rows_read": 75,
+      "note": "v3.104: one standing board, polled as above; it has more open and done jobs than a project (measured 48)."
+    },
+    {
+      "name": "GET /v1/boards",
+      "runs_per_day": 960,
+      "max_rows_read": 520,
+      "note": "v3.104: the all-boards overview, polled every 30 s for 8 visible hours a day, six statements in one batch (measured 472): the non-plan jobs and sections of the projects that are not archived, every open job through jobs_board_open, and the standing boards' done jobs of 7 days through jobs_board_closed. allow_scan correlated:jobs: one index seek per standing board.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "POST /v1/jobs/job-400/priority",
+      "runs_per_day": 20,
+      "max_rows_read": 60,
+      "note": "v3.104: the owner or the project manager changes a job's priority, about 20 a day: the job and its board by primary key, the guarded write with its event and log entries by wtoken, the job read back (measured 49). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "POST /v1/jobs/job-400/board",
+      "runs_per_day": 10,
+      "max_rows_read": 80,
+      "note": "v3.104: moves a job to another board, about 10 a day: as the priority change, plus the target board and a change log entry on each project (measured 64). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     }
   ]
 }

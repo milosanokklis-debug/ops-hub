@@ -88,7 +88,7 @@ export function jobInsert(db: D1Database, j: NewJob, guard: string, gb: unknown[
   ];
 }
 
-export interface Change { kind: "doc" | "plan" | "section" | "job" | "scope" | "note"; text: string; sectionKey?: string | null; jobId?: string | null }
+export interface Change { kind: "doc" | "plan" | "section" | "job" | "scope" | "note"; text: string; sectionKey?: string | null; jobId?: string | null; /** Default: the row's own project. */ projectId?: string }
 
 /**
  * A change log entry for the project (or the project job) row carrying `token`, so a write that matched nothing logs
@@ -97,8 +97,8 @@ export interface Change { kind: "doc" | "plan" | "section" | "job" | "scope" | "
 export function logChange(db: D1Database, from: "projects" | "jobs", token: string, ch: Change, actor: string, at: string): D1PreparedStatement {
   return db.prepare(
     `INSERT INTO project_changes (project_id, kind, section_key, job_id, text, actor, created_at)
-     SELECT ${from === "projects" ? "id" : "project_id"}, ?, ?, ?, ?, ?, ? FROM ${from} WHERE wtoken = ?`,
-  ).bind(ch.kind, ch.sectionKey ?? null, ch.jobId ?? null, ch.text.slice(0, 4000), actor, at, token);
+     SELECT COALESCE(?, ${from === "projects" ? "id" : "project_id"}), ?, ?, ?, ?, ?, ? FROM ${from} WHERE wtoken = ?`,
+  ).bind(ch.projectId ?? null, ch.kind, ch.sectionKey ?? null, ch.jobId ?? null, ch.text.slice(0, 4000), actor, at, token);
 }
 
 /** The actor of the jobs and changes the ordering loop makes. */
