@@ -1,5 +1,8 @@
 # Deploy
 
+> **Deploys run by themselves on the owner's device.** With `hub_deploy` on, the `opsctl update` pass after a merge backs
+> up D1, applies the migrations and deploys. The manual steps below are for a device without it, or after a failed pass.
+
 The hub is one Worker (`ops-hub`) with one D1 database (`ops-hub`), served at https://hub.example.com.
 
 The hostnames in this guide are placeholders (`hub.example.com`). Put your own hostname, `PUBLIC_BASE_URL`, `EMAIL_FROM` and the D1 `database_id` from `wrangler d1 create` into `wrangler.toml` before you deploy.
