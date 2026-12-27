@@ -44,7 +44,7 @@ describe("project limits: stored and returned (v3.108)", () => {
     const p = await managed();
     const bad: unknown[] = [
       null, [], "x", {}, { other: 1 }, { rules: null }, { rules: [] }, { rules: { fly: "ask" } }, { rules: { toString: "ask" } }, { rules: { money: "maybe" } }, { rules: { money: null } },
-      { notes: "x" }, { notes: Array(11).fill("n") }, { notes: ["x".repeat(201)] }, { notes: ["  "] }, { notes: [1] },
+      { notes: null }, { notes: "x" }, { notes: Array(11).fill("n") }, { notes: ["x".repeat(201)] }, { notes: ["  "] }, { notes: [1] },
     ];
     for (const limits of bad) {
       expect((await devicePatch(p.id, { limits })).status, JSON.stringify(limits)).toBe(422);
@@ -180,6 +180,13 @@ describe("starting the project approves the draft (v3.108)", () => {
     await plan(q.id);
     expect((await startWhile(q.id, `UPDATE projects SET limits_draft = '{"rules":{},"notes":["n"]}' WHERE id = ?`)).status).toBe(409);
     expect((await get(q.id)).state).toBe("planning");
+  });
+
+  it("a start refused because the state changed says so", async () => {
+    const p = await drafted();
+    const no = await startWhile(p.id, "UPDATE projects SET state = 'archived' WHERE id = ?");
+    expect(no).toMatchObject({ status: 409, error: "bad_state" });
+    expect(no.detail).toContain("the project is no longer planning");
   });
 
   it("without a draft a device starts it; pause and resume leave the limits alone", async () => {
