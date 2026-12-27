@@ -125,4 +125,39 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     expect(acc).toContain("[redacted]");
     expect(acc).not.toContain("abc123");
   });
+
+  it("v3.107: a server that turns connected clears its lane's helpmee, and only that one", async () => {
+    const d = await makeDevice("hub");
+    const fake = (state: string) => item({ name: "hub-fake", kind: "mcp_server", state });
+    const flagged = async (lane: string, reason: string) => {
+      const j = (await (await personCall("POST", "/jobs", { lane, repo: "owner/x", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
+      expect((await personCall("POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason })).status).toBe(200);
+      return j.id;
+    };
+    const cleared = async (id: string) => env.DB.prepare("SELECT cleared_by FROM job_flags WHERE job_id = ? AND kind = 'helpmee'").bind(id).first("cleared_by");
+    const mine = await flagged("hub", "connection hub-fake: sign in");
+    const others = [await flagged("work", "connection hub-fake: sign in"), await flagged("hub", "connection hub-fake-2: sign in"), await flagged("hub", "please check connection hub-fake: sign in")];
+
+    await deviceCall(d, "POST", "/connections", { connections: [fake("expired")] });
+    expect(await cleared(mine)).toBeNull();
+    await deviceCall(d, "POST", "/connections", { connections: [item({ name: "hub-fake", kind: "claude_ai_connector" })] });
+    expect(await cleared(mine)).toBeNull();
+    await deviceCall(d, "POST", "/connections", { connections: [fake("expired")] });
+    await deviceCall(d, "POST", "/connections", { connections: [fake("connected")] });
+    expect(await cleared(mine)).toBe("hub");
+    for (const id of others) expect(await cleared(id)).toBeNull();
+    const flag = await env.DB.prepare("SELECT id FROM job_flags WHERE job_id = ?").bind(mine).first("id");
+    expect(await env.DB.prepare("SELECT actor FROM events WHERE type = 'flag.cleared' AND subject_id = ?").bind(flag).all().then((r) => r.results)).toEqual([{ actor: "hub" }]);
+  });
+
+  it("v3.107: a report that stays connected clears nothing", async () => {
+    const d = await makeDevice("hub");
+    const up = { connections: [item({ name: "hub-up", kind: "mcp_server", state: "connected" })] };
+    await deviceCall(d, "POST", "/connections", up);
+    const j = (await (await personCall("POST", "/jobs", { lane: "hub", repo: "owner/x", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
+    await personCall("POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason: "connection hub-up: sign in" });
+    await new Promise((r) => setTimeout(r, 5));
+    await deviceCall(d, "POST", "/connections", up);
+    expect(await env.DB.prepare("SELECT cleared_at FROM job_flags WHERE job_id = ?").bind(j.id).first("cleared_at")).toBeNull();
+  });
 });

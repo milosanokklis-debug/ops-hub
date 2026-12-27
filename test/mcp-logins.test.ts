@@ -106,4 +106,22 @@ describe("MCP server sign-in from the site (v3.107)", () => {
     expect(((await (await start(d)).json()) as Login).id).not.toBe(id);
     expect(await read(id)).toMatchObject({ state: "done", result: { ok: false } });
   });
+
+  it("a lane server's fix step says where to sign in, which command takes a key, or to test again", async () => {
+    const fixes = async (lane: "hub" | "personal") => {
+      const d = await makeDevice(lane);
+      await deviceCall(d, "POST", "/connections", {
+        connections: ["login", "key", "open"].map((k) => row({ name: `${lane}-${k}`, kind: "mcp_server", state: "expired", detail: `lane ${k}: mcp.vendor.example` }))
+          .concat([row({ name: "shared", kind: "mcp_server", state: "expired" })]),
+      });
+      const all = (await (await personCall("GET", `/connections?lane=${lane}`)).json()) as { device_id: string; name: string; fix: { text: string } }[];
+      return Object.fromEntries(all.filter((c) => c.device_id === d.id).map((c) => [c.name, c.fix.text]));
+    };
+    const hub = await fixes("hub");
+    expect(hub["hub-login"]).toMatch(/sign in .*Connections page/i);
+    expect(hub["hub-key"]).toContain("`OPSCTL_INSTANCE=hub opsctl connections key hub-key`");
+    expect(hub["hub-open"]).toMatch(/re-test/i);
+    expect(hub["shared"]).toContain("/mcp");
+    expect((await fixes("personal"))["personal-key"]).toContain("`opsctl connections key personal-key`");
+  });
 });
