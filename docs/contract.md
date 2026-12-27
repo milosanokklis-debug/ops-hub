@@ -111,6 +111,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New /claude-logins routes; command kind `claude_login` | The owner signs a device in to Claude from the site: the device posts its sign-in link and takes the one-time code. No existing shape changes. Migration 0071; client 0.55.0; an older hub answers 404; see v3.105 | v3.105 |
 | New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
 | POST /claude-logins takes `connection`; command kind `mcp_login`; a claimed command carries `connection`; POST /connections may clear a helpmee | The owner signs a lane in to an MCP server from the site, and the job that waits for it goes on. A Claude sign-in is unchanged; its shape gains `connection` (null). Migration 0073; client 0.57.0; an older opsctl ignores the command, so it times out; see v3.107 | v3.107 |
+| PATCH /projects/:id takes `limits`; project reads carry `limits` and `limits_draft`; POST /projects/:id/state approves a draft | What a managed project's manager may do without asking. The planner drafts it; only the owner sets or approves it, so with a draft only the owner starts the project (else 403). Classic projects are unchanged. Migration 0074; client 0.58.0; an older hub answers 422 to `limits` and lacks both fields; see v3.108 | v3.108 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1171,6 +1172,8 @@ Project:
 | repos | string[] | 1 to 10 `owner/name`; the first is the planning job's repo |
 | mode | string | `classic` (default) or `managed` (v3.103) |
 | goal | string or null | What a managed project must reach, up to 4000 chars (v3.103) |
+| limits | object or null | `{version, rules, notes}`: what the manager may do without asking, approved by the owner; null means the defaults (v3.108) |
+| limits_draft | object or null | `{rules, notes}`: the planner's proposal, not in force (v3.108) |
 | idempotency_key, created_by, created_at, updated_at | string | |
 
 Section: `key` (1 to 40 of `a-z0-9-`, unique in the project), `position` (body order), `title`, `summary` (up to
@@ -3051,3 +3054,36 @@ An array of every standing board and every project that is not `archived`. Each 
 - **D1 reads per day.** No new loop: a sign-in polls by primary key only while it is open. The flags are read only by a
   report in which a server turns connected, a few a week.
 - **Client 0.57.0:** `startMcpLogin`; `ClaudeLogin.connection`.
+
+## Contract v3.108: project limits
+
+What the project manager (PM) of a managed project may do without asking the owner. The hub stores the list and guards who
+changes it; opsctl checks it before each PM action and turns an action above it into one HELPMEE.
+
+- **The list** is `{"rules": {<key>: "allow" | "ask"}, "notes": [<text>]}`. Both parts are optional, at least one is given.
+  At most 10 notes of 1 to 200 characters, for rules code cannot check. An unknown key or value is 422 `bad_body`.
+- **Keys.** A key missing from the list has its default:
+
+| Default | Keys |
+|---|---|
+| `ask` | `money`, `delete_data`, `secrets`, `publish`, `goal`, `other_lane` |
+| `allow` | `answer`, `approve`, `priority`, `retry`, `restart`, `new_job`, `sections`, `doc`, `search_limit`, `clear_flag` |
+
+- **Reads.** GET /projects/:id and every route that returns a full project carry `limits` (`{version, rules, notes}`, the list
+  in force) and `limits_draft` (`{rules, notes}`, the planner's proposal). Both are null on every old project; null `limits`
+  means the defaults. GET /projects does not carry them.
+- **PATCH /projects/:id** takes `limits`, on a managed project only (else 409 `bad_state`):
+  - A device writes `limits_draft`, only while the project is `planning` (else 403 `forbidden`). `limits` does not change.
+  - The owner writes `limits` in any state: the version goes up by 1 and the draft is cleared.
+  - Another person or service token is 403.
+- **POST /projects/:id/state** from `planning` to `active` on a managed project with a draft approves it: the draft becomes
+  `limits`, version + 1, in the same write as the state. Only the owner does this; anyone else gets 403, naming the limits.
+  A draft that changed since the hub read the project is 409 `bad_state`. Without a draft the start works as before.
+- **The owner** here is an `OWNER_EMAILS` email in a verified token, or the site's own client in `OWNER_SITE_CLIENT_IDS`, with
+  or without a forwarded owner token. Being a person is not enough: other service tokens are persons too.
+- **Log.** Each change is one entry of kind `scope`: `limits draft set: ...` or `limits version <n> set: ...`.
+- **Context files.** The planner writes the list in its own words. No text of a lane's context files is sent to the hub.
+- **Storage.** Migration 0074 adds `projects.limits` and `projects.limits_draft` (JSON text, null for every old project).
+- **Client 0.58.0:** `limits` on `ProjectPatch`; `limits` and `limits_draft` on `Project`; types `LimitKey`, `ProjectLimitsList`.
+- **D1 reads per day.** No new query: two columns on project rows already read and written. A refused state change reads its
+  project row once more.

@@ -125,6 +125,13 @@ managed project starts only with a goal. `createJob` and `createProjectJob` take
 carry `priority` and `board_id`, projects `mode` and `goal`, all absent from an older hub. Rules: `docs/contract.md`
 v3.103.
 
+## Project limits (0.58.0, contract v3.108)
+
+`patchProject(id, { limits: { rules, notes } })` sets what a managed project's manager may do without asking. For the owner
+it becomes `Project.limits` with the next version; for a device it is `Project.limits_draft`, only while planning, and the
+owner's `setProjectState(id, "active")` approves it. An older hub answers 422 and lacks both fields. Rules:
+`docs/contract.md` v3.108.
+
 ## Boards (0.54.0, contract v3.104)
 
 `listBoards({ lane? })` gives every board with its progress, what waits on the owner and the project manager's last
