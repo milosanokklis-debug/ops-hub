@@ -110,6 +110,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /boards, GET /boards/:id, POST /jobs/:id/priority, POST /jobs/:id/board | New: every board with its progress and what waits on the owner, one board's jobs by state, and changing a job's priority or board. The two POST routes also exist under /console. No existing shape changes. Migration 0070; client 0.54.0; an older hub answers 404; see v3.104 | v3.104 |
 | New /claude-logins routes; command kind `claude_login` | The owner signs a device in to Claude from the site: the device posts its sign-in link and takes the one-time code. No existing shape changes. Migration 0071; client 0.55.0; an older hub answers 404; see v3.105 | v3.105 |
 | New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
+| POST /claude-logins takes `connection`; command kind `mcp_login`; a claimed command carries `connection`; POST /connections may clear a helpmee | The owner signs a lane in to an MCP server from the site, and the job that waits for it goes on. A Claude sign-in is unchanged; its shape gains `connection` (null). Migration 0073; client 0.57.0; an older opsctl ignores the command, so it times out; see v3.107 | v3.107 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3026,3 +3027,27 @@ An array of every standing board and every project that is not `archived`. Each 
 - **Client 0.56.0:** `closeUnmet`, also on `consoleTurn`; `Job.not_met`; types `CloseUnmetInput`, `NotMet`.
 - **D1 reads per day.** No loop: the owner calls it a few times a week, about 80 rows each
   (`budget/d1-budget.json`).
+
+## Contract v3.107: sign in to a lane's MCP server from the site
+
+- **Decision.** The owner wants no yes per MCP server, only a simple way to sign in to one on the site (2026-12-27).
+  opsctl attaches a server to one lane; this version adds its sign-in, as v3.105 did for Claude.
+- **Start.** POST /claude-logins `{device, connection}`: `connection` is an `mcp_server` row that device's opsctl
+  reported, else 404. It queues an `mcp_login` command; the claimed command carries `connection`. An active sign-in to
+  the same server is returned as it is; another active command, a Claude sign-in too, gives 409 `busy`.
+- **Same routes and states as v3.105** from there on, with two other checks. The device's link is any https URL without
+  credentials or port, so the site shows the owner its host. The code is the whole address the browser ends on:
+  `http://localhost` or `http://127.0.0.1` with a port and a `code` parameter, printable ASCII, at most 4,000
+  characters. It is given to the device once, deleted then, and never returned or logged. The PKCE verifier and the
+  tokens stay on the device.
+- **Shape.** The sign-in gains `connection`: the server's name, null for a Claude sign-in.
+- **Fix step.** opsctl marks a lane's server in `detail`: `lane login: <host>`, `lane key: <host>` or
+  `lane open: <host>`. Its fix is to sign in on the Connections page, to run `opsctl connections key <name>` on the
+  device, or to re-test. Any other `mcp_server` keeps the v3.66 step.
+- **The ask clears itself.** When a report turns an `mcp_server` row `connected`, the hub clears the open `helpmee` flags
+  of that lane's jobs whose reason starts with `connection <name>:`, as actor `hub`, with a `flag.cleared` event. No other
+  helpmee is cleared this way (v3.85 holds).
+- **Storage.** Migration 0073 adds `claude_logins.connection` and the `mcp_login` command kind.
+- **D1 reads per day.** No new loop: a sign-in polls by primary key only while it is open. The flags are read only by a
+  report in which a server turns connected, a few a week.
+- **Client 0.57.0:** `startMcpLogin`; `ClaudeLogin.connection`.

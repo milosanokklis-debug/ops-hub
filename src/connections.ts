@@ -61,8 +61,11 @@ export interface Fix { text: string; owner_only: true; url?: string }
 
 const CONNECTORS_URL = "https://claude.ai/settings/connectors";
 
-/** The owner's fix step for one connection; only the Claude login can also be started from the site (v3.105). */
-export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null }, device: string): Fix {
+/** v3.107: opsctl marks an MCP server attached to one lane in `detail`, with how it is signed in to and its host. */
+const LANE_SERVER = /^lane (login|key|open): /;
+
+/** The owner's fix step for one connection; a Claude login (v3.105) and a lane server's login (v3.107) start on the site. */
+export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null; lane: string }, device: string): Fix {
   const as = c.account ? ` (signed in as ${c.account})` : "";
   switch (c.kind) {
     case "claude_login":
@@ -74,6 +77,14 @@ export function fixFor(c: { kind: string; name: string; detail: string | null; a
         text: `Reconnect ${c.name.replace(/^claude\.ai /, "")} at claude.ai > Settings > Connectors${as}. It is fixed once for every device on that Claude account.`,
       };
     case "mcp_server":
+      switch (LANE_SERVER.exec(c.detail ?? "")?.[1]) {
+        case "login":
+          return { owner_only: true, text: `Sign in to ${c.name} from the site's Connections page.` };
+        case "key":
+          return { owner_only: true, text: `On ${device}, run \`${c.lane === "hub" ? "OPSCTL_INSTANCE=hub " : ""}opsctl connections key ${c.name}\` and paste the key.` };
+        case "open":
+          return { owner_only: true, text: `${c.name} needs no login: re-test ${device} from the Connections page.` };
+      }
       return { owner_only: true, text: `On ${device}, start \`claude\`${as}, run /mcp, pick ${c.name} and choose Authenticate.` };
     case "personal_agent": {
       const [agent, label] = c.name.split(":", 2);

@@ -6,6 +6,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, LANES, oneOf, onlyKeys, str } from "../validate";
 import { sweepCommands } from "./commands";
 import { asConsole } from "./console-jobs";
+import { clearFlag } from "./jobs/shared";
 import { wrongLane } from "./tasks";
 
 interface Row { device_id: string; device_name: string; lane: string; name: string; kind: string; state: string; detail: string | null; account: string | null; source: string; last_error: string | null; checked_at: string; changed_at: string }
@@ -86,6 +87,18 @@ async function helpmee(c: Ctx, lane: string | null) {
   return json({ ok: true, queued: ins.meta.changes > 0 });
 }
 
+/**
+ * v3.107: a lane's Devops asks the owner to sign in with a helpmee `connection <name>: <fix step>`. Once that server
+ * is connected the ask is over, so the hub clears it and the job goes on.
+ */
+async function clearAsks(db: D1Database, lane: string, names: string[], at: string) {
+  const { results } = await db.prepare(
+    `SELECT f.job_id, f.reason FROM job_flags f INDEXED BY job_flags_active CROSS JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?
+       AND EXISTS (SELECT 1 FROM json_each(?) n WHERE substr(f.reason, 1, length(n.value) + 12) = 'connection ' || n.value || ':')`,
+  ).bind(lane, JSON.stringify(names)).all<{ job_id: string; reason: string }>();
+  if (results.length) await db.batch(results.flatMap((f) => clearFlag(db, f.job_id, "helpmee", { at, actor: "hub", type: "flag.cleared" }, "reason = ?", [f.reason])));
+}
+
 export const connectionRoutes: Route[] = [
   {
     method: "POST",
@@ -100,7 +113,7 @@ export const connectionRoutes: Route[] = [
       const dev = c.caller.deviceId!;
       const at = new Date(c.now).toISOString();
       const db = c.env.DB;
-      const res = await db.batch([
+      const res = await db.batch<{ changed_at: string }>([
         db.prepare("DELETE FROM connections WHERE device_id = ? AND source = ? AND name NOT IN (SELECT value FROM json_each(?))").bind(dev, source, JSON.stringify(items.map((i) => i.name))),
         ...items.map((i) =>
           db.prepare(
@@ -108,13 +121,15 @@ export const connectionRoutes: Route[] = [
              ON CONFLICT (device_id, name) DO UPDATE SET kind = excluded.kind, state = excluded.state, detail = excluded.detail,
                account = excluded.account, last_error = excluded.last_error, checked_at = excluded.checked_at,
                changed_at = CASE WHEN connections.state = excluded.state THEN connections.changed_at ELSE excluded.changed_at END
-             WHERE connections.source = excluded.source`,
+             WHERE connections.source = excluded.source RETURNING changed_at`,
           ).bind(dev, i.name, i.kind, i.state, i.detail, i.account, source, i.last_error, i.checked_at, at)),
         ...(typeof b.command_id === "string"
           ? [db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND device_id = ? AND kind = 'connections' AND state IN ('pending', 'running')")
             .bind(at, JSON.stringify({ connections: items.length }), b.command_id, dev)]
           : []),
       ]);
+      const nowUp = items.filter((x, i) => x.kind === "mcp_server" && x.state === "connected" && res[i + 1].results[0]?.changed_at === at).map((x) => x.name);
+      if (nowUp.length) await clearAsks(db, c.caller.lane!, nowUp, at);
       return json({ ok: true, received_at: at, command_done: typeof b.command_id === "string" && res[res.length - 1].meta.changes > 0 });
     },
   },

@@ -671,7 +671,7 @@
     {
       "name": "POST /v1/jobs/job-400/board",
       "runs_per_day": 10,
-      "max_rows_read": 80,
+      "max_rows_read": 75,
       "note": "v3.104: moves a job to another board, about 10 a day: as the priority change, plus the target board and a change log entry on each project (measured 64). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"
@@ -687,7 +687,13 @@
       "name": "POST /d/v1/claude-logins/seed-claude/take-code",
       "runs_per_day": 40,
       "max_rows_read": 6,
-      "note": "v3.105: the device asks for the owner's code every 3 s while a sign-in is open (at most about one sign-in a day, 40 in its usual 2 minutes, never more than 200; measured 5). The same unique-key reads plus the device's auth reads."
+      "note": "v3.105: the device asks for the owner's code every 3 s while a sign-in is open (at most about one sign-in a day, 40 in its usual 2 minutes, never more than 200; measured 5). The same unique-key reads plus the device's auth reads. v3.107: an MCP server's sign-in polls the same way, a few a week."
+    },
+    {
+      "name": "POST /d/v1/connections",
+      "runs_per_day": 1,
+      "max_rows_read": 20,
+      "note": "v3.107: only a report in which an MCP server turns connected (a few a week) looks for the helpmee that asked for it: the active flags by their partial index, each with its job by primary key (measured 12). Every other report reads only the device's own rows."
     }
   ]
 }
