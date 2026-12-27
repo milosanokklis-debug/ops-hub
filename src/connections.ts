@@ -61,12 +61,12 @@ export interface Fix { text: string; owner_only: true; url?: string }
 
 const CONNECTORS_URL = "https://claude.ai/settings/connectors";
 
-/** The owner's fix step for one connection; the hub, opsctl and ops-pc never run a login themselves. */
+/** The owner's fix step for one connection; only the Claude login can also be started from the site (v3.105). */
 export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null }, device: string): Fix {
   const as = c.account ? ` (signed in as ${c.account})` : "";
   switch (c.kind) {
     case "claude_login":
-      return { owner_only: true, text: `On ${device}, run \`claude auth login\` as the agent user and finish the browser login${c.account ? ` as ${c.account}` : ""}.` };
+      return { owner_only: true, text: `Sign in from the site's Connections page, or on ${device}, run \`claude auth login\` as the agent user and finish the browser login${c.account ? ` as ${c.account}` : ""}.` };
     case "claude_ai_connector":
       return {
         owner_only: true,

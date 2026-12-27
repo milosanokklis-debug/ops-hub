@@ -665,7 +665,7 @@ export type ConnectionSource = "opsctl" | "ops-pc";
 export type ConnectionState = "connected" | "expiring" | "expired" | "failing" | "unknown";
 /** last_error is scrubbed of token-like text and cut to 300 characters by the device and again by the hub. */
 export interface ConnectionInput { name: string; kind: ConnectionKind; state: ConnectionState; detail?: string | null; /** v3.71: who it is signed in as */ account?: string | null; last_error?: string | null; checked_at: string }
-/** The owner's fix step; the hub and opsctl never run a login. */
+/** The owner's fix step. */
 export interface ConnectionFix { text: string; owner_only: true; url?: string }
 export interface Connection {
   device_id: string; device_name: string; lane: Lane; name: string; kind: ConnectionKind; state: ConnectionState; detail: string | null;
@@ -673,6 +673,12 @@ export interface Connection {
 }
 /** v3.66: devices that got a re-test command, and those skipped (busy: another command is active; never reported: an opsctl without connections). */
 export interface ConnectionTestResult { queued: string[]; skipped: { device: string; reason: "busy" | "never reported" | "personal agents: run ops-pc connections --report" }[] }
+
+/** v3.105: a Claude Code sign-in of one device, started on the site. `url` is set while state is `open`. Never a token. */
+export interface ClaudeLogin {
+  id: string; device_id: string; device_name: string; state: "waiting" | "open" | "checking" | "done";
+  url: string | null; created_at: string; result: { ok: boolean; note: string } | null;
+}
 
 // ---- v3.73 PC timer agents ----
 

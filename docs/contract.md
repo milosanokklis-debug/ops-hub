@@ -108,6 +108,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /queue/:id/complete | New result `not_achieved` with `note` (the reason) and `question_id`: the holder ends a building `local-builder` job as `failed`, note `not achieved: <reason>`, once BigBossSteven approved the question (else 409 `not_approved`). `done` and `failed` are unchanged. No migration; client 0.52.0; an older hub answers 422; see v3.102 | v3.102 |
 | POST /projects, PATCH /projects/:id, POST /projects/:id/state, POST /jobs, POST /projects/:id/jobs, POST /queue/claim, all job and project reads | Projects gain `mode` (`classic` or `managed`) and `goal`; a managed project without a goal does not start (409 `bad_state`). Jobs gain `priority` (0 to 3, default 2) and `board_id`; the claim takes the lowest priority number first, then the oldest. Every new request field is optional. Migration 0069; client 0.53.0; an older hub answers 422 to them; see v3.103 | v3.103 |
 | GET /boards, GET /boards/:id, POST /jobs/:id/priority, POST /jobs/:id/board | New: every board with its progress and what waits on the owner, one board's jobs by state, and changing a job's priority or board. The two POST routes also exist under /console. No existing shape changes. Migration 0070; client 0.54.0; an older hub answers 404; see v3.104 | v3.104 |
+| New /claude-logins routes; command kind `claude_login` | The owner signs a device in to Claude from the site: the device posts its sign-in link and takes the one-time code. No existing shape changes. Migration 0071; client 0.55.0; an older hub answers 404; see v3.105 | v3.105 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2980,3 +2981,26 @@ An array of every standing board and every project that is not `archived`. Each 
 - **D1 reads per day** (bounds in `budget/d1-budget.json`): GET /boards 960 x 520, a project's board 960 x 60, a standing
   board 960 x 75, priority 20 x 60, board 10 x 80, about 631k rows. Room came from reading the runs of GET /runs/summary
   once instead of five times and from an index for the order of GET /jobs.
+
+## Contract v3.105: Claude sign-in from the site
+
+- **Decision.** An expired `claude_login` stopped every agent of a device until somebody opened a shell on it. The owner
+  asked to sign in from the site (2026-12-26). This changes v3.66 ("the hub and opsctl never run a login") for the Claude
+  login only: the device runs `claude auth login`, the hub passes its link to the owner and the owner's one-time code
+  back. The PKCE verifier and the tokens never leave the device, so the hub still stores no credential.
+- **Person routes.** POST /claude-logins `{device}` (a device id whose opsctl reported a `claude_login`, else 404) queues
+  a `claude_login` command and returns the sign-in; an active one is returned as it is; 409 `busy` while another command
+  is active on the device. GET /claude-logins/:id. POST /claude-logins/:id/code `{code}`, once, while `open` (else 409
+  `bad_state`). POST /claude-logins/:id/cancel.
+- **Shape.** `{id, device_id, device_name, state, url, created_at, result}`; `state` is `waiting` (no link yet), `open`
+  (`url` is set), `checking` (the code was sent) or `done` (`result: {ok, note}`). The code is never returned.
+- **Device routes** (own sign-in only, else 403; 409 `bad_state` once it is over, which stops the device's login).
+  POST /claude-logins/:id/url `{url}`: an https `/oauth/authorize` link on claude.ai, claude.com, platform.claude.com or
+  console.anthropic.com, else 422. POST /claude-logins/:id/take-code gives `{code}` (null until sent) and deletes it.
+  POST /claude-logins/:id/result `{ok, note}`; the note is scrubbed as `last_error` is.
+- **Time limit.** A sign-in pending or running for 15 minutes is done with `ok: false`, as a connections re-test.
+- **Storage.** Migration 0071 adds `claude_logins` (one row per device) and the `claude_login` command kind. An older
+  opsctl ignores the command, so it times out.
+- **D1 reads per day.** No new loop: the device gets the command on its usual claim. A sign-in reads by primary key,
+  every 3 s from the device and from the site while it is open.
+- **Client 0.55.0:** `startClaudeLogin`, `claudeLogin`, `sendClaudeLoginCode`, `cancelClaudeLogin`; type `ClaudeLogin`.

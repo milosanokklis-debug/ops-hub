@@ -6,7 +6,7 @@ import type {
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConciergeConsole, ConciergeMessage, ConsoleArchive, ConsoleArchiveInput,
-  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, NotAchievedInput, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, ClaudeLogin, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, NotAchievedInput, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, AfterMergeInput, SettlePrInput, UnfinishedPr, UsageWindowsInput,
@@ -381,6 +381,12 @@ export function personClient(o: PersonClientOptions) {
     /** v3.75: asks the PC to open the Canvas sign-in window for `label`; 409 `busy` while another Canvas request is active. */
     canvasLogin: (device: string, label: string) => send<PcAgentRunRequest>("POST", `/pc-agents/${seg(device)}/canvas/login`, { label }),
     pcAgentRequest: (id: string) => send<PcAgentRunRequest>("GET", `/pc-agents/requests/${seg(id)}`),
+    /** v3.105: asks a device (by id) to start a Claude sign-in; returns its active one if there is one. 409 `busy` while another command runs. */
+    startClaudeLogin: (device: string) => send<ClaudeLogin>("POST", "/claude-logins", { device }),
+    claudeLogin: (id: string) => send<ClaudeLogin>("GET", `/claude-logins/${seg(id)}`),
+    /** v3.105: the one-time code the Claude page shows. */
+    sendClaudeLoginCode: (id: string, code: string) => send<ClaudeLogin>("POST", `/claude-logins/${seg(id)}/code`, { code }),
+    cancelClaudeLogin: (id: string) => send<ClaudeLogin>("POST", `/claude-logins/${seg(id)}/cancel`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),

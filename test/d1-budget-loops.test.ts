@@ -262,6 +262,13 @@ async function requestFor(name: string): Promise<Request> {
   // job-400 is an open job on a standing board of seed-p1's lane.
   if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
   if (path === "/v1/jobs/job-400/board") return personReq(method, path.slice(3), { board_id: "seed-p1" });
+  if (path.includes("/claude-logins/seed-claude")) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, started_at) VALUES ('seed-claude', 'claude_login', ?1, 'running', ?2, 'person:o', ?2)").bind(work.id, new Date(NOW).toISOString()),
+      env.DB.prepare("INSERT OR IGNORE INTO claude_logins (device_id, command_id, url) VALUES (?, 'seed-claude', 'https://claude.ai/oauth/authorize')").bind(work.id),
+    ]);
+    return path.startsWith("/d/") ? deviceReq(work, method, path.slice(5), {}) : personReq(method, path.slice(3));
+  }
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();
