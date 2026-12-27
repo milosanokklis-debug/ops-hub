@@ -204,4 +204,23 @@ describe("flags on a done job", () => {
     expect(await activeFlags(id)).toEqual(["helpmee"]);
     expect((await set("devops")).status).toBe(409);
   });
+
+  it("v3.109 a project manager still calls the owner on a done job of a standing board; nobody else does", async () => {
+    const { d, id } = await halfDone();
+    const set = async (kind: string, reason: string) => (await deviceCall(d, "POST", `/jobs/${id}/flags`, { kind, reason })).status;
+    expect(await set("helpmee", "kit update still fails after a devops fix")).toBe(409);
+    expect(await set("helpmee", "PMs are out")).toBe(409);
+    expect(await set("devops", "PM: npm is down")).toBe(409);
+    expect(await activeFlags(id)).toEqual([]);
+    expect(await set("helpmee", "PM: log in to npm")).toBe(200);
+    expect(await activeFlags(id)).toEqual(["helpmee"]);
+    expect((await personCall("POST", `/jobs/${id}/flags/helpmee/clear`)).status).toBe(200);
+    expect(await set("helpmee", "PM limit: publishing needs the owner")).toBe(200);
+  });
+
+  it("v3.109 a done job of a project takes no such call", async () => {
+    const { d, id } = await halfDone();
+    await update(id, "project_role = 'change', project_id = 'p1'");
+    expect((await deviceCall(d, "POST", `/jobs/${id}/flags`, { kind: "helpmee", reason: "PM: log in to npm" })).status).toBe(409);
+  });
 });
