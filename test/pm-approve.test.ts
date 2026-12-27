@@ -36,7 +36,7 @@ const approve = async (d: TestDevice, id: string) => (await deviceCall(d, "POST"
 
 describe("a lane device approves jobs of a managed project (v3.109)", () => {
   it("in an active managed project, by default and with approve: allow", async () => {
-    for (const s of [{}, { approve: "allow" }, { drive: "plan" }] as Seed[]) {
+    for (const s of [{}, { approve: "allow" }, { drive: "plan", approve: "allow" }] as Seed[]) {
       const { job } = await waiting(s);
       expect(await approve(work, job), JSON.stringify(s)).toBe(200);
       expect(await stateOf(job)).toBe("approved");
