@@ -138,6 +138,11 @@ change. `getBoard(id)` gives one board's jobs by state, with `state_since`. `set
 is the sign-in page; send the code that page shows with `sendClaudeLoginCode(id, code)`, then poll until `done`.
 `cancelClaudeLogin(id)` ends it. No token passes the hub. Rules: `docs/contract.md` v3.105.
 
+## MCP server sign-in (0.57.0, contract v3.107)
+
+`startMcpLogin(deviceId, name)` does the same for an MCP server the device reported. Its page ends on an
+`http://localhost:<port>/...` address that does not load: send that whole address with `sendClaudeLoginCode`.
+
 ## Items not met (0.56.0, contract v3.106)
 
 `closeUnmet(id, { items, reason, follow_up? })` ends a merged job as `done` although its open after-merge items will not be

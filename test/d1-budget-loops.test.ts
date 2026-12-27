@@ -283,6 +283,7 @@ async function requestFor(name: string): Promise<Request> {
     ]);
     return path.startsWith("/d/") ? deviceReq(work, method, path.slice(5), {}) : personReq(method, path.slice(3));
   }
+  if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
   const at = (ms: number) => new Date(NOW - ms).toISOString();

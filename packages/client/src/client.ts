@@ -385,6 +385,8 @@ export function personClient(o: PersonClientOptions) {
     pcAgentRequest: (id: string) => send<PcAgentRunRequest>("GET", `/pc-agents/requests/${seg(id)}`),
     /** v3.105: asks a device (by id) to start a Claude sign-in; returns its active one if there is one. 409 `busy` while another command runs. */
     startClaudeLogin: (device: string) => send<ClaudeLogin>("POST", "/claude-logins", { device }),
+    /** v3.107: the same for an MCP server the device reported (404 otherwise); send the whole localhost address the browser ends on as the code. */
+    startMcpLogin: (device: string, connection: string) => send<ClaudeLogin>("POST", "/claude-logins", { device, connection }),
     claudeLogin: (id: string) => send<ClaudeLogin>("GET", `/claude-logins/${seg(id)}`),
     /** v3.105: the one-time code the Claude page shows. */
     sendClaudeLoginCode: (id: string, code: string) => send<ClaudeLogin>("POST", `/claude-logins/${seg(id)}/code`, { code }),
