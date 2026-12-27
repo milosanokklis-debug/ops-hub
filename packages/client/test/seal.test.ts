@@ -52,7 +52,7 @@ describe("a value sealed for one device (v3.110)", () => {
   });
 
   it("does not open with a changed byte, for another key, or with nothing on stdin", async () => {
-    const flip = (s: string) => btoa(Array.from(atob(s), (c, i, a) => (i === a.length - 1 ? String.fromCharCode(c.charCodeAt(0) ^ 1) : c)).join(""));
+    const flip = (s: string) => btoa(atob(s).replace(/.$/s, (c) => String.fromCharCode(c.charCodeAt(0) ^ 1)));
     const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
     const other = btoa(String.fromCharCode(...new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer)));
     for (const reply of [
