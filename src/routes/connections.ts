@@ -89,13 +89,14 @@ async function helpmee(c: Ctx, lane: string | null) {
 
 /**
  * v3.107: a lane's Devops asks the owner to sign in with a helpmee `connection <name>: <fix step>`. Once that server
- * is connected the ask is over, so the hub clears it and the job goes on.
+ * is connected the ask is over, so the hub clears it and the job goes on. v3.110: a device credential is one device's,
+ * so it clears only an ask `setBy` that device.
  */
-async function clearAsks(db: D1Database, lane: string, names: string[], at: string) {
+async function clearAsks(db: D1Database, lane: string, names: string[], at: string, setBy: string | null) {
   const { results } = await db.prepare(
-    `SELECT f.job_id, f.reason FROM job_flags f INDEXED BY job_flags_active CROSS JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?
-       AND EXISTS (SELECT 1 FROM json_each(?) n WHERE substr(f.reason, 1, length(n.value) + 12) = 'connection ' || n.value || ':')`,
-  ).bind(lane, JSON.stringify(names)).all<{ job_id: string; reason: string }>();
+    `SELECT f.job_id, f.reason FROM job_flags f INDEXED BY job_flags_active CROSS JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?1 AND (?3 IS NULL OR f.set_by = ?3)
+       AND EXISTS (SELECT 1 FROM json_each(?2) n WHERE substr(f.reason, 1, length(n.value) + 12) = 'connection ' || n.value || ':')`,
+  ).bind(lane, JSON.stringify(names), setBy).all<{ job_id: string; reason: string }>();
   if (results.length) await db.batch(results.flatMap((f) => clearFlag(db, f.job_id, "helpmee", { at, actor: "hub", type: "flag.cleared" }, "reason = ?", [f.reason])));
 }
 
@@ -128,8 +129,9 @@ export const connectionRoutes: Route[] = [
             .bind(at, JSON.stringify({ connections: items.length }), b.command_id, dev)]
           : []),
       ]);
-      const nowUp = items.filter((x, i) => x.kind === "mcp_server" && x.state === "connected" && res[i + 1].results[0]?.changed_at === at).map((x) => x.name);
-      if (nowUp.length) await clearAsks(db, c.caller.lane!, nowUp, at);
+      const nowUp = (kind: string) => items.filter((x, i) => x.kind === kind && x.state === "connected" && res[i + 1].results[0]?.changed_at === at).map((x) => x.name);
+      for (const [names, setBy] of [[nowUp("mcp_server"), null], [nowUp("device_credential"), c.caller.actor]] as const)
+        if (names.length) await clearAsks(db, c.caller.lane!, names, at, setBy);
       return json({ ok: true, received_at: at, command_done: typeof b.command_id === "string" && res[res.length - 1].meta.changes > 0 });
     },
   },

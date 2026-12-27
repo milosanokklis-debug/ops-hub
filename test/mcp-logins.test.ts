@@ -107,7 +107,7 @@ describe("MCP server sign-in from the site (v3.107)", () => {
     expect(await read(id)).toMatchObject({ state: "done", result: { ok: false } });
   });
 
-  it("a lane server's fix step says where to sign in, which command takes a key, or to test again", async () => {
+  it("a lane server's fix step says where to sign in, where to add a key, or to test again", async () => {
     const fixes = async (lane: "hub" | "personal") => {
       const d = await makeDevice(lane);
       await deviceCall(d, "POST", "/connections", {
@@ -119,9 +119,9 @@ describe("MCP server sign-in from the site (v3.107)", () => {
     };
     const hub = await fixes("hub");
     expect(hub["hub-login"]).toMatch(/sign in .*Connections page/i);
-    expect(hub["hub-key"]).toContain("`OPSCTL_INSTANCE=hub opsctl connections key hub-key`");
+    expect(hub["hub-key"]).toMatch(/^Add the key of hub-key .*Connections page/);
     expect(hub["hub-open"]).toMatch(/re-test/i);
     expect(hub["shared"]).toContain("/mcp");
-    expect((await fixes("personal"))["personal-key"]).toContain("`opsctl connections key personal-key`");
+    expect((await fixes("personal"))["personal-key"]).toMatch(/Connections page/);
   });
 });
