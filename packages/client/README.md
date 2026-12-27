@@ -138,6 +138,12 @@ change. `getBoard(id)` gives one board's jobs by state, with `state_since`. `set
 is the sign-in page; send the code that page shows with `sendClaudeLoginCode(id, code)`, then poll until `done`.
 `cancelClaudeLogin(id)` ends it. No token passes the hub. Rules: `docs/contract.md` v3.105.
 
+## Items not met (0.56.0, contract v3.106)
+
+`closeUnmet(id, { items, reason, follow_up? })` ends a merged job as `done` although its open after-merge items will not be
+met; `Job.not_met` keeps them. For a person, or a console turn of the owner. An older hub answers 404. Rules:
+`docs/contract.md` v3.106.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim

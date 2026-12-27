@@ -612,6 +612,20 @@
       "allow_scan": ["correlated:jobs"]
     },
     {
+      "name": "POST /v1/jobs/{half-done}/close-unmet",
+      "runs_per_day": 2,
+      "max_rows_read": 116,
+      "note": "v3.106: the owner ends a merged job by hand, a few times a week, never polled (measured 77 + 50%): the job and the follow-up by primary key, the guarded update with the job's PRs and proofs, its event, audit row and questions, the read-back. allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /d/v1/console/jobs/{half-done}/close-unmet",
+      "runs_per_day": 2,
+      "max_rows_read": 110,
+      "note": "v3.106: the same handler from a console in an owner turn (opsctl console close-unmet), plus the turn's checks (measured 73 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
       "max_rows_read": 930,
