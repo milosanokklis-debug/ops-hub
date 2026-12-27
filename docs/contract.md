@@ -3076,7 +3076,7 @@ changes it; opsctl checks it before each PM action and turns an action above it 
   - A device writes `limits_draft`, only while the project is `planning` (else 403 `forbidden`). `limits` does not change.
   - The owner writes `limits` in any state: the version goes up by 1 and the draft is cleared.
   - Another person or service token is 403.
-- **POST /projects/:id/state** from `planning` to `active` on a managed project with a draft approves it: the draft becomes
+- **POST /projects/:id/state** to `active`, from any state, on a managed project with a draft approves it: the draft becomes
   `limits`, version + 1, in the same write as the state. Only the owner does this; anyone else gets 403, naming the limits.
   A draft that changed since the hub read the project is 409 `bad_state`. Without a draft the start works as before.
 - **The owner** here is an `OWNER_EMAILS` email in a verified token, or the site's own client in `OWNER_SITE_CLIENT_IDS`, with
