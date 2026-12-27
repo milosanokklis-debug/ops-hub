@@ -28,19 +28,19 @@ const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_sin
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
 
-/** What a move needs beyond the board: a workspace takes and gives no jobs, an AUTO project approves its own. */
-interface LoadedBoard { board: Board; workspace: boolean; auto: boolean }
+/** What a move needs beyond the board: a workspace takes and gives no jobs; a project with AUTO drive, or a managed one that was started or has limits, has its jobs approved without the owner. */
+interface LoadedBoard { board: Board; workspace: boolean; approvesItself: boolean }
 
 /** 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
 async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<LoadedBoard> {
   const row = await db.prepare(
-    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, drive = 'auto' AS auto FROM projects WHERE id = ?1
+    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, drive = 'auto' OR (mode = 'managed' AND (state <> 'planning' OR limits IS NOT NULL)) AS approves FROM projects WHERE id = ?1
      UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0, 0 FROM standing_boards WHERE id = ?1`,
-  ).bind(id).first<Board & { workspace: number; auto: number }>();
+  ).bind(id).first<Board & { workspace: number; approves: number }>();
   if (!row) throw notFound("no such board");
   if (lane && row.lane !== lane) throw wrongLane();
-  const { workspace, auto, ...board } = row;
-  return { board, workspace: workspace === 1, auto: auto === 1 };
+  const { workspace, approves, ...board } = row;
+  return { board, workspace: workspace === 1, approvesItself: approves === 1 };
 }
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
@@ -210,8 +210,7 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
-  const approvesItself = to.auto || (to.board.mode === "managed" && to.board.state !== "planning");
-  if (isDevice(c) && approvesItself && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and this project would approve it without the owner");
+  if (isDevice(c) && to.approvesItself && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and this project would approve it without the owner");
   const project = to.board.kind === "project" ? target : null;
   const change = `board ${job.board_id} -> ${target}`;
   return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
