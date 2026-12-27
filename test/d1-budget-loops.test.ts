@@ -273,6 +273,8 @@ async function requestFor(name: string): Promise<Request> {
     return deviceReq(work, method, path.slice(5), { proof: "PRs merged, CI green, criteria met" });
   }
   if (path.endsWith("/proofs") && method === "POST") return deviceReq(work, method, path.slice(5), { step: "1", kind: "lint", exit_code: 0 });
+  if (path === "/d/v1/boards/general-work/log") return deviceReq(work, method, path.slice(5), { text: "manager: retry: budget" });
+  if (path === "/v1/boards/general-work/messages") return personReq(method, path.slice(3), { text: "budget" });
   // job-400 is an open job on a standing board of seed-p1's lane.
   if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
   if (path === "/v1/jobs/job-400/board") return personReq(method, path.slice(3), { board_id: "seed-p1" });

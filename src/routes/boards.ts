@@ -1,12 +1,12 @@
 /** Contract v3.104: the Kanban boards, a project's or one of the standing ones (migration 0069). */
-import type { Lane } from "../auth";
+import { isOwner, type Lane } from "../auth";
 import { priorityBody } from "../boards";
 import { eventFor, newToken } from "../events";
 import { json, notFound } from "../http";
 import { logChange } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
-import { badBody, onlyKeys, reqStr } from "../validate";
+import { badBody, onlyKeys, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
 import { readLane } from "./lane-query";
@@ -20,6 +20,10 @@ const CLOSED_AT = "COALESCE(closed_at, '')";
 /** A board shows this many of its done jobs, and as many of its failed, dead and cancelled ones. */
 const CLOSED_LIMIT = 20;
 const STATE_SINCE = "COALESCE(state_since, created_at)";
+const LOG_LIMIT = 20;
+const ENTRY_COLS = "seq, board_id, kind, job_id, text, actor, created_at, read_at";
+const MAX_LOG = 4000;
+const MAX_MESSAGE = 10_000;
 const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_since, pr_urls, project_role`;
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
@@ -41,7 +45,7 @@ async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
 
-/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. */
+/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages. */
 async function getBoard(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const db = c.env.DB;
@@ -49,16 +53,17 @@ async function getBoard(c: Ctx): Promise<Response> {
   const closed = (done: 0 | 1) => db.prepare(
     `SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND (state = 'done') = ${done} AND ${CLOSED} ORDER BY ${CLOSED_AT} DESC, id DESC LIMIT ${CLOSED_LIMIT}`,
   ).bind(board.id);
-  const read = await db.batch<BoardJobRow>([
+  const [log, ...read] = await db.batch([
+    db.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE board_id = ? ORDER BY seq DESC LIMIT ${LOG_LIMIT}`).bind(board.id),
     db.prepare(`SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND ${OPEN} ORDER BY priority, created_at, id`).bind(board.id),
     closed(1),
     closed(0),
   ]);
   const jobs: Record<string, unknown[]> = {};
-  for (const r of read.flatMap((x) => x.results)) {
+  for (const r of read.flatMap((x) => x.results as BoardJobRow[])) {
     (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
   }
-  return json({ board, jobs });
+  return json({ board, jobs, log: log.results });
 }
 
 /** A standing board never ends, so its `done` counts this many days, not all time. */
@@ -78,7 +83,9 @@ async function listBoards(c: Ctx): Promise<Response> {
   const live = "project_id IN (SELECT id FROM projects WHERE state <> 'archived')";
   const [boards, projects, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
-      `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state, NULL AS pm FROM standing_boards WHERE ?1 IS NULL OR lane = ?1
+      `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state,
+         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1) AS pm
+       FROM standing_boards WHERE ?1 IS NULL OR lane = ?1
        UNION ALL SELECT id, lane, 'project', title, mode, goal, state,
          (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM project_changes WHERE project_id = projects.id AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1)
        FROM projects WHERE state <> 'archived' AND (?1 IS NULL OR lane = ?1)
@@ -211,7 +218,66 @@ export async function setBoard(c: Ctx): Promise<Response> {
     { type: "job.moved", audit: change, log: `job ${id} moved: ${change}`, projects: [job.project_id, project] });
 }
 
+const addEntry = (c: Ctx, e: { board: string; kind: "log" | "message"; job: string | null; text: string }) => c.env.DB.prepare(
+  `INSERT INTO board_entries (board_id, kind, job_id, text, actor, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING ${ENTRY_COLS}`,
+).bind(e.board, e.kind, e.job, e.text, c.caller.actor, iso(c.now)).first();
+
+const entryText = (v: unknown, max: number): string => {
+  const text = reqStr(v, "text", max).trim();
+  if (!text) throw badBody("text must not be blank");
+  return text;
+};
+
+/** POST /boards/:id/log: what the manager of a standing board did and why; a project has project_changes for that. */
+async function logEntry(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["text", "job_id"]);
+  const text = entryText(b.text, MAX_LOG);
+  const job = str(b.job_id, "job_id", { optional: true, max: 200 }) ?? null;
+  const { board } = await loadBoard(c.env.DB, c.params[0], c.caller.lane);
+  if (board.kind === "project") throw badState("a project logs in its changes: POST /projects/:id/changes");
+  if (job && !(await c.env.DB.prepare(`SELECT 1 FROM jobs WHERE id = ? AND ${BOARD} = ?`).bind(job, board.id).first())) throw badBody("job_id must be a job of this board");
+  return json(await addEntry(c, { board: board.id, kind: "log", job, text }), 201);
+}
+
+/** POST /boards/:id/messages: an instruction to the board's manager, so only the owner writes one. */
+async function sendMessage(c: Ctx): Promise<Response> {
+  if (!isOwner(c.caller)) throw forbidden("only the owner writes to a board's manager");
+  const b = jsonBody(c);
+  onlyKeys(b, ["text"]);
+  const text = entryText(b.text, MAX_MESSAGE);
+  const { board } = await loadBoard(c.env.DB, c.params[0], null);
+  if (board.mode === "classic") throw badState("a classic project has no manager to write to");
+  if (board.state === "archived") throw badState("the project is archived");
+  return json(await addEntry(c, { board: board.id, kind: "message", job: null, text }), 201);
+}
+
+/** SQL on `board_entries`: the lane of the entry's board. */
+const ENTRY_LANE = "COALESCE((SELECT lane FROM projects WHERE id = board_id), (SELECT lane FROM standing_boards WHERE id = board_id))";
+
+/** GET /boards/messages: the owner's messages of the lane that no manager has read, oldest first. */
+async function unreadMessages(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const { results } = await c.env.DB.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE kind = 'message' AND read_at IS NULL AND ${ENTRY_LANE} = ? ORDER BY seq`).bind(c.caller.lane).all();
+  return json(results);
+}
+
+/** POST /boards/messages/:seq/read: a second call keeps the first time. */
+async function readMessage(c: Ctx): Promise<Response> {
+  onlyKeys(jsonBody(c), []);
+  const db = c.env.DB;
+  const seq = Number(c.params[0]);
+  const m = await db.prepare(`SELECT ${ENTRY_LANE} AS lane FROM board_entries WHERE seq = ? AND kind = 'message'`).bind(seq).first<{ lane: string }>();
+  if (!m) throw notFound("no such message");
+  if (m.lane !== c.caller.lane) throw wrongLane();
+  return json(await db.prepare(`UPDATE board_entries SET read_at = COALESCE(read_at, ?) WHERE seq = ? RETURNING ${ENTRY_COLS}`).bind(iso(c.now), seq).first());
+}
+
 export const boardRoutes: Route[] = [
+  { method: "GET", pattern: /^\/boards\/messages$/, bases: ["device"], handler: unreadMessages },
+  { method: "POST", pattern: /^\/boards\/messages\/(\d{1,15})\/read$/, bases: ["device"], handler: readMessage },
+  { method: "POST", pattern: /^\/boards\/([^/]+)\/messages$/, bases: ["device", "person"], handler: sendMessage },
+  { method: "POST", pattern: /^\/boards\/([^/]+)\/log$/, bases: ["device"], handler: logEntry },
   { method: "GET", pattern: /^\/boards$/, bases: ["device", "person"], handler: listBoards },
   { method: "GET", pattern: /^\/boards\/([^/]+)$/, bases: ["device", "person"], handler: getBoard },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/priority$/, bases: ["device", "person"], handler: setPriority },
