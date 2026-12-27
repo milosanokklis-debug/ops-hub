@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -224,7 +224,7 @@ const AFTER_MERGE_STATES = ["approved", "building", "review"];
 
 /** v3.101: the owner (a person, or the console in an owner turn) replaces the list of steps and Done-when items proven only after the merge. */
 export async function setAfterMerge(c: Ctx): Promise<Response> {
-  if (c.caller.kind === "device" && !c.caller.console) throw forbidden("only the owner, or the console in an owner turn, marks after-merge items");
+  if (isDevice(c)) throw forbidden("only the owner, or the console in an owner turn, marks after-merge items");
   ownerTurnOnly(c, "marks after-merge items");
   const b = jsonBody(c);
   onlyKeys(b, ["items", "reason"]);
@@ -258,7 +258,7 @@ const OPEN_ITEMS = `(SELECT json_group_array(value ORDER BY value) FROM json_eac
  * be met. They are kept in `not_met` and get no proof, so nothing reads them as proven.
  */
 export async function closeUnmet(c: Ctx): Promise<Response> {
-  if (c.caller.kind === "device" && !c.caller.console) throw forbidden("only the owner, or the console in an owner turn, ends a job with items not met");
+  if (isDevice(c)) throw forbidden("only the owner, or the console in an owner turn, ends a job with items not met");
   ownerTurnOnly(c, "ends a job with items not met");
   const b = jsonBody(c);
   onlyKeys(b, ["items", "reason", "follow_up"]);

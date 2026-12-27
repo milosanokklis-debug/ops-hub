@@ -3,7 +3,7 @@ import type { Ctx } from "../../router";
 import { badBody, isoTime, onlyKeys, oneOf } from "../../validate";
 import { seqParam } from "../console-shared";
 import { HELD } from "./schedule";
-import { BOARD_COL, estimateOf, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
+import { BOARD_COL, parsedOrNull, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
 export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate, priority, ${BOARD_COL},
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
@@ -71,7 +71,7 @@ export async function list(c: Ctx): Promise<Response> {
   const page = more ? results.slice(0, limit) : results;
   const last = page[page.length - 1];
   const items = summary
-    ? (page as unknown as { created_at: string; flags: string; estimate: unknown }[]).map(({ created_at: _c, ...r }) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: estimateOf(r.estimate) }))
+    ? (page as unknown as { created_at: string; flags: string; estimate: unknown }[]).map(({ created_at: _c, ...r }) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: parsedOrNull(r.estimate) }))
     : await withQuestions(c.env.DB, page, since, true);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
 }

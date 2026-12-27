@@ -14,8 +14,8 @@ export const MAX_ATTEMPTS = 3;
 export const V1_COLS = ["id", "lane", "repo", "path", "title", "prompt", "idempotency_key", "state", "lease_expires_at", "attempts", "pr_url", "note"] as const;
 /** Contract v3.2: carried by v3 jobs only, so v1 jobs keep exactly the v1 shape. */
 export const V3_COLS = ["flow", "handoff", "brief", "agent", "tier", "mode", "reasoning", "decision_note", "session_ref", "branch", "last_activity_at", "created_by", "drive", "merge_allowed_at", "merge_allowed_by", "project_id", "section_key", "project_role", "auditor", "test_target", "handoff_at", "requested_agent", "created_at", "priority", "board_id"] as const;
-/** v3.32: the Qualifier's estimate, JSON text on the row, an object (or null) in the job shape. */
-export const estimateOf = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
+/** A column that holds JSON text or null (the estimate, not_met, the infra review), as the job shape shows it. */
+export const parsedOrNull = (v: unknown): unknown => (typeof v === "string" ? JSON.parse(v) : null);
 /** JSON-text columns (migration 0005): the job shape turns them into arrays. */
 export const JSON_COLS = ["related_repos", "pr_urls", "after_merge"] as const;
 /**
@@ -121,7 +121,7 @@ export function shape(r: JobRow, qs: QuestionRow[], flags: FlagRow[], progress: 
   };
   const related = list(r.related_repos);
   // v3 jobs list every repo they touch in `repos` (primary first), so a device can lock them all.
-  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), after_merge: list(r.after_merge), not_met: estimateOf(r.not_met), estimate: estimateOf(r.estimate), infra_estimate: estimateOf(r.infra_estimate), infra_review: estimateOf(r.infra_review), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
+  return { ...v1, ...Object.fromEntries(V3_COLS.map((k) => [k, r[k]])), related_repos: related, pr_urls: list(r.pr_urls), after_merge: list(r.after_merge), not_met: parsedOrNull(r.not_met), estimate: parsedOrNull(r.estimate), infra_estimate: parsedOrNull(r.infra_estimate), infra_review: parsedOrNull(r.infra_review), scheduled: r.scheduled ? JSON.parse(r.scheduled) : null, repos: r.repo ? [r.repo as string, ...related] : related, chat: { last_seq: r.chat_last_seq ?? 0, unread_owner: r.chat_unread ?? 0, read_seq: r.chat_read_seq ?? 0 }, questions: qs, flags, progress, ...(cursor === null ? {} : { progress_cursor: cursor }) };
 }
 
 /** Rows of `table` for the given jobs, grouped by job_id, in the SQL order given. */
@@ -422,6 +422,9 @@ export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') A
 export const DRIVES = ["plan", "auto"] as const;
 /** v3.25: the states in which the owner may change a job's drive. */
 export const DRIVE_STATES = ["draft", "qualifying", "needs_answers", "awaiting_approval"];
+
+/** A lane device's own token: an agent or the listener, not a console turn. */
+export const isDevice = (c: Ctx): boolean => c.caller.kind === "device" && !c.caller.console;
 
 /** v3.25: a console event turn acts for no one; the routes the owner keeps for himself refuse it. */
 export function ownerTurnOnly(c: Ctx, what: string): void {

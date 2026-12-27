@@ -14,7 +14,6 @@ const prove = async (d: TestDevice, id: string, step: string) =>
 const settle = async (d: TestDevice, id: string, b: Record<string, unknown>) =>
   expect((await deviceCall(d, "POST", `/jobs/${id}/prs/settle`, b)).status).toBe(200);
 
-/** A review job held by `d` whose PRs all merged. */
 async function mergedJob(d: TestDevice, after_merge = ["3"], over: Record<string, unknown> = {}): Promise<string> {
   const id = await buildingJob(d, { after_merge: JSON.stringify(after_merge), ...over });
   const pr = prUrl();
@@ -24,7 +23,6 @@ async function mergedJob(d: TestDevice, after_merge = ["3"], over: Record<string
   return id;
 }
 
-/** The call is refused with `status` and leaves the job, its log and its events as they were. */
 async function refused(id: string, status: number, call: () => Promise<Response>, detail?: RegExp): Promise<void> {
   const state = async () => [await jobRow(id), await countRows("job_progress", "job_id = ?", id), await countRows("events", "subject_id = ?", id)];
   const before = await state();
