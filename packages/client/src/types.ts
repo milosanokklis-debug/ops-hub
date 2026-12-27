@@ -577,14 +577,16 @@ export interface BoardInfo { id: string; lane: Lane; kind: "project" | "standing
 /** v3.104: state_since is when the job entered its state. */
 export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null }
 /** v3.104: jobs by state; a state without jobs is absent. Closed ones: the newest 20 done, and the newest 20 failed, dead or cancelled. */
-export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>> }
+export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[] }
+/** v3.109: what a standing board's manager logged, or the owner's message to the manager of any board (read_at: when its run took it). */
+export interface BoardEntry { seq: number; board_id: string; kind: "log" | "message"; job_id: string | null; text: string; actor: string; created_at: string; read_at: string | null }
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */
   progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } };
   /** items: the oldest 10 */
   needs_owner: { questions: number; helpmee: number; approvals: number; items: { job_id: string; title: string; kind: "question" | "helpmee" | "approval" }[] };
-  /** The project's latest change that starts with "manager:"; null on a standing board. */
+  /** The latest change of the project, or (v3.109) log entry of the standing board, that starts with "manager:". */
   pm: { at: string; actor: string; text: string } | null;
 }
 export interface ProjectSummary {

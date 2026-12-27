@@ -112,6 +112,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
 | POST /claude-logins takes `connection`; command kind `mcp_login`; a claimed command carries `connection`; POST /connections may clear a helpmee | The owner signs a lane in to an MCP server from the site, and the job that waits for it goes on. A Claude sign-in is unchanged; its shape gains `connection` (null). Migration 0073; client 0.57.0; an older opsctl ignores the command, so it times out; see v3.107 | v3.107 |
 | PATCH /projects/:id takes `limits`; project reads carry `limits` and `limits_draft`; POST /projects/:id/state approves a draft | What a managed project's manager may do without asking. The planner drafts it; only the owner sets or approves it, so with a draft only the owner starts the project (else 403). Classic projects are unchanged. Migration 0074; client 0.58.0; an older hub answers 422 to `limits` and lacks both fields; see v3.108 | v3.108 |
+| POST /boards/:id/log, POST /boards/:id/messages, GET /boards/messages, POST /boards/messages/:seq/read | New: a standing board's log and the owner's messages to a board's manager. GET /boards/:id adds `log`; GET /boards fills `pm` for standing boards. Migration 0075, client 0.59.0 | v3.109 |
+| POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3087,3 +3089,34 @@ changes it; opsctl checks it before each PM action and turns an action above it 
 - **Client 0.58.0:** `limits` on `ProjectPatch`; `limits` and `limits_draft` on `Project`; types `LimitKey`, `ProjectLimitsList`.
 - **D1 reads per day.** No new query: two columns on project rows already read and written. A refused state change reads its
   project row once more.
+
+## Contract v3.109: the project manager's boards
+
+What the project manager (PM) agent of a managed project or a standing board needs from the hub. opsctl starts it on an
+event and checks every action against the project's limits (v3.108) first; the hub guards what only the owner may do.
+
+- **Entries.** `{seq, board_id, kind, job_id, text, actor, created_at, read_at}`. `kind` is `log` (what a manager did and
+  why) or `message` (from the owner). Entries are never changed, except that a message gets its `read_at`.
+- **POST /boards/:id/log** `{text, job_id?}`, a lane device: 201 with the entry. Standing boards only; a project is 409
+  `bad_state`, its manager logs in the project's changes. `job_id` is a job of the board (else 422). At most 4000 characters.
+- **POST /boards/:id/messages** `{text}`: 201 with the entry. Only the owner, as in v3.108: a device, another person and a
+  service token are 403. A classic or archived project is 409. At most 10,000 characters.
+- **GET /boards/messages**, a lane device: its lane's unread messages, oldest first.
+- **POST /boards/messages/:seq/read**, a lane device: sets `read_at` and returns the entry; a second call changes nothing.
+  opsctl marks a message read only after the manager's run started.
+- **Board reads.** GET /boards/:id adds `log`, the newest 20 entries of both kinds, newest first. GET /boards gives a
+  standing board's `pm` too: its newest `log` entry that starts with `manager:`.
+- **Approval.** A lane device approves a `section` or `change` job with drive `auto` of an active managed project, whoever
+  created the job, unless `limits.rules.approve` is `ask` (403, also when the lane's self-approve is on). The limit is
+  checked again in the write. Everything else keeps its rule: a PLAN job, a classic project, a project that is not active,
+  a standing board (the lane's self-approve setting) and every rejection. The hub cannot tell the PM from another agent of
+  the same device, so this right belongs to managed projects only.
+- **The minute loop** approves no job of a managed project whose `approve` limit is `ask`: it waits for the owner.
+- **POST /jobs** with an `idempotency_key` that starts `pm:` counts toward at most 3 per standing board in 24 hours; the
+  next is 429 `manager_limit` and creates nothing. A replay returns its job. It counts the board the new job lands on
+  (lane and priority, v3.103).
+- **Storage.** Migration 0075 adds `board_entries` with an index per board and a partial one on unread messages.
+- **Client 0.59.0:** `sendBoardMessage`; `Board.log`; type `BoardEntry`.
+- **D1 reads per day.** Unread messages: about 864 reads of 2 rows, one per full job list. A board read per manager run:
+  at most 300 of 45 rows. A standing-board job that leaves the open list: about 100 job reads of 30 rows. Log entries and
+  messages: about 250 writes of 12 rows. Each is in `budget/d1-budget.json`.

@@ -29,7 +29,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 
 - admin: `GET PATCH /admin/auditors`, `PATCH /admin/auditors/:id`, `POST /admin/auditors/:id/selftest`, `POST /admin/auditors/:id/test`, `GET POST /admin/findings`, `POST /admin/findings/:id/fix`, `POST /admin/findings/:id/notes`, `GET /admin/health`, `GET POST /admin/sweeps`, `POST /admin/target-notes`, `GET /admin/usage`
 - agents: `GET /agents`
-- boards: `GET /boards`, `GET /boards/:id`
+- boards: `GET /boards`, `GET /boards/:id`, `POST[d] /boards/:id/log`, `POST /boards/:id/messages`, `GET[d] /boards/messages`, `POST[d] /boards/messages/:n/read`
 - changes: `GET /changes`
 - checks: `GET /checks`, `POST[d] /checks/:id/fix`, `POST[d] /checks/:id/release`, `POST[d] /checks/:id/result`, `POST[d] /checks/claim`
 - claude-logins: `POST[p] /claude-logins`, `GET[p] /claude-logins/:id`, `POST[p] /claude-logins/:id/cancel`, `POST[p] /claude-logins/:id/code`, `POST[d] /claude-logins/:id/result`, `POST[d] /claude-logins/:id/take-code`, `POST[d] /claude-logins/:id/url`

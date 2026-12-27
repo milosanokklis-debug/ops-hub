@@ -275,7 +275,7 @@ async function readMessage(c: Ctx): Promise<Response> {
 
 export const boardRoutes: Route[] = [
   { method: "GET", pattern: /^\/boards\/messages$/, bases: ["device"], handler: unreadMessages },
-  { method: "POST", pattern: /^\/boards\/messages\/(\d{1,15})\/read$/, bases: ["device"], handler: readMessage },
+  { method: "POST", pattern: /^\/boards\/messages\/(\d{1,7})\/read$/, bases: ["device"], handler: readMessage },
   { method: "POST", pattern: /^\/boards\/([^/]+)\/messages$/, bases: ["device", "person"], handler: sendMessage },
   { method: "POST", pattern: /^\/boards\/([^/]+)\/log$/, bases: ["device"], handler: logEntry },
   { method: "GET", pattern: /^\/boards$/, bases: ["device", "person"], handler: listBoards },
