@@ -129,8 +129,9 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
   it("v3.107: a server that turns connected clears its lane's helpmee, and only that one", async () => {
     const d = await makeDevice("hub");
     const fake = (state: string) => item({ name: "hub-fake", kind: "mcp_server", state });
+    const repo = (lane: string) => (lane === "hub" ? "milosanokklis-debug/ops-controller" : "owner/x");
     const flagged = async (lane: string, reason: string) => {
-      const j = (await (await personCall("POST", "/jobs", { lane, repo: "owner/x", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
+      const j = (await (await personCall("POST", "/jobs", { lane, repo: repo(lane), path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
       expect((await personCall("POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason })).status).toBe(200);
       return j.id;
     };
@@ -154,7 +155,7 @@ describe("POST /d/v1/connections (v3.66 device report)", () => {
     const d = await makeDevice("hub");
     const up = { connections: [item({ name: "hub-up", kind: "mcp_server", state: "connected" })] };
     await deviceCall(d, "POST", "/connections", up);
-    const j = (await (await personCall("POST", "/jobs", { lane: "hub", repo: "owner/x", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
+    const j = (await (await personCall("POST", "/jobs", { lane: "hub", repo: "milosanokklis-debug/ops-controller", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
     await personCall("POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason: "connection hub-up: sign in" });
     await new Promise((r) => setTimeout(r, 5));
     await deviceCall(d, "POST", "/connections", up);
