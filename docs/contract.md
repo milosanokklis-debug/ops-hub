@@ -3103,7 +3103,7 @@ device, is 403. The console has none of these routes.
   `mcp_server` whose `detail` starts with `lane key: `, else 404. It queues a `credential` command, whose claim carries
   `connection`. The active request for the same name is returned as it is; another active command gives 409 `busy`.
 - **Shape.** `{id, device_id, device_name, name, state, public_key, created_at, result}`. `state` is `waiting` (no key yet),
-  `open` (`public_key` is set, only in this state), `checking` (the sealed text was sent) or `done` (`result: {ok, note}`).
+  `open` (`public_key` is set, only in this state), `checking` (the sealed text was sent) or `done` (`result: {ok, note}`). `name` is null on an ended request that a newer one replaced.
 - **Person routes.** GET /credentials/:id. POST /credentials/:id/sealed `{sealed}`, once, while `open` (else 409
   `bad_state`). POST /credentials/:id/cancel.
 - **Device routes** (own request only, else 403; 409 `bad_state` once it is over). POST /credentials/:id/key `{public_key}`,
@@ -3131,9 +3131,9 @@ device, is 403. The console has none of these routes.
 - **Person routes.** GET /jobs/:id/branch-repairs, GET /branch-repairs/:id. POST /branch-repairs/:id/approve
   `{tip, target}`: the two shas the owner was shown; others are 409. It queues a `branch_repair` command for the asking
   device, whose claim carries `branch_repair` (the shape above). POST /branch-repairs/:id/decline `{}` clears the flag.
-- **Result.** That device: POST /branch-repairs/:id/result `{state, note}`. `done` clears the flag and adds a progress entry;
-  `outdated` (the branch is no longer as it was shown) turns the flag into a `devops` one; `failed` leaves the request for
-  another try. A repair without a result after 15 minutes reads as `failed`.
+- **Result.** That device: POST /branch-repairs/:id/result `{state, note}`. `done` and `outdated` (the branch is no longer as it was
+  shown) clear the flag and add a progress entry, `outdated` sets a `devops` flag too; `failed` keeps the flag, for another
+  try. A repair without a result after 15 minutes reads as `failed`.
 - The device recomputes tip, target and commits itself and moves only that ref, with a lease on the shown tip.
 
 ### Storage, reads and client

@@ -15,7 +15,7 @@ import { badState, forbidden } from "./jobs/shared";
 const PUBLIC_KEY = /^B[A-Za-z0-9+/]{86}=$/;
 const SEALED = /^B[A-Za-z0-9+/]{127,11998}={0,2}$/;
 
-interface Row { id: string; device_id: string; device_name: string; state: string; created_at: string; result: string | null; name: string; public_key: string | null; sealed: string | null; sealed_at: string | null }
+interface Row { id: string; device_id: string; device_name: string; state: string; created_at: string; result: string | null; name: string | null; public_key: string | null; sealed: string | null; sealed_at: string | null }
 
 const SELECT = `SELECT c.id, c.device_id, d.name AS device_name, c.state, c.created_at, c.result, s.name, s.public_key, s.sealed, s.sealed_at
   FROM commands c JOIN devices d ON d.id = c.device_id LEFT JOIN sealed_credentials s ON s.command_id = c.id WHERE c.kind = 'credential' AND `;

@@ -48,9 +48,9 @@ export async function claimedRepair(db: D1Database, commandId: string) {
 
 /**
  * A job holds one helpmee at a time, so a request filed under another ask waits. Statements that set the oldest waiting
- * request's helpmee, for the batch that clears the one with reason `over`; they do nothing while a helpmee is active.
+ * request's helpmee, for the batch that clears the one with reason `over` (null: another kind of ask); they do nothing while a helpmee is active.
  */
-export async function nextAsk(db: D1Database, jobId: string, m: EventMeta, over: string): Promise<D1PreparedStatement[]> {
+export async function nextAsk(db: D1Database, jobId: string, m: EventMeta, over: string | null): Promise<D1PreparedStatement[]> {
   const { results } = await db.prepare("SELECT r.id, r.repo, r.why FROM branch_repairs r JOIN jobs j ON j.id = r.job_id WHERE r.job_id = ? AND r.state IN ('open', 'failed') AND j.state != 'done' ORDER BY r.created_at, r.id")
     .bind(jobId).all<{ id: string; repo: string; why: string }>();
   const next = results.find((r) => reasonOf(r) !== over);
@@ -135,20 +135,21 @@ async function approve(c: Ctx): Promise<Response> {
 }
 
 /**
- * The statements that follow a request's move to `state` (written in the same batch with updated_at `at`): the helpmee
- * clears, the job's log or its devops flag says what happened, and the next request's helpmee is set.
+ * The statements that follow a request's move to `state` (written in the same batch with updated_at `at`). failed: its
+ * helpmee is set again when it is gone. Else the helpmee clears, the job's log says what happened (outdated: a devops
+ * flag too), and the next request's helpmee is set.
  */
-async function settled(c: Ctx, r: Row, state: "done" | "outdated" | "declined", note: string, at: string): Promise<D1PreparedStatement[]> {
+async function settled(c: Ctx, r: Row, state: "done" | "failed" | "outdated" | "declined", note: string, at: string): Promise<D1PreparedStatement[]> {
   const db = c.env.DB;
   const m: EventMeta = { at, actor: c.caller.actor, type: "flag.set" };
   const now = "EXISTS (SELECT 1 FROM branch_repairs WHERE id = ? AND state = ? AND updated_at = ?)";
   const nb = [r.id, state, at];
+  if (state === "failed") return setFlag(db, r.job_id, "helpmee", reasonOf(r), m, now, nb);
   const text = `${reasonOf({ repo: r.repo, why: state })}: ${note}`;
   return [
     ...clearFlag(db, r.job_id, "helpmee", m, `reason = ? AND ${now}`, [reasonOf(r), ...nb]),
-    ...(state === "outdated"
-      ? setFlag(db, r.job_id, "devops", `${text}. Read the branch again and ask again if the repair is still needed`, m, now, nb)
-      : [db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ?, ?, ?, ? WHERE ${now}`).bind(crypto.randomUUID(), r.job_id, at, c.caller.actor, text, ...nb)]),
+    db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ?, ?, ?, ? WHERE ${now}`).bind(crypto.randomUUID(), r.job_id, at, c.caller.actor, text, ...nb),
+    ...(state === "outdated" ? setFlag(db, r.job_id, "devops", `${text}. Read the branch again and ask again if the repair is still needed`, m, now, nb) : []),
     ...(await nextAsk(db, r.job_id, m, reasonOf(r))),
   ];
 }
@@ -179,7 +180,7 @@ async function result(c: Ctx): Promise<Response> {
     db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND state IN ('pending', 'running')").bind(at, JSON.stringify({ state, note }), r.command_id),
     db.prepare("UPDATE branch_repairs SET state = ?, note = ?, updated_at = ? WHERE id = ? AND state = 'running' AND EXISTS (SELECT 1 FROM commands WHERE id = command_id AND finished_at = ?)")
       .bind(state, note, at, r.id, at),
-    ...(state === "failed" ? [] : await settled(c, r, state, note, at)),
+    ...(await settled(c, r, state, note, at)),
   ]);
   if (!ended.meta.changes) throw badState("this branch repair is over");
   return json(view(await find(c)));

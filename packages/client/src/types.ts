@@ -696,7 +696,7 @@ export interface ClaudeLogin {
 
 /** v3.110: a credential the owner gives one device. `public_key` is set while state is `open`: seal the value to it (`@ops-hub/client/seal`). */
 export interface CredentialRequest {
-  id: string; device_id: string; device_name: string; /** the connection it is for */ name: string; state: "waiting" | "open" | "checking" | "done";
+  id: string; device_id: string; device_name: string; /** the connection it is for; null once a newer request replaced this one */ name: string | null; state: "waiting" | "open" | "checking" | "done";
   public_key: string | null; created_at: string; result: { ok: boolean; note: string } | null;
 }
 
