@@ -682,7 +682,7 @@ export interface ConnectionTestResult { queued: string[]; skipped: { device: str
 
 /** v3.105: a Claude Code sign-in of one device, started on the site. `url` is set while state is `open`. Never a token. */
 export interface ClaudeLogin {
-  id: string; device_id: string; device_name: string; state: "waiting" | "open" | "checking" | "done";
+  id: string; device_id: string; device_name: string; /** v3.107: the MCP server it signs in to; null for Claude */ connection: string | null; state: "waiting" | "open" | "checking" | "done";
   url: string | null; created_at: string; result: { ok: boolean; note: string } | null;
 }
 

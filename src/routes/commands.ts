@@ -8,6 +8,8 @@ import { assertAuditorMayRun } from "./auditors";
 export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
 /** v3.66: a connections re-test reports within minutes; past this it is done, so it never blocks an update for long. */
 export const CONNECTIONS_TIMEOUT_MS = 15 * 60_000;
+/** The kinds with the short timeout: re-tests and the sign-ins from the site. */
+const SHORT = "('connections', 'claude_login', 'mcp_login')";
 const KEEP_UPDATES = 10;
 /** v3.69: a larger `versions` map is dropped from the result rather than rejected. */
 const VERSIONS_MAX = 4000;
@@ -17,10 +19,10 @@ interface CommandRow { id: string; kind: string; device_id: string; device_name?
 
 const toCommand = (r: CommandRow) => ({ ...r, result: r.result === null ? null : JSON.parse(r.result) });
 
-/** Times out running commands and pending connections re-tests and Claude sign-ins (minute tick and POST /v1/commands). True when one timed out. */
+/** Times out running commands and pending connections re-tests and sign-ins (minute tick and POST /v1/commands). True when one timed out. */
 export async function sweepCommands(db: D1Database, nowMs: number): Promise<boolean> {
   const r = await db.prepare(`UPDATE commands SET state = 'done', finished_at = ?1, result = NULL
-    WHERE (state = 'running' AND started_at < CASE WHEN kind IN ('connections', 'claude_login') THEN ?3 ELSE ?2 END) OR (state = 'pending' AND kind IN ('connections', 'claude_login') AND created_at < ?3)`)
+    WHERE (state = 'running' AND started_at < CASE WHEN kind IN ${SHORT} THEN ?3 ELSE ?2 END) OR (state = 'pending' AND kind IN ${SHORT} AND created_at < ?3)`)
     .bind(new Date(nowMs).toISOString(), new Date(nowMs - COMMAND_TIMEOUT_MS).toISOString(), new Date(nowMs - CONNECTIONS_TIMEOUT_MS).toISOString())
     .run();
   return r.meta.changes > 0;
@@ -168,8 +170,8 @@ export const commandRoutes: Route[] = [
       const row = await c.env.DB.prepare(
         `UPDATE commands SET state = 'running', started_at = ?
          WHERE id = (SELECT id FROM commands WHERE device_id = ? AND state = 'pending' ORDER BY created_at, rowid LIMIT 1) AND state = 'pending'
-         RETURNING *`,
-      ).bind(new Date(c.now).toISOString(), c.caller.deviceId).first<CommandRow>();
+         RETURNING *, CASE WHEN kind = 'mcp_login' THEN (SELECT connection FROM claude_logins WHERE command_id = commands.id) END AS connection`,
+      ).bind(new Date(c.now).toISOString(), c.caller.deviceId).first<CommandRow & { connection: string | null }>();
       return row ? json(toCommand(row)) : new Response(null, { status: 204 });
     },
   },
@@ -189,7 +191,7 @@ export const commandRoutes: Route[] = [
       if (!cur) throw notFound("no such command");
       if (cur.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's command");
       if (cur.state === "running" && cur.kind !== "update")
-        throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to ${cur.kind === "connections" ? "POST /connections" : cur.kind === "claude_login" ? "POST /claude-logins/:id/result" : "/admin/sweeps"}`);
+        throw new HttpError(409, "bad_state", `command is a ${cur.kind}; report it to ${cur.kind === "connections" ? "POST /connections" : cur.kind === "claude_login" || cur.kind === "mcp_login" ? "POST /claude-logins/:id/result" : "/admin/sweeps"}`);
       throw new HttpError(409, "bad_state", `command is ${cur.state}`);
     },
   },

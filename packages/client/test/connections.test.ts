@@ -35,11 +35,13 @@ describe("connections (v3.66)", () => {
     const { f, seen } = fakeFetch({});
     const c = personClient({ baseUrl: "https://hub.example/", fetch: f });
     await c.startClaudeLogin("dev-1");
+    await c.startMcpLogin("dev-1", "hub-fake");
     await c.claudeLogin("l 1");
     await c.sendClaudeLoginCode("l1", "abc#def");
     await c.cancelClaudeLogin("l1");
     expect(seen).toEqual([
       { method: "POST", path: "/v1/claude-logins", body: { device: "dev-1" } },
+      { method: "POST", path: "/v1/claude-logins", body: { device: "dev-1", connection: "hub-fake" } },
       { method: "GET", path: "/v1/claude-logins/l%201", body: undefined },
       { method: "POST", path: "/v1/claude-logins/l1/code", body: { code: "abc#def" } },
       { method: "POST", path: "/v1/claude-logins/l1/cancel", body: {} },
