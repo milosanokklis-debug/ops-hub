@@ -56,9 +56,9 @@ describe("no way around the owner's approval through a managed project (v3.109)"
     expect((await move(await waiting("building"), id)).status).toBe(200);
   });
 
-  it("nor into a managed project still in planning, which it could start next with the owner's limits on it", async () => {
+  it("nor into a managed project in planning that has the owner's limits, which it could start next", async () => {
     const id = await planned();
-    expect((await personCall("PATCH", `/projects/${id}`, { limits: { approve: "allow" } })).status).toBe(200);
+    expect((await personCall("PATCH", `/projects/${id}`, { limits: { rules: { approve: "allow" } } })).status).toBe(200);
     const job = await waiting();
     expect((await move(job, id)).status).toBe(403);
     expect((await start(work, id)).status).toBe(200);
