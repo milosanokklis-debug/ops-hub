@@ -112,6 +112,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
 | POST /claude-logins takes `connection`; command kind `mcp_login`; a claimed command carries `connection`; POST /connections may clear a helpmee | The owner signs a lane in to an MCP server from the site, and the job that waits for it goes on. A Claude sign-in is unchanged; its shape gains `connection` (null). Migration 0073; client 0.57.0; an older opsctl ignores the command, so it times out; see v3.107 | v3.107 |
 | PATCH /projects/:id takes `limits`; project reads carry `limits` and `limits_draft`; POST /projects/:id/state approves a draft | What a managed project's manager may do without asking. The planner drafts it; only the owner sets or approves it, so with a draft only the owner starts the project (else 403). Classic projects are unchanged. Migration 0074; client 0.58.0; an older hub answers 422 to `limits` and lacks both fields; see v3.108 | v3.108 |
+| New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3087,3 +3088,60 @@ changes it; opsctl checks it before each PM action and turns an action above it 
 - **Client 0.58.0:** `limits` on `ProjectPatch`; `limits` and `limits_draft` on `Project`; types `LimitKey`, `ProjectLimitsList`.
 - **D1 reads per day.** No new query: two columns on project rows already read and written. A refused state change reads its
   project row once more.
+
+## Contract v3.110: owner steps on the site
+
+Two owner steps that needed a terminal: giving a device a missing credential, and moving a job's own branch back.
+
+**Owner only.** Starting, sending, cancelling, approving and declining need the owner: an `OWNER_EMAILS` email in a
+verified token, or the site's own client in `OWNER_SITE_CLIENT_IDS`. Any other person or service token, and every
+device, is 403. The console has none of these routes.
+
+### Credentials
+
+- **Start.** POST /credentials `{device, name}`: `name` is a row that device's opsctl reported, a `device_credential` or an
+  `mcp_server` whose `detail` starts with `lane key: `, else 404. It queues a `credential` command, whose claim carries
+  `connection`. The active request for the same name is returned as it is; another active command gives 409 `busy`.
+- **Shape.** `{id, device_id, device_name, name, state, public_key, created_at, result}`. `state` is `waiting` (no key yet),
+  `open` (`public_key` is set, only in this state), `checking` (the sealed text was sent) or `done` (`result: {ok, note}`).
+- **Person routes.** GET /credentials/:id. POST /credentials/:id/sealed `{sealed}`, once, while `open` (else 409
+  `bad_state`). POST /credentials/:id/cancel.
+- **Device routes** (own request only, else 403; 409 `bad_state` once it is over). POST /credentials/:id/key `{public_key}`,
+  once. POST /credentials/:id/take gives `{sealed}` (null until sent) and deletes it. POST /credentials/:id/result
+  `{ok, note}`; the note is scrubbed as `last_error` is.
+- **Sealing.** The device makes a one-time P-256 key pair that stays in one process (`ops-hub sealed-receive`). The browser
+  seals with a new ephemeral key: ECDH, HKDF-SHA256 (salt: both public keys, the ephemeral one first), AES-256-GCM with
+  the command id, device id and connection name as additional data. `sealed` is base64 of the ephemeral public key (65
+  bytes), the IV (12) and the ciphertext with its tag. So the hub and the site's server never see the value.
+- **Deletion.** The sealed text is gone once the device takes it, and on cancel, result and timeout (15 minutes).
+- **`device_credential`** is a new connection kind for a credential the device itself keeps. Such a row turning
+  `connected` clears the `connection <name>:` helpmee flags set by the reporting device only.
+- **Limits.** Sealing protects the value from the hub, its logs and the site's server. It does not protect against a
+  compromised site, hub or device identity, which could swap the page's code or the public key.
+
+### Branch repairs
+
+- **Ask.** A device holding the job: POST /jobs/:id/branch-repairs `{repo, tip, target, commits, why}`. `repo` is one of the
+  job's own; `tip` and `target` are full shas; `commits` (1 to 50 of `{sha, subject}`) are the ones that would go: the tip
+  is among them, the target is not. It sets a `helpmee` flag `branch repair <repo>: <why>`. A caller that does not hold
+  the job is 409 `lease_lost`.
+- **Shape.** `{id, job_id, repo, branch, tip, target, commits, why, state, note, created_at, updated_at}`. `branch` is always
+  `ops/<job id>`, made by the hub and never taken from input. `state` is `open`, `running`, `done`, `failed`, `outdated`
+  or `declined`.
+- **Person routes.** GET /jobs/:id/branch-repairs, GET /branch-repairs/:id. POST /branch-repairs/:id/approve
+  `{tip, target}`: the two shas the owner was shown; others are 409. It queues a `branch_repair` command for the asking
+  device, whose claim carries `branch_repair` (the shape above). POST /branch-repairs/:id/decline `{}` clears the flag.
+- **Result.** That device: POST /branch-repairs/:id/result `{state, note}`. `done` clears the flag and adds a progress entry;
+  `outdated` (the branch is no longer as it was shown) turns the flag into a `devops` one; `failed` leaves the request for
+  another try. A repair without a result after 15 minutes reads as `failed`.
+- The device recomputes tip, target and commits itself and moves only that ref, with a lease on the shown tip.
+
+### Storage, reads and client
+
+- **Storage.** Migration 0076 adds `sealed_credentials` (one row per device), `branch_repairs`, the two command kinds and the
+  connection kind.
+- **D1 reads per day.** No new loop. A request is read by primary key, every 3 s from the device and the site while it is
+  open; a job's repairs are read through `branch_repairs_job` when its page asks. Bounds are in `budget/d1-budget.json`.
+- **Client 0.60.0:** `startCredential`, `credential`, `sendCredential`, `cancelCredential`, `branchRepairs`, `branchRepair`,
+  `approveBranchRepair`, `declineBranchRepair`; types `CredentialRequest`, `BranchRepair`; `seal` from
+  `@ops-hub/client/seal`; the command `ops-hub sealed-receive`.

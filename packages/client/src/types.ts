@@ -673,7 +673,7 @@ export interface SweepReportInput {
 }
 
 /** v3.66: one login or OAuth connection of a device, as the device reports it. Never a token. */
-export type ConnectionKind = "claude_login" | "claude_ai_connector" | "mcp_server" | "github" | "personal_agent";
+export type ConnectionKind = "claude_login" | "claude_ai_connector" | "mcp_server" | "github" | "personal_agent" | /** v3.110: a credential the device itself keeps */ "device_credential";
 /** v3.71: who reported the row; a report replaces only its own source's rows. */
 export type ConnectionSource = "opsctl" | "ops-pc";
 export type ConnectionState = "connected" | "expiring" | "expired" | "failing" | "unknown";
@@ -692,6 +692,18 @@ export interface ConnectionTestResult { queued: string[]; skipped: { device: str
 export interface ClaudeLogin {
   id: string; device_id: string; device_name: string; /** v3.107: the MCP server it signs in to; null for Claude */ connection: string | null; state: "waiting" | "open" | "checking" | "done";
   url: string | null; created_at: string; result: { ok: boolean; note: string } | null;
+}
+
+/** v3.110: a credential the owner gives one device. `public_key` is set while state is `open`: seal the value to it (`@ops-hub/client/seal`). */
+export interface CredentialRequest {
+  id: string; device_id: string; device_name: string; /** the connection it is for */ name: string; state: "waiting" | "open" | "checking" | "done";
+  public_key: string | null; created_at: string; result: { ok: boolean; note: string } | null;
+}
+
+/** v3.110: a job's request to move its own branch of one repo back from `tip` to `target`; `commits` would go. */
+export interface BranchRepair {
+  id: string; job_id: string; repo: string; branch: string; tip: string; target: string; commits: { sha: string; subject: string }[]; why: string;
+  state: "open" | "running" | "done" | "failed" | "outdated" | "declined"; note: string | null; created_at: string; updated_at: string;
 }
 
 // ---- v3.73 PC timer agents ----

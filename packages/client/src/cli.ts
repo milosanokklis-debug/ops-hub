@@ -4,6 +4,8 @@
  *   ops-hub set-device <device-id> [--url <hub>]    remember the device id (and hub URL) in the config file
  *   ops-hub call [--print] METHOD PATH [JSON]       signed call; PATH under /d/v1 unless it starts with /v1/ or /health
  *   ops-hub health [--url <hub>]                    GET /health; exit 0 on 200
+ *   ops-hub sealed-receive                          prints a one-time public key, reads {sealed, command, device, name} as
+ *                                                   JSON on stdin until it closes, prints the value as a JSON string
  * Settings: --url / OPS_HUB_URL, OPS_HUB_DEVICE_ID, else ~/.config/ops-hub/config.json.
  * /v1 calls add CF-Access-Client-Id / CF-Access-Client-Secret from the environment when set.
  */
@@ -11,12 +13,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { health } from "./client.js";
 import { configDir, loadKey, saveKey } from "./keystore.js";
+import { receiver, type SealFor } from "./seal.js";
 import { generateDeviceKeys, importPrivateKey, signRequest } from "./sign.js";
 
 export interface Io {
   env: Record<string, string | undefined>;
   stdout: (s: string) => void;
   stderr: (s: string) => void;
+  stdin?: AsyncIterable<Buffer>;
   fetch?: typeof fetch;
 }
 
@@ -24,7 +28,8 @@ const USAGE = `usage:
   ops-hub keygen [--force]
   ops-hub set-device <device-id> [--url <hub-url>]
   ops-hub call [--print] METHOD PATH [JSON-BODY]
-  ops-hub health [--url <hub-url>]`;
+  ops-hub health [--url <hub-url>]
+  ops-hub sealed-receive`;
 
 interface Config { url?: string; device_id?: string }
 
@@ -86,6 +91,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }
       case "call":
         return await call(args, io, cfg, url());
+      case "sealed-receive":
+        return await sealedReceive(io);
       default:
         io.stderr(USAGE);
         return cmd === undefined || cmd === "help" || cmd === "--help" ? 0 : 2;
@@ -93,6 +100,23 @@ export async function run(argv: string[], io: Io): Promise<number> {
   } catch (e) {
     return fail(io, e instanceof Error ? e.message : String(e));
   }
+}
+
+/** The private key lives only in this process; the value goes to stdout and nowhere else, an error never holds input. */
+async function sealedReceive(io: Io): Promise<number> {
+  const { publicKey, open } = await receiver();
+  io.stdout(publicKey);
+  const chunks: Buffer[] = [];
+  for await (const c of io.stdin ?? []) chunks.push(c);
+  let value: string;
+  try {
+    const { sealed, ...f } = JSON.parse(Buffer.concat(chunks).toString("utf8")) as SealFor & { sealed: string };
+    value = await open(sealed, f);
+  } catch {
+    return fail(io, "the sealed text does not open");
+  }
+  io.stdout(JSON.stringify(value));
+  return 0;
 }
 
 async function call(args: string[], io: Io, cfg: Config, base: string | undefined): Promise<number> {

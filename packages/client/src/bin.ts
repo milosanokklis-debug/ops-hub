@@ -5,6 +5,7 @@ import { run } from "./cli.js";
 // Set the exit code and let the event loop drain stdout and stderr.
 run(process.argv.slice(2), {
   env: process.env,
+  stdin: process.stdin,
   stdout: (s) => process.stdout.write(s + "\n"),
   stderr: (s) => process.stderr.write(s + "\n"),
 }).then(

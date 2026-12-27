@@ -6,7 +6,7 @@ import type {
   JobHistoryItem,
   Console, ConsoleAppendResult, ConsoleClaim, ConsoleFinishInput, ConsoleMessage, ConsoleMessageInput, ConsoleMessagesQuery, ConsolePending, ConsoleStateInput,
   ConciergeConsole, ConciergeMessage, ConsoleArchive, ConsoleArchiveInput,
-  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, ClaudeLogin, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, NotAchievedInput, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
+  Changes, Command, CommandInput, PcAgent, PcAgentName, PcAgentPut, PcAgentRunRequest, PcAgentVersion, ClaudeLogin, CredentialRequest, BranchRepair, Connection, ConnectionInput, ConnectionSource, ConnectionTestResult, CompleteInput, ConversationMessage, DeviceUpdate, UpdateResult, Device, DeviceInput, FlagInput, FlagKind, HeartbeatInput, ClosedJob, ClosedJobFilter, JobFilter, JobPage, JobPageFilter, JobProgressInput, JobSummary, NotAchievedInput, QualifyInput, RaiseModeInput, HubEvent, HubNotification, IntakeSource, Job, JobInput, MessageInput, ProgressInput, Proposal,
   Lane, ProposalInput, ProposalState, PushRegisterInput, PushToken, Question, QuickAnswer, ReportInput, Schedule, ScheduleInput, ScheduleSynced,
   Settings, Task, TaskFilter, TaskInput, TaskPatch, UsageInput, UsageState,
   AgentRun, DeviceUsage, JobPr, ReopenInput, RunFilter, RunInput, RunSummary, AfterMergeInput, CloseUnmetInput, SettlePrInput, UnfinishedPr, UsageWindowsInput,
@@ -391,6 +391,18 @@ export function personClient(o: PersonClientOptions) {
     /** v3.105: the one-time code the Claude page shows. */
     sendClaudeLoginCode: (id: string, code: string) => send<ClaudeLogin>("POST", `/claude-logins/${seg(id)}/code`, { code }),
     cancelClaudeLogin: (id: string) => send<ClaudeLogin>("POST", `/claude-logins/${seg(id)}/cancel`, {}),
+    /** v3.110: asks a device to receive a credential for a connection it reported (404 otherwise). 409 `busy` while another command runs. */
+    startCredential: (device: string, name: string) => send<CredentialRequest>("POST", "/credentials", { device, name }),
+    credential: (id: string) => send<CredentialRequest>("GET", `/credentials/${seg(id)}`),
+    /** v3.110: the text `seal()` made in the browser, never the value. */
+    sendCredential: (id: string, sealed: string) => send<CredentialRequest>("POST", `/credentials/${seg(id)}/sealed`, { sealed }),
+    cancelCredential: (id: string) => send<CredentialRequest>("POST", `/credentials/${seg(id)}/cancel`, {}),
+    /** v3.110: the job's branch repairs, newest first. */
+    branchRepairs: (jobId: string) => send<BranchRepair[]>("GET", `/jobs/${seg(jobId)}/branch-repairs`),
+    branchRepair: (id: string) => send<BranchRepair>("GET", `/branch-repairs/${seg(id)}`),
+    /** v3.110: the tip and target the owner was shown; 409 when they are not the request's, or `busy`. */
+    approveBranchRepair: (id: string, shown: { tip: string; target: string }) => send<BranchRepair>("POST", `/branch-repairs/${seg(id)}/approve`, shown),
+    declineBranchRepair: (id: string) => send<BranchRepair>("POST", `/branch-repairs/${seg(id)}/decline`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
     /** v3.27: only a person changes a project's drive. */
     setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),

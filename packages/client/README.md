@@ -132,6 +132,15 @@ it becomes `Project.limits` with the next version; for a device it is `Project.l
 owner's `setProjectState(id, "active")` approves it. An older hub answers 422 and lacks both fields. Rules:
 `docs/contract.md` v3.108.
 
+## Owner steps on the site (0.60.0, contract v3.110)
+
+`startCredential(device, name)` asks a device for a one-time key; poll `credential(id)` until it is `open`, then
+`sendCredential(id, await seal(public_key, value, { command: id, device: device_id, name }))`. `seal` is in
+`@ops-hub/client/seal`, which imports nothing from Node. On the device `ops-hub sealed-receive` prints the public key,
+reads `{sealed, command, device, name}` as JSON on stdin and prints the value as a JSON string.
+`branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
+branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
+
 ## Boards (0.54.0, contract v3.104)
 
 `listBoards({ lane? })` gives every board with its progress, what waits on the owner and the project manager's last
