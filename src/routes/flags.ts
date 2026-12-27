@@ -2,6 +2,7 @@ import { iso } from "../time";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { oneOf, onlyKeys, reqStr } from "../validate";
+import { nextAsk } from "./branch-repairs";
 import { badState, clearFlag, FLAG_KINDS, forbidden, jobHead, oneJob, setFlag } from "./jobs/shared";
 
 /** Contract v3.6: flags on v3 jobs. Lane rules come from jobHead; a flag write is not job activity (v3.7). */
@@ -43,9 +44,12 @@ export async function clear(c: Ctx): Promise<Response> {
   const kind = oneOf(k, "kind", FLAG_KINDS);
   await v3Job(c, id);
   const guarded = kind === "helpmee" && !!c.caller.deviceId;
-  const [upd] = await c.env.DB.batch(clearFlag(c.env.DB, id, kind, { at: iso(c.now), actor: c.caller.actor, type: "flag.cleared" }, guarded ? STALE : "1"));
+  const db = c.env.DB;
+  const m = { at: iso(c.now), actor: c.caller.actor, type: "flag.cleared" };
+  const over = kind === "helpmee" ? await db.prepare("SELECT reason FROM job_flags WHERE job_id = ? AND kind = 'helpmee' AND cleared_at IS NULL").bind(id).first<string>("reason") : null;
+  const [upd] = await db.batch([...clearFlag(db, id, kind, m, guarded ? STALE : "1"), ...(over === null ? [] : await nextAsk(db, id, m, over))]);
   if (guarded && upd.meta.changes === 0) throw forbidden("only a person clears helpmee unless a later job state change made it stale");
-  return json(await oneJob(c.env.DB, id));
+  return json(await oneJob(db, id));
 }
 
 export const flagRoutes: Route[] = [

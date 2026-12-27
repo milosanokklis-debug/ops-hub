@@ -706,6 +706,18 @@
       "runs_per_day": 40,
       "max_rows_read": 6,
       "note": "v3.110: the device asks for the sealed text every 3 s while its request is open, as the sign-in does (about 40 reads each, 300 at most). The same unique-key reads plus the device's auth reads."
+    },
+    {
+      "name": "GET /v1/jobs/job-100/branch-repairs",
+      "runs_per_day": 200,
+      "max_rows_read": 10,
+      "note": "v3.110: the job page reads the job's branch repairs on load, at most 20 of them through branch_repairs_job (normally none or one), each with its command by primary key."
+    },
+    {
+      "name": "GET /v1/branch-repairs/seed-repair-0",
+      "runs_per_day": 40,
+      "max_rows_read": 6,
+      "note": "v3.110: the planner polls one running branch repair every 3 s only while it runs and the tab is visible (seconds to a minute, a few a month). The repair and its command by primary key."
     }
   ]
 }

@@ -3,6 +3,7 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, isoTime, LANES, oneOf, onlyKeys } from "../validate";
 import { assertAuditorMayRun } from "./auditors";
+import { claimedRepair } from "./branch-repairs";
 
 /** A command running longer than this is done with result null, so a dead device never blocks a new update. */
 export const COMMAND_TIMEOUT_MS = 6 * 3600_000;
@@ -178,7 +179,8 @@ export const commandRoutes: Route[] = [
          RETURNING *, CASE kind WHEN 'mcp_login' THEN (SELECT connection FROM claude_logins WHERE command_id = commands.id)
            WHEN 'credential' THEN (SELECT name FROM sealed_credentials WHERE command_id = commands.id) END AS connection`,
       ).bind(new Date(c.now).toISOString(), c.caller.deviceId).first<CommandRow & { connection: string | null }>();
-      return row ? json(toCommand(row)) : new Response(null, { status: 204 });
+      if (!row) return new Response(null, { status: 204 });
+      return json({ ...toCommand(row), ...(row.kind === "branch_repair" ? { branch_repair: await claimedRepair(c.env.DB, row.id) } : {}) });
     },
   },
   {

@@ -4,6 +4,7 @@ import { HttpError, json, notFound } from "../http";
 import { enqueue } from "../notify";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, LANES, oneOf, onlyKeys, str } from "../validate";
+import { nextAsk } from "./branch-repairs";
 import { sweepCommands } from "./commands";
 import { asConsole } from "./console-jobs";
 import { clearFlag } from "./jobs/shared";
@@ -97,7 +98,8 @@ async function clearAsks(db: D1Database, lane: string, names: string[], at: stri
     `SELECT f.job_id, f.reason FROM job_flags f INDEXED BY job_flags_active CROSS JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?1 AND (?3 IS NULL OR f.set_by = ?3)
        AND EXISTS (SELECT 1 FROM json_each(?2) n WHERE substr(f.reason, 1, length(n.value) + 12) = 'connection ' || n.value || ':')`,
   ).bind(lane, JSON.stringify(names), setBy).all<{ job_id: string; reason: string }>();
-  if (results.length) await db.batch(results.flatMap((f) => clearFlag(db, f.job_id, "helpmee", { at, actor: "hub", type: "flag.cleared" }, "reason = ?", [f.reason])));
+  const m = { at, actor: "hub", type: "flag.cleared" };
+  for (const f of results) await db.batch([...clearFlag(db, f.job_id, "helpmee", m, "reason = ?", [f.reason]), ...(await nextAsk(db, f.job_id, m, f.reason))]);
 }
 
 export const connectionRoutes: Route[] = [
