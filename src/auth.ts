@@ -29,6 +29,8 @@ export interface Caller {
   projectId?: string | null;
   /** v3.92: a person proven to be the owner: an OWNER_EMAILS email in a verified token. Never the owner-site fallback. */
   ownerVerified?: boolean;
+  /** v3.108: the owner's own site (OWNER_SITE_CLIENT_IDS), with or without a forwarded owner token. */
+  ownerSite?: boolean;
   /** v3.92: the Concierge acting in one lane inside a live turn (set with `console`): what its concierge.action event names. */
   concierge?: { command: string; turnId: string; owner: string };
 }
@@ -95,12 +97,17 @@ export async function authenticatePerson(request: Request, env: Env): Promise<Ca
   }
   if (typeof payload.common_name === "string" && payload.common_name) {
     const owner = await forwardedOwner(request, env, team, payload.common_name);
-    return { kind: "person", actor: owner ? `person:${owner.email}` : `service:${payload.common_name}`, lane: null, ownerVerified: !!owner?.verified };
+    return { kind: "person", actor: owner ? `person:${owner.email}` : `service:${payload.common_name}`, lane: null, ownerVerified: !!owner?.verified, ownerSite: ownerSite(env, payload.common_name) };
   }
   throw badProof("Access token has neither email nor common_name");
 }
 
 const csv = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+const ownerSite = (env: Env, clientId: string) => csv(env.OWNER_SITE_CLIENT_IDS).includes(clientId);
+
+/** The owner in person or through the owner's site; any other service token is a person too, but not the owner. */
+export const isOwner = (caller: Caller) => !!(caller.ownerVerified || caller.ownerSite);
 
 const ownerEmails = (env: Env) => csv(env.OWNER_EMAILS).map((e) => e.toLowerCase());
 
@@ -108,7 +115,7 @@ async function forwardedOwner(request: Request, env: Env, team: string, clientId
   const token = request.headers.get("X-Owner-Access-Jwt");
   if (token === null) return null;
   const emails = ownerEmails(env);
-  const site = csv(env.OWNER_SITE_CLIENT_IDS).includes(clientId);
+  const site = ownerSite(env, clientId);
   const skip = (why: string) => {
     if (!site) {
       console.warn(`X-Owner-Access-Jwt ignored for service:${clientId}: ${why}`);
