@@ -60,7 +60,7 @@ describe("438a609b the owner ends a merged job with items not met", () => {
     await prove(d, id, "2");
     const r = await byConsole(d, id, body({ items: ["done:2", "3"] }));
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ state: "done", note: `done; not met: done:2, 3: ${REASON}`, not_met: { items: ["done:2", "3"], follow_up: null, by: "console:work" } });
+    expect(await r.json()).toMatchObject({ state: "done", note: `done; not met: 3, done:2: ${REASON}`, not_met: { items: ["3", "done:2"], follow_up: null, by: "console:work" } });
   });
 
   it("438a609b a dropped PR beside a merged one, and a job nobody holds, can be ended", async () => {
