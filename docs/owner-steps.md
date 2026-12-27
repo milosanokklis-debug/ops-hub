@@ -1,5 +1,6 @@
 > **Deploys run by themselves on the owner's device.** With `hub_deploy` on, the `opsctl update` pass after a merge backs
-> up D1, applies the migrations and deploys. The manual steps below are for a device without it, or after a failed pass.
+> up D1, applies the migrations and deploys. The manual deploy steps below are for a device without it, or after a failed
+> pass. The steps for secrets, dashboards and the backup timer still need the owner.
 > The sections below are the history of past releases, newest first.
 
 # Owner steps for lane isolation (contract v3.13)
