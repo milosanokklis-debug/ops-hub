@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accessToken, call, countRows, deviceCall, makeDevice, personCall, personReq, type TestDevice } from "./helpers";
 import { newProject, sec, type Project } from "./project-helpers";
 
@@ -116,5 +116,77 @@ describe("who the owner is (v3.108)", () => {
     req.headers.set("X-Owner-Access-Jwt", "unverifiable");
     expect((await call(req)).status).toBe(200);
     expect((await get(p.id)).limits!.version).toBe(2);
+  });
+});
+
+describe("starting the project approves the draft (v3.108)", () => {
+  const drafted = async () => {
+    const p = await managed();
+    await plan(p.id);
+    await devicePatch(p.id, { limits: DRAFT });
+    return p;
+  };
+  const deviceStart = (id: string) => deviceCall(work, "POST", `/projects/${id}/state`, { state: "active" });
+  /** Another writer gets in between the request's read and its write. */
+  const startWhile = async (id: string, sql: string) => {
+    const batch = env.DB.batch.bind(env.DB);
+    const spy = vi.spyOn(env.DB, "batch").mockImplementationOnce(async (stmts) => {
+      await env.DB.prepare(sql).bind(id).run();
+      return batch(stmts);
+    });
+    try {
+      return await refusal(await setState(id));
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("the owner's start makes the draft version 1 and clears it", async () => {
+    const p = await drafted();
+    const r = await read(await setState(p.id));
+    expect(r).toMatchObject({ state: "active", limits: { version: 1, ...DRAFT }, limits_draft: null });
+    expect(r.changes.map((c) => c.text)).toContain("state planning -> active");
+    expect(r.changes.filter((c) => c.text.startsWith("limits version 1 set"))).toHaveLength(1);
+  });
+
+  it("a device or another service token does not start a project with a draft", async () => {
+    const p = await drafted();
+    for (const r of [await deviceStart(p.id), await setState(p.id, "active", await service("other.access"))]) {
+      const no = await refusal(r);
+      expect(no).toMatchObject({ status: 403, error: "forbidden" });
+      expect(no.detail).toContain("limits");
+    }
+    expect(await get(p.id)).toMatchObject({ state: "planning", limits: null, limits_draft: DRAFT });
+  });
+
+  it("a draft that changed or appeared after the read is 409, never approved unseen", async () => {
+    const p = await drafted();
+    const changed = await startWhile(p.id, `UPDATE projects SET limits_draft = '{"rules":{"money":"allow"},"notes":[]}' WHERE id = ?`);
+    expect(changed).toMatchObject({ status: 409, error: "bad_state" });
+    expect(changed.detail).toContain("limits draft");
+    expect(await get(p.id)).toMatchObject({ state: "planning", limits: null, limits_draft: { rules: { money: "allow" } } });
+    const q = await managed();
+    await plan(q.id);
+    expect((await startWhile(q.id, `UPDATE projects SET limits_draft = '{"rules":{},"notes":["n"]}' WHERE id = ?`)).status).toBe(409);
+    expect((await get(q.id)).state).toBe("planning");
+  });
+
+  it("without a draft a device starts it; pause and resume leave the limits alone", async () => {
+    const p = await managed();
+    await plan(p.id);
+    expect((await deviceStart(p.id)).status).toBe(200);
+    expect(await get(p.id)).toMatchObject({ state: "active", limits: null });
+    const q = await drafted();
+    await setState(q.id);
+    await setState(q.id, "paused");
+    expect((await deviceStart(q.id)).status).toBe(200);
+    expect((await get(q.id)).limits!.version).toBe(1);
+  });
+
+  it("a project made classic again starts for a device and approves nothing", async () => {
+    const p = await drafted();
+    await patch(p.id, { mode: "classic" });
+    expect((await deviceStart(p.id)).status).toBe(200);
+    expect((await get(p.id)).limits).toBeNull();
   });
 });
