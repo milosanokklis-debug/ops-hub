@@ -1,5 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import contract from "../docs/contract.md?raw";
+import { LIMIT_DEFAULTS } from "../src/limits";
 import { accessToken, call, countRows, deviceCall, makeDevice, personCall, personReq, type TestDevice } from "./helpers";
 import { newProject, sec, type Project } from "./project-helpers";
 
@@ -188,5 +190,17 @@ describe("starting the project approves the draft (v3.108)", () => {
     await patch(p.id, { mode: "classic" });
     expect((await deviceStart(p.id)).status).toBe(200);
     expect((await get(p.id)).limits).toBeNull();
+  });
+});
+
+describe("the contract (v3.108)", () => {
+  it("documents both fields and every key with its default", () => {
+    const section = contract.split("\n## ").find((s) => s.startsWith("Contract v3.108:"))!;
+    expect(section).toContain("`limits_draft`");
+    expect(section).toContain("`limits`");
+    for (const [value, row] of [["ask", section.match(/^\| `ask` \|.*$/m)![0]], ["allow", section.match(/^\| `allow` \|.*$/m)![0]]]) {
+      const keys = Object.entries(LIMIT_DEFAULTS).filter(([, v]) => v === value).map(([k]) => k);
+      expect([...row.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]).slice(1)).toEqual(keys);
+    }
   });
 });
