@@ -112,7 +112,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
 | POST /claude-logins takes `connection`; command kind `mcp_login`; a claimed command carries `connection`; POST /connections may clear a helpmee | The owner signs a lane in to an MCP server from the site, and the job that waits for it goes on. A Claude sign-in is unchanged; its shape gains `connection` (null). Migration 0073; client 0.57.0; an older opsctl ignores the command, so it times out; see v3.107 | v3.107 |
 | PATCH /projects/:id takes `limits`; project reads carry `limits` and `limits_draft`; POST /projects/:id/state approves a draft | What a managed project's manager may do without asking. The planner drafts it; only the owner sets or approves it, so with a draft only the owner starts the project (else 403). Classic projects are unchanged. Migration 0074; client 0.58.0; an older hub answers 422 to `limits` and lacks both fields; see v3.108 | v3.108 |
-| POST /boards/:id/log, POST /boards/:id/messages, GET /boards/messages, POST /boards/messages/:seq/read | New: a standing board's log and the owner's messages to a board's manager. GET /boards/:id adds `log`; GET /boards fills `pm` for standing boards. Migration 0075, client 0.59.0 | v3.109 |
+| POST /boards/:id/log, POST /boards/:id/messages, GET /boards/messages, POST /boards/messages/:seq/read | New: a standing board's log and the owner's messages to a board's manager. GET /boards/:id adds `log`; GET /boards fills `pm` for standing boards. POST /jobs/:id/flags takes the manager's HELPMEE on a done standing-board job. Migration 0075, client 0.59.0 | v3.109 |
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -668,7 +668,8 @@ Claude usage limit, v3.28). A job has at most one active
 - A person sets and clears every kind. A device of the job's lane sets every kind and clears stalled, question and
   devops; clearing helpmee is 403 for a device (only the owner clears a HELPMEE), unless the flag is stale (v3.85).
 - Setting writes an event `flag.set`, clearing writes `flag.cleared` (subject: the flag id; data: job_id, kind).
-- Setting a flag on a `done` job is 409 `job_done` (v3.98): nobody acts on it. Clearing one still works, and so does `helpmee` on a project's plan job, which is done once the project starts.
+- Setting a flag on a `done` job is 409 `job_done` (v3.98): nobody acts on it. Clearing one still works, and so does `helpmee` on a project's plan job, which is done once the project starts, and
+  (v3.109) a `helpmee` whose reason starts `PM: ` or `PM limit: ` on a job without a project: the call of a standing board's manager.
 - An unknown kind is 422; a job of another lane is 403; an unknown job is 404.
 - `GET /jobs?flag=<kind>` lists only jobs with that flag active; `GET /jobs?state=<state>` filters by state. Both
   may be combined.
@@ -3115,6 +3116,8 @@ event and checks every action against the project's limits (v3.108) first; the h
   create and start a managed project itself; without either, the self-approve setting counts. A device moves no AUTO job
   that still waits for approval into a managed project that was started or has limits, as it already could not into an
   AUTO project (v3.104).
+- **POST /jobs/:id/flags** takes the manager's `helpmee` (reason `PM: ...` or `PM limit: ...`) on a done job without a
+  project: all jobs of a standing board may be done when the owner writes to it. Any other flag there stays 409 `job_done`.
 - **The minute loop** approves no job of a managed project whose `approve` limit is `ask`: it waits for the owner.
 - **POST /jobs** with an `idempotency_key` that starts `pm:` counts toward at most 3 per standing board in 24 hours; the
   next is 429 `manager_limit` and creates nothing. A replay returns its job. It counts the board the new job lands on
