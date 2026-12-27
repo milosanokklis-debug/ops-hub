@@ -43,3 +43,14 @@ it("v3.103 a project and a job of an older hub lack the new fields", async () =>
   const j: Job = await me.getJob("j1");
   expect([p.title, p.mode, p.goal, j.title, j.priority, j.board_id]).toEqual(["T", undefined, undefined, "T", undefined, undefined]);
 });
+
+it("v3.108 sends a limits list and reads the limits and the draft", async () => {
+  const limits = { rules: { new_job: "ask" as const }, notes: ["Ask before a new vendor"] };
+  const h = hub({ id: "p1", limits: null, limits_draft: limits }, { id: "p1", limits: { version: 1, ...limits }, limits_draft: null });
+  const { privateKey } = await generateDeviceKeys();
+  const drafted: Project = await deviceClient({ baseUrl: BASE, deviceId: "d1", privateKey, fetch: h.fetch }).patchProject("p1", { limits });
+  expect([drafted.limits, drafted.limits_draft?.rules.new_job]).toEqual([null, "ask"]);
+  const set: Project = await personClient({ baseUrl: BASE, fetch: h.fetch }).patchProject("p1", { limits: { notes: ["n"] } });
+  expect(set.limits?.version).toBe(1);
+  expect(h.seen).toEqual([["PATCH /d/v1/projects/p1", { limits }], ["PATCH /v1/projects/p1", { limits: { notes: ["n"] } }]]);
+});

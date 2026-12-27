@@ -150,7 +150,7 @@ function taskCalls(send: Send) {
     /** Summaries with section counts by state, newest update first. */
     listProjects: (q?: { lane?: Lane; state?: ProjectState }) => send<ProjectSummary[]>("GET", withQuery("/projects", q)),
     getProject: (id: string) => send<Project>("GET", `/projects/${seg(id)}`),
-    /** v3.103: sets the goal or the mode. */
+    /** v3.103: sets the goal or the mode; v3.108: the limits. */
     patchProject: (id: string, p: ProjectPatch) => send<Project>("PATCH", `/projects/${seg(id)}`, p),
     putProjectDoc: (id: string, d: ProjectDocInput) => send<Project>("PUT", `/projects/${seg(id)}/doc`, d),
     /** Replaces the plan; a started section stays, with only its title and summary changeable. */

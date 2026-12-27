@@ -520,8 +520,12 @@ export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "
 export type ProjectKind = "coding" | "workspace";
 /** v3.103: a managed project starts only with a goal; a classic one works as before. */
 export type ProjectMode = "classic" | "managed";
-/** v3.103: at least one. A device sets only `goal`, while the project is planning; a person sets `mode` while planning and `goal` at any time. */
-export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode }
+/** v3.108: the actions a managed project's manager takes; a key missing from a list has its default. */
+export type LimitKey = "money" | "delete_data" | "secrets" | "publish" | "goal" | "other_lane" | "answer" | "approve" | "priority" | "retry" | "restart" | "new_job" | "sections" | "doc" | "search_limit" | "clear_flag";
+/** v3.108: `ask` makes the action wait for the owner; `notes` are rules code cannot check. */
+export interface ProjectLimitsList { rules: Partial<Record<LimitKey, "allow" | "ask">>; notes: string[] }
+/** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time. `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
+export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode; limits?: Partial<ProjectLimitsList> }
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
 export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103, default classic; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
@@ -552,6 +556,10 @@ export interface Project {
   mode?: ProjectMode;
   /** v3.103: absent from an older hub. */
   goal?: string | null;
+  /** v3.108: the list the owner approved, null when only the defaults apply. Absent from an older hub. */
+  limits?: (ProjectLimitsList & { version: number }) | null;
+  /** v3.108: the planner's proposal; the owner's start approves it. Absent from an older hub. */
+  limits_draft?: ProjectLimitsList | null;
   sections: ProjectSection[];
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;

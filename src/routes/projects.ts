@@ -1,6 +1,7 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
-import type { Lane } from "../auth";
+import { isOwner, type Lane } from "../auth";
 import { priorityBody } from "../boards";
+import { limitsBody, nextLimits, type Limits, type LimitsList } from "../limits";
 import { loadSettings } from "../settings";
 import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
 import { assertHubRepos } from "../hub-repos";
@@ -16,7 +17,7 @@ import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
-const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at, mode, goal";
+const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at, mode, goal, limits, limits_draft";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 /** v3.76: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
 const KINDS = ["coding", "workspace"] as const;
@@ -33,7 +34,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: (typeof PROJECT_MODES)[number]; goal: string | null }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: (typeof PROJECT_MODES)[number]; goal: string | null; limits: string | null; limits_draft: string | null }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -69,6 +70,7 @@ async function full(db: D1Database, p: ProjectRow) {
   };
   return {
     ...p, repos: JSON.parse(p.repos) as string[],
+    limits: parsedOrNull(p.limits) as Limits | null, limits_draft: parsedOrNull(p.limits_draft) as LimitsList | null,
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
     // v3.32: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
     estimate: parsedOrNull(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
@@ -303,17 +305,35 @@ function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] 
   ];
 }
 
-/** POST /projects/:id/state: going active needs a section, and a goal when managed; a device may only start, pause and resume. */
+/**
+ * POST /projects/:id/state: going active needs a section, and a goal when managed; a device may only start, pause and
+ * resume. v3.108: a managed project going active approves its limits draft, so with a draft only the owner does that.
+ */
 async function setState(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["state"]);
   const state = oneOf(b.state, "state", PROJECT_STATES);
   const p = await head(c, c.params[0]);
   if (c.caller.kind !== "person" && !DEVICE_MOVES.includes(`${p.state}>${state}`)) throw forbidden(`a device may not move a project from ${p.state} to ${state}`);
-  const ok = await write(c, p.id, "state = ?", [state], "state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id) AND (mode = 'classic' OR goal IS NOT NULL))",
-    [p.state, state], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` }, (token) => (p.state === "planning" && state === "active" ? closePlanJob(c, p.id, token) : []));
-  if (!ok && state === "active" && p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
-  if (!ok) throw badState(state === "active" ? "a project goes active only with at least one section" : `the project is no longer ${p.state}`);
+  const goesActive = state === "active";
+  const draft = goesActive && p.mode === "managed" ? p.limits_draft : null;
+  if (draft && !isOwner(c.caller)) throw forbidden("this start approves the project's limits, which only the owner does");
+  const approved = draft === null ? null : nextLimits(p.limits, JSON.parse(draft) as LimitsList);
+  const seen = goesActive ? " AND mode = ? AND limits IS ? AND limits_draft IS ?" : "";
+  const ok = await write(c, p.id, `state = ?${approved ? ", limits = ?, limits_draft = NULL" : ""}`, [state, ...(approved ? [JSON.stringify(approved)] : [])],
+    `state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id) AND (mode = 'classic' OR goal IS NOT NULL))${seen}`,
+    [p.state, state, ...(goesActive ? [p.mode, p.limits, p.limits_draft] : [])], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` },
+    (token) => [
+      ...(approved ? [logChange(c.env.DB, "projects", token, { kind: "scope", text: `limits version ${approved.version} set: ${draft}` }, c.caller.actor, iso(c.now))] : []),
+      ...(goesActive && p.state === "planning" ? closePlanJob(c, p.id, token) : []),
+    ]);
+  if (!ok) {
+    const now = await head(c, p.id);
+    if (!goesActive || now.state !== p.state) throw badState(`the project is no longer ${p.state}`);
+    if (now.limits_draft !== p.limits_draft || now.limits !== p.limits || now.mode !== p.mode) throw badState("the limits draft, the limits or the mode changed; read the project again before starting it");
+    if (p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
+    throw badState("a project goes active only with at least one section");
+  }
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
@@ -337,32 +357,42 @@ function labelBody(v: unknown): string | null {
 }
 
 /**
- * PATCH /projects/:id: the label (v3.87, the owner's own tag beside the state), goal and mode (v3.103). A person sets
- * all of them, the mode only while planning; a device sets only the goal, and only while planning.
+ * PATCH /projects/:id: the label (v3.87, the owner's own tag beside the state), goal and mode (v3.103), limits (v3.108).
+ * A person sets label, goal and mode, the mode only while planning. A device sets only the goal and the limits draft,
+ * and only while planning. The limits themselves are the owner's alone.
  */
 async function patchProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["label", "goal", "mode"]);
-  if (Object.keys(b).length === 0) throw badBody("give label, goal or mode");
+  onlyKeys(b, ["label", "goal", "mode", "limits"]);
+  if (Object.keys(b).length === 0) throw badBody("give label, goal, mode or limits");
   const label = b.label === undefined ? undefined : labelBody(b.label);
   const goal = b.goal === undefined ? undefined : goalBody(b.goal);
   const mode = b.mode === undefined ? undefined : oneOf(b.mode, "mode", PROJECT_MODES);
+  const limits = b.limits === undefined ? undefined : limitsBody(b.limits);
   const person = c.caller.kind === "person";
   if (!person && label !== undefined) throw forbidden("only a person labels a project");
   if (!person && mode !== undefined) throw forbidden("only a person changes a project's mode");
+  if (person && limits && !isOwner(c.caller)) throw forbidden("only the owner sets a project's limits");
   const p = await head(c, c.params[0]);
-  if (!person && p.state !== "planning") throw forbidden("a device sets the goal only while the project is planning");
+  if (!person && p.state !== "planning") throw forbidden("a device sets the goal and the limits draft only while the project is planning");
   if (mode === "managed" && p.kind === "workspace") throw badBody(WORKSPACE_CLASSIC);
+  if (limits && (mode ?? p.mode) !== "managed") throw badState("only a managed project has limits");
 
-  const sets: { col: string; value: string | null; log: Change }[] = [];
+  const sets: { col: string; value: string | null; log?: Change }[] = [];
   if (label !== undefined) sets.push({ col: "label", value: label, log: { kind: "note", text: `label ${p.label ?? "none"} -> ${label ?? "none"}` } });
   if (goal !== undefined) sets.push({ col: "goal", value: goal, log: { kind: "scope", text: `goal set: ${goal}` } });
   if (mode !== undefined) sets.push({ col: "mode", value: mode, log: { kind: "scope", text: `mode ${p.mode} -> ${mode}` } });
-  const [first, ...rest] = sets;
-  const guard = person && mode === undefined ? "1" : "state = 'planning'";
-  const ok = await write(c, p.id, sets.map((s) => `${s.col} = ?`).join(", "), sets.map((s) => s.value), guard, [], "project.change", first.log,
-    (token) => rest.map((s) => logChange(c.env.DB, "projects", token, s.log, c.caller.actor, iso(c.now))));
-  if (!ok) throw badState("the mode changes only while the project is planning, and so does a goal set by a device");
+  if (limits && person) {
+    const next = nextLimits(p.limits, limits);
+    sets.push({ col: "limits", value: JSON.stringify(next), log: { kind: "scope", text: `limits version ${next.version} set: ${JSON.stringify(limits)}` } }, { col: "limits_draft", value: null });
+  } else if (limits) {
+    sets.push({ col: "limits_draft", value: JSON.stringify(limits), log: { kind: "scope", text: `limits draft set: ${JSON.stringify(limits)}` } });
+  }
+  const [first, ...rest] = sets.flatMap((s) => s.log ?? []);
+  const guards = [person && mode === undefined ? "1" : "state = 'planning'", ...(limits ? ["mode = ? AND limits IS ?"] : [])];
+  const ok = await write(c, p.id, sets.map((s) => `${s.col} = ?`).join(", "), sets.map((s) => s.value), guards.join(" AND "), limits ? [p.mode, p.limits] : [], "project.change", first,
+    (token) => rest.map((log) => logChange(c.env.DB, "projects", token, log, c.caller.actor, iso(c.now))));
+  if (!ok) throw badState(limits ? "the project changed; read it again" : "the mode changes only while the project is planning, and so does a goal set by a device");
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
