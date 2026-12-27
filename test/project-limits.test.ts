@@ -161,6 +161,15 @@ describe("starting the project approves the draft (v3.108)", () => {
     expect(await get(p.id)).toMatchObject({ state: "planning", limits: null, limits_draft: DRAFT });
   });
 
+  it("a draft still waits for the owner when the project was paused before its first start", async () => {
+    const p = await drafted();
+    await setState(p.id, "paused", await service("other.access"));
+    expect((await deviceStart(p.id)).status).toBe(403);
+    expect((await setState(p.id, "active", await service("other.access"))).status).toBe(403);
+    expect(await get(p.id)).toMatchObject({ state: "paused", limits: null, limits_draft: DRAFT });
+    expect(await read(await setState(p.id))).toMatchObject({ state: "active", limits: { version: 1, ...DRAFT }, limits_draft: null });
+  });
+
   it("a draft that changed or appeared after the read is 409, never approved unseen", async () => {
     const p = await drafted();
     const changed = await startWhile(p.id, `UPDATE projects SET limits_draft = '{"rules":{"money":"allow"},"notes":[]}' WHERE id = ?`);
