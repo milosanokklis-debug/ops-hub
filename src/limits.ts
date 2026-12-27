@@ -6,6 +6,8 @@ export const LIMIT_DEFAULTS = {
   money: "ask", delete_data: "ask", secrets: "ask", publish: "ask", goal: "ask", other_lane: "ask",
   answer: "allow", approve: "allow", priority: "allow", retry: "allow", restart: "allow", new_job: "allow", sections: "allow", doc: "allow", search_limit: "allow", clear_flag: "allow",
 } as const;
+/** SQL on `projects`: jobs are approved without the owner; false only for a managed project whose list says ask. */
+export const APPROVES_ITSELF = "NOT (mode = 'managed' AND json_extract(limits, '$.rules.approve') IS 'ask')";
 const MAX_NOTES = 10;
 const MAX_NOTE = 200;
 

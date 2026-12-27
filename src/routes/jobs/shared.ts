@@ -297,21 +297,22 @@ export function moveJob(db: D1Database, id: string, from: string | string[], set
   ];
 }
 
+/** An audited change: its progress text, and the condition on `jobs` (SQL starting with " AND ", binds `gb`) that still has to hold when it is written. */
+export interface Audited { text: string; guard: string; gb: unknown[] }
+
 /**
  * Runs one guarded state change on job `id`: `set` applies only while the job is in `from` (one state or a list);
  * 409 bad_state otherwise. `extra` statements run in the same batch and act only when the job row carries the token.
  */
-export async function transition(c: Ctx, id: string, from: string | string[], set: string, binds: unknown[], type: string, audit?: string, extra?: (token: string) => D1PreparedStatement[]): Promise<Response> {
+export async function transition(c: Ctx, id: string, from: string | string[], set: string, binds: unknown[], type: string, audit?: Audited, extra?: (token: string) => D1PreparedStatement[]): Promise<Response> {
   const cur = await jobHead(c, id);
   const froms = [from].flat();
   if (cur.flow !== "v3" || !froms.includes(cur.state)) throw badState(`the job is ${cur.state}, not ${froms.join(" or ")}`);
   const db = c.env.DB;
   const token = newToken();
-  // An audited (device self-approval) change also needs the job to still be the caller's own job of its lane.
-  const own = audit && c.caller.deviceId ? " AND lane = ? AND created_by = ?" : "";
   const [upd] = await db.batch([
-    ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), own, own ? [c.caller.lane, c.caller.actor] : []),
-    ...(audit ? [auditRow(db, c, audit, "jobs", token)] : []),
+    ...moveJob(db, id, from, set, binds, meta(c, type), token, activity(c), audit?.guard, audit?.gb),
+    ...(audit ? [auditRow(db, c, audit.text, "jobs", token)] : []),
     ...(extra?.(token) ?? []),
     ...conciergeLog(db, c, "jobs", token),
   ]);

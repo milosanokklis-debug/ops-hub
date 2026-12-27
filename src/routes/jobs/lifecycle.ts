@@ -1,31 +1,41 @@
 import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
+import { APPROVES_ITSELF } from "../../limits";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, type Audited, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
   return transition(c, c.params[0], "draft", "state = 'qualifying'", [], "job.submitted");
 };
 
+/** v3.109, SQL on `jobs`: an AUTO section or change job of an active managed project; `also` is a condition on that project. */
+const inManagedProject = (also: string) => `drive = 'auto' AND project_role IN ('section', 'change') AND project_id IN (SELECT id FROM projects WHERE mode = 'managed' AND state = 'active' AND ${also})`;
+
 /**
  * v3.11: a device may approve or reject only with its lane's self-approve switch on (v3.13: device_self_approve for
  * personal, device_self_approve_work for work), and only a job of its lane it created itself; 403 otherwise.
- * Returns the audit text for a device, undefined for a person.
+ * v3.109: whether it approves an AUTO job of an active managed project is that project's approve limit alone.
+ * Undefined for a person.
  */
-export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<string | undefined> {
+export async function selfDecision(c: Ctx, id: string, verb: "approved" | "rejected", note: string | null): Promise<Audited | undefined> {
   if (c.caller.kind !== "device") return undefined;
   await jobHead(c, id);
+  const audited = (how: string, guard = "", gb: unknown[] = []): Audited => ({ text: `${verb} by ${c.caller.actor}${how}${note ? `: ${note}` : ""}`, guard, gb });
   // v3.16: the lane console decides any job of its lane (jobHead checked the lane); no Setting is involved.
-  if (c.caller.console) return `${verb} by ${c.caller.actor}${note ? `: ${note}` : ""}`;
-  const job = await c.env.DB.prepare("SELECT lane, created_by FROM jobs WHERE id = ?").bind(id).first<{ lane: string; created_by: string | null }>();
+  if (c.caller.console) return audited("");
+  const job = (await c.env.DB.prepare(`SELECT created_by, ${inManagedProject("1")} AS managed, ${inManagedProject(APPROVES_ITSELF)} AS allowed FROM jobs WHERE id = ?`)
+    .bind(id).first<{ created_by: string | null; managed: number; allowed: number }>())!;
+  if (verb === "approved" && job.managed) {
+    if (!job.allowed) throw forbidden("the project's limits leave approvals to the owner");
+    return audited(" (managed project)", ` AND ${inManagedProject(APPROVES_ITSELF)}`);
+  }
   const lane = c.caller.lane;
   const perm = lane ? lanePermission(await loadSettings(c.env.DB), lane, "self_approve") : null;
-  const allowed = !!c.caller.deviceId && !!perm?.on && job?.lane === lane && job.created_by === c.caller.actor;
-  if (!allowed || !perm) throw forbidden("a device approves or rejects only its own jobs of its lane, with that lane's self-approve setting on");
-  return `${verb} by ${c.caller.actor} (setting ${perm.key})${note ? `: ${note}` : ""}`;
+  if (!c.caller.deviceId || !perm?.on || job.created_by !== c.caller.actor) throw forbidden("a device approves or rejects only its own jobs of its lane, with that lane's self-approve setting on");
+  return audited(` (setting ${perm.key})`, " AND lane = ? AND created_by = ?", [lane, c.caller.actor]);
 }
 
 const APPROVE_STATES = ["qualifying", "needs_answers", "awaiting_approval"];
