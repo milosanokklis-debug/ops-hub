@@ -7,7 +7,7 @@ import { eventFor, newToken } from "../../events";
 import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { amount, badBody, bool, oneOf, onlyKeys, PR_URL, reqStr, str } from "../../validate";
-import { activity, auditRow, badState, forbidden, jobHead, JOB_DATA, meta, oneJob, ownerTurnOnly } from "./shared";
+import { activity, auditRow, badState, forbidden, isDevice, jobHead, JOB_DATA, meta, oneJob, ownerTurnOnly } from "./shared";
 
 export const INFRA_NUMBERS = ["cost_usd_month", "grafana_queries_day", "grafana_active_series", "grafana_logs_gb_month", "grafana_traces_gb_month", "storage_mb_month", "latency_ms_p95"] as const;
 const BASIS_KEYS = ["cost", "grafana", "storage", "latency"] as const;
@@ -126,7 +126,7 @@ export async function putInfraReview(c: Ctx): Promise<Response> {
  * opsctl checks the free plan whatever this says.
  */
 export async function approveInfra(c: Ctx): Promise<Response> {
-  if (c.caller.kind === "device" && !c.caller.console) throw forbidden("only the owner approves a job's infra cost");
+  if (isDevice(c)) throw forbidden("only the owner approves a job's infra cost");
   ownerTurnOnly(c, "approves a job's infra cost");
   const b = jsonBody(c);
   onlyKeys(b, ["note"]);

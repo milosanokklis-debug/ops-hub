@@ -3,7 +3,7 @@ import { HttpError, json } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -224,7 +224,7 @@ const AFTER_MERGE_STATES = ["approved", "building", "review"];
 
 /** v3.101: the owner (a person, or the console in an owner turn) replaces the list of steps and Done-when items proven only after the merge. */
 export async function setAfterMerge(c: Ctx): Promise<Response> {
-  if (c.caller.kind === "device" && !c.caller.console) throw forbidden("only the owner, or the console in an owner turn, marks after-merge items");
+  if (isDevice(c)) throw forbidden("only the owner, or the console in an owner turn, marks after-merge items");
   ownerTurnOnly(c, "marks after-merge items");
   const b = jsonBody(c);
   onlyKeys(b, ["items", "reason"]);
@@ -247,5 +247,54 @@ export async function setAfterMerge(c: Ctx): Promise<Response> {
     auditRow(db, c, `after-merge items set to ${items.join(", ") || "none"} by ${m.actor}: ${reason}`, "jobs", token),
   ]);
   if (upd.results.length === 0) throw badState(`only an ${AFTER_MERGE_STATES.join(", ")} job that merges a PR takes after-merge items`);
+  return json(await oneJob(db, id));
+}
+
+/** SQL on `jobs`: the open after-merge items, sorted, as a JSON list. */
+const OPEN_ITEMS = `(SELECT json_group_array(value ORDER BY value) FROM json_each(${AFTER_MERGE_OPEN}))`;
+
+/**
+ * v3.106: the owner (a person, or the console in an owner turn) ends a merged job whose open after-merge items will not
+ * be met. They are kept in `not_met` and get no proof, so nothing reads them as proven.
+ */
+export async function closeUnmet(c: Ctx): Promise<Response> {
+  if (isDevice(c)) throw forbidden("only the owner, or the console in an owner turn, ends a job with items not met");
+  ownerTurnOnly(c, "ends a job with items not met");
+  const b = jsonBody(c);
+  onlyKeys(b, ["items", "reason", "follow_up"]);
+  const items = afterMergeKeys(b.items, "items").sort();
+  if (!items.length) throw badBody("items must name at least one after-merge item");
+  const reason = reqStr(b.reason, "reason", 2000);
+  const followUp = b.follow_up === undefined ? null : reqStr(b.follow_up, "follow_up", 200);
+  const id = c.params[0];
+  await jobHead(c, id);
+  const db = c.env.DB;
+  if (followUp === id || (followUp && !(await db.prepare("SELECT 1 FROM jobs WHERE id = ?").bind(followUp).first()))) {
+    throw badBody("follow_up must be the id of another job");
+  }
+  const token = newToken();
+  const m = meta(c, "job.done");
+  const text = `not met: ${items.join(", ")}${followUp ? `; follow-up ${followUp}` : ""}: ${reason}`;
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE jobs SET state = 'done', not_met = ?, note = ?, closed_at = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?
+       WHERE id = ? AND flow = 'v3' AND agent IS NOT 'local-builder' AND state = 'review'
+         AND (SELECT p.open = '[]' AND p.kept > 0 FROM (${jobPrs()}) p) AND ${OPEN_ITEMS} = ? RETURNING id`,
+    ).bind(JSON.stringify({ items, reason, follow_up: followUp, by: m.actor, at: m.at }), `done; ${text}`, m.at, m.at, token, id, JSON.stringify(items)),
+    eventFor(db, "jobs", token, m, JOB_DATA),
+    ...closeQuestions(db, token, { ...m, type: "question.closed" }),
+    auditRow(db, c, `ended as done by ${m.actor}, ${text}`, "jobs", token),
+  ]);
+  if (upd.results.length === 0) {
+    const r = (await db.prepare(
+      `SELECT flow = 'v3' AND agent IS NOT 'local-builder' AND state = 'review' AS fits, (SELECT p.open FROM (${jobPrs()}) p) AS prs,
+         (SELECT p.kept FROM (${jobPrs()}) p) AS kept, ${OPEN_ITEMS} AS items FROM jobs WHERE id = ?`,
+    ).bind(id).first<{ fits: number; prs: string; kept: number; items: string }>())!;
+    const [prs, open] = [r.prs, r.items].map((v) => JSON.parse(v) as string[]);
+    throw badState(!r.fits ? "only a review job that merges a PR is ended with items not met"
+      : prs.length ? `not merged on the hub yet: ${prs.join(", ")}; merge each one, or drop it with a reason`
+      : !r.kept ? "the job has no merged PR"
+      : `items must be exactly the job's open after-merge items: ${open.join(", ") || "none is open"}`);
+  }
   return json(await oneJob(db, id));
 }

@@ -594,7 +594,7 @@
       "name": "POST /d/v1/jobs/{half-done}/prs/settle",
       "runs_per_day": 40,
       "max_rows_read": 100,
-      "note": "v3.98: once per PR of a done job in a repo without the webhook, or dropped (measured 66 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "note": "v3.98: once per PR of a done job in a repo without the webhook, or dropped (measured 66 + 50%). v3.106: also once per merged PR of a held review job with open after-merge items, webhook or not (ops-controller _settle_merged): a few a day, so both callers stay under the 40. Only a PR whose settle failed is sent again, after 1 minute doubling to 1 hour: at most 29 calls a day per PR, and only while the hub fails. allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -609,6 +609,20 @@
       "runs_per_day": 5,
       "max_rows_read": 56,
       "note": "v3.101: the same handler from a console in an owner turn (opsctl console after-merge), plus the turn's checks (measured 37 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /v1/jobs/{half-done}/close-unmet",
+      "runs_per_day": 1,
+      "max_rows_read": 116,
+      "note": "v3.106: the owner ends a merged job by hand, a few times a week, never polled (measured 77 + 50%): the job and the follow-up by primary key, the guarded update with the job's PRs and proofs, its event, audit row and questions, the read-back. allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "POST /d/v1/console/jobs/{half-done}/close-unmet",
+      "runs_per_day": 1,
+      "max_rows_read": 110,
+      "note": "v3.106: the same handler from a console in an owner turn (opsctl console close-unmet), plus the turn's checks (measured 73 + 50%). allow_scan: a scheduled job's after-job by primary key (scheduled.due_at).",
       "allow_scan": ["correlated:jobs"]
     },
     {

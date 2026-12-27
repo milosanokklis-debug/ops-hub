@@ -252,6 +252,20 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path.endsWith("/jobs/{half-done}/close-unmet")) {
+    const id = await seedHalfDone();
+    const follow_up = (await env.DB.prepare("SELECT id FROM jobs WHERE id != ? LIMIT 1").bind(id).first<{ id: string }>())!.id;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE jobs SET state = 'review', closed_at = NULL, after_merge = '[\"3\"]' WHERE id = ?").bind(id),
+      env.DB.prepare("UPDATE job_prs SET state = 'merged' WHERE job_id = ?").bind(id),
+    ]);
+    const body = { items: ["3"], reason: "the API is gone", follow_up };
+    if (path.startsWith("/v1/")) return personReq(method, `/jobs/${id}/close-unmet`, body);
+    const token = await consoleTurn(work);
+    const req = await deviceReq(work, method, `/console/jobs/${id}/close-unmet`, body);
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
   if (path === "/d/v1/updates") return deviceReq(work, method, path.slice(5), UPDATE_RESULT);
   if (path === "/d/v1/pc-agents/status") return deviceReq(work, method, path.slice(5), { agents: ["canvas", "email", "scholarships"].map((agent) => ({ agent, applied_version: 1, next_run_at: null, timer_state: "active" })) });
   if (path.endsWith("/finish")) {
@@ -320,6 +334,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("f25e64b8: both after-merge routes have a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/{half-done}/after-merge", "POST /d/v1/console/jobs/{half-done}/after-merge"]));
+  });
+
+  it("438a609b: both close-unmet routes have a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/{half-done}/close-unmet", "POST /d/v1/console/jobs/{half-done}/close-unmet"]));
   });
 
   it("v3.104: the board reads have budget entries at the website's 30 s poll", () => {

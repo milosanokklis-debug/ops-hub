@@ -94,6 +94,8 @@ export interface Job {
   pr_urls?: string[];
   /** v3.101: the steps ("3") and Done-when items ("done:2") proven only after the merge; the job is not done before. */
   after_merge?: string[];
+  /** v3.106: the after-merge items the owner ended the job without, never proven; null for any other job. Absent from an older hub. */
+  not_met?: NotMet | null;
   /** v3.103: 0 (most urgent) to 3; a waiting job with a lower number is claimed first. Absent from an older hub. */
   priority?: Priority;
   /** v3.103: the board the job is on: its project's id, else a standing board's. Absent from an older hub. */
@@ -206,6 +208,10 @@ export interface NotAchievedInput { result: "not_achieved"; note: string; questi
 export interface ReopenInput { reason: string; open_prs: string[] }
 /** v3.101: replaces the job's after-merge items ([] clears them). */
 export interface AfterMergeInput { items: string[]; reason: string }
+/** v3.106: ends a merged job; items: exactly its open after-merge items; follow_up: the id of the job that takes them over. */
+export interface CloseUnmetInput { items: string[]; reason: string; follow_up?: string }
+/** v3.106: who ended a job without these after-merge items, when and why. */
+export interface NotMet { items: string[]; reason: string; follow_up: string | null; by: string; at: string }
 /** v3.98: a drop needs a reason. */
 export type SettlePrInput = { url: string; state: "merged"; reason?: string } | { url: string; state: "dropped"; reason: string };
 

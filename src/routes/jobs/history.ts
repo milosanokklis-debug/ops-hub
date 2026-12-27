@@ -1,7 +1,7 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
 import { onlyKeys, repoName } from "../../validate";
-import { estimateOf } from "./shared";
+import { parsedOrNull } from "./shared";
 
 // D1 otherwise picks events_type_at and walks every event of the type: https://www.sqlite.org/lang_indexedby.html
 const ev = (types: string) => `FROM events e INDEXED BY events_subject_type WHERE e.subject_id = j.id AND e.type IN (${types})`;
@@ -31,5 +31,5 @@ export async function history(c: Ctx): Promise<Response> {
      WHERE (?1 IS NULL OR j.lane = ?1) AND j.state = 'done' AND (?2 IS NULL OR j.repo = ?2)
      ORDER BY j.updated_at DESC, j.id DESC LIMIT ?3`,
   ).bind(c.caller.lane, repo, limit).all<{ estimate: unknown }>();
-  return json(results.map((r) => ({ ...r, estimate: estimateOf(r.estimate) })));
+  return json(results.map((r) => ({ ...r, estimate: parsedOrNull(r.estimate) })));
 }

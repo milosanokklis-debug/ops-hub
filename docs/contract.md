@@ -109,6 +109,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /projects, PATCH /projects/:id, POST /projects/:id/state, POST /jobs, POST /projects/:id/jobs, POST /queue/claim, all job and project reads | Projects gain `mode` (`classic` or `managed`) and `goal`; a managed project without a goal does not start (409 `bad_state`). Jobs gain `priority` (0 to 3, default 2) and `board_id`; the claim takes the lowest priority number first, then the oldest. Every new request field is optional. Migration 0069; client 0.53.0; an older hub answers 422 to them; see v3.103 | v3.103 |
 | GET /boards, GET /boards/:id, POST /jobs/:id/priority, POST /jobs/:id/board | New: every board with its progress and what waits on the owner, one board's jobs by state, and changing a job's priority or board. The two POST routes also exist under /console. No existing shape changes. Migration 0070; client 0.54.0; an older hub answers 404; see v3.104 | v3.104 |
 | New /claude-logins routes; command kind `claude_login` | The owner signs a device in to Claude from the site: the device posts its sign-in link and takes the one-time code. No existing shape changes. Migration 0071; client 0.55.0; an older hub answers 404; see v3.105 | v3.105 |
+| New POST /jobs/:id/close-unmet and /console/jobs/:id/close-unmet; job reads | The owner ends a merged job whose open after-merge items will not be met: `done`, with them in the new job field `not_met` (null for any other job), never as proven. Migration 0072; client 0.56.0; an older hub answers 404; see v3.106 | v3.106 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -541,6 +542,7 @@ Every job, in both flows, carries these fields as well as the v1 ones:
 | related_repos | string[] | Other `owner/name` repos the job touches, at most 5 (multi-repo, below) |
 | pr_urls | string[] | Every PR the job opened (multi-repo); `pr_url` stays the primary repo's |
 | after_merge | string[] | The steps (`"3"`) and Done-when items (`"done:2"`) proven only after the merge (v3.101); `[]` for most jobs |
+| not_met | object or null | `{items, reason, follow_up, by, at}`: the after-merge items the owner ended the job without (v3.106); null for any other job |
 | priority | integer | 0 (most urgent) to 3 (v3.103) |
 | board_id | string | The board the job is on: its project's id, else a standing board's (v3.103) |
 | repos | string[] | `repo` followed by `related_repos`: every repo the job touches |
@@ -3004,3 +3006,23 @@ An array of every standing board and every project that is not `archived`. Each 
 - **D1 reads per day.** No new loop: the device gets the command on its usual claim. A sign-in reads by primary key,
   every 3 s from the device and from the site while it is open.
 - **Client 0.55.0:** `startClaudeLogin`, `claudeLogin`, `sendClaudeLoginCode`, `cancelClaudeLogin`; type `ClaudeLogin`.
+
+## Contract v3.106: a merged job ends with items not met
+
+- **Decision.** A merged job whose after-merge item could never be proven (v3.101) stayed in `review` or was cancelled,
+  which reads as failed. The owner may now accept it as it is. `done` stays closed to every agent while an item is open.
+- **POST /jobs/:id/close-unmet** (person) and **POST /console/jobs/:id/close-unmet** (owner turn)
+  `{items, reason, follow_up?}`. `items` is exactly the job's open after-merge items, in any order; `reason` has at most
+  2,000 characters; `follow_up` is the id of another job, of any lane. Returns the Job.
+- **What it writes**, in one batch: state `done` with `closed_at`, no holder or lease, open questions closed, `not_met`
+  `{items, reason, follow_up, by, at}` (`follow_up` null without one), the note
+  `done; not met: <items>[; follow-up <id>]: <reason>`, a `job.done` event and a progress entry with who and why.
+  `after_merge` stays, and no proof is written, so the items never read as proven.
+- **Refusals** change nothing. 403 `forbidden`: a device or a console `event` turn. 422: no items, a bad key, no reason,
+  an unknown or own `follow_up`. 409 `bad_state`: not a `review` job, a `local-builder` job, a PR neither merged nor
+  dropped (the detail names it), no merged PR, or other items than the open ones (the detail lists those).
+- **A later run.** A job that is reopened starts with `not_met` null; its log keeps the entry.
+- **Storage.** Migration 0072 adds `jobs.not_met` (JSON text, null for every old job).
+- **Client 0.56.0:** `closeUnmet`, also on `consoleTurn`; `Job.not_met`; types `CloseUnmetInput`, `NotMet`.
+- **D1 reads per day.** No loop: the owner calls it a few times a week, about 80 rows each
+  (`budget/d1-budget.json`).

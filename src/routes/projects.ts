@@ -11,7 +11,7 @@ import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQu
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
-import { badState, closeQuestions, DRIVES, estimateOf, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
@@ -71,8 +71,8 @@ async function full(db: D1Database, p: ProjectRow) {
     ...p, repos: JSON.parse(p.repos) as string[],
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
     // v3.32: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
-    estimate: estimateOf(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
-    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: estimateOf(j.estimate) })),
+    estimate: parsedOrNull(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
+    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: parsedOrNull(j.estimate) })),
     changes,
     usage: usage(0),
     usage_manual: usage(1),
@@ -183,7 +183,7 @@ export async function listProjects(c: Ctx): Promise<Response> {
     const states = [...sectionStates(sections.filter((s) => s.project_id === p.id)).values()];
     const sectionCounts = Object.fromEntries(SECTION_STATES.map((k) => [k, states.filter((s) => s === k).length]));
     const { project_id: _p, total, done, ...remaining } = counts.find((r) => r.project_id === p.id) ?? { project_id: p.id, ...none };
-    return { ...p, estimate: estimateOf(p.estimate), remaining, jobs: { total, done }, sections: { total: states.length, ...sectionCounts } };
+    return { ...p, estimate: parsedOrNull(p.estimate), remaining, jobs: { total, done }, sections: { total: states.length, ...sectionCounts } };
   }));
 }
 

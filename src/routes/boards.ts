@@ -8,7 +8,7 @@ import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, onlyKeys, reqStr } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { auditRow, badState, DRIVE_STATES, estimateOf, forbidden, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -56,7 +56,7 @@ async function getBoard(c: Ctx): Promise<Response> {
   ]);
   const jobs: Record<string, unknown[]> = {};
   for (const r of read.flatMap((x) => x.results)) {
-    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: estimateOf(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
+    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
   }
   return json({ board, jobs });
 }
@@ -144,8 +144,6 @@ async function placedJob(c: Ctx, id: string): Promise<Placed> {
   if (c.caller.lane && job.lane !== c.caller.lane) throw wrongLane();
   return job;
 }
-
-const isDevice = (c: Ctx) => c.caller.kind === "device" && !c.caller.console;
 
 /** A lane device (the project manager runs on one) changes only jobs of standing boards and managed projects. */
 function deviceMayChange(c: Ctx, board: Board): void {
