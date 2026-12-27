@@ -40,7 +40,7 @@ describe("project limits: stored and returned (v3.108)", () => {
 
   it("refuses an unknown key, a bad value and bad notes with 422", async () => {
     const p = await managed();
-    const bad = [
+    const bad: unknown[] = [
       null, [], "x", {}, { other: 1 }, { rules: null }, { rules: [] }, { rules: { fly: "ask" } }, { rules: { toString: "ask" } }, { rules: { money: "maybe" } }, { rules: { money: null } },
       { notes: "x" }, { notes: Array(11).fill("n") }, { notes: ["x".repeat(201)] }, { notes: ["  "] }, { notes: [1] },
     ];
