@@ -175,4 +175,30 @@ describe("branch repair requests (v3.110)", () => {
     expect(await status(personCall("POST", `/jobs/${jobs[0]}/flags/helpmee/clear`, {}))).toBe(200);
     expect(await helpmee(jobs[0])).toBeUndefined();
   });
+
+  it("answering the last owner question sets the open request's helpmee", async () => {
+    const d = await makeDevice("hub");
+    const job = await newJob(d);
+    const asked = (await (await deviceCall(d, "POST", `/queue/${job}/ask`, { text: "Which way?", audience: "owner" })).json()) as { questions: { id: string }[] };
+    expect(await status(ask(d, job))).toBe(200);
+    expect(await helpmee(job)).not.toContain("branch repair");
+    expect(await status(personCall("POST", `/questions/${asked.questions[0].id}/answer`, { answer: "left" }))).toBe(200);
+    expect(await helpmee(job)).toBe(`branch repair ${REPO}: a wrong commit`);
+  });
+
+  it("outdated is in the progress log too, so an active devops flag hides nothing", async () => {
+    const { d, job, r } = await running();
+    await deviceCall(d, "POST", `/jobs/${job}/flags`, { kind: "devops", reason: "red CI" });
+    await result(d, r.id, "outdated", "the branch moved");
+    expect((await flags(job)).map((f) => f.reason)).toEqual(["red CI"]);
+    expect(await progress(job)).toContain("the branch moved");
+  });
+
+  it("a failed request asks again when its helpmee is gone", async () => {
+    const { d, job, r } = await running();
+    expect(await status(personCall("POST", `/jobs/${job}/flags/helpmee/clear`, {}))).toBe(200);
+    expect(await helpmee(job)).toBeUndefined();
+    await result(d, r.id, "failed");
+    expect(await helpmee(job)).toBe(`branch repair ${REPO}: a wrong commit`);
+  });
 });
