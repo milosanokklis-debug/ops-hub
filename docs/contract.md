@@ -3111,6 +3111,10 @@ event and checks every action against the project's limits (v3.108) first; the h
   checked again in the write. Everything else keeps its rule: a PLAN job, a classic project, a project that is not active,
   a standing board (the lane's self-approve setting) and every rejection. The hub cannot tell the PM from another agent of
   the same device, so this right belongs to managed projects only.
+- **What the owner decides first.** The right holds only in a project the owner gave AUTO drive or limits, as a device may
+  create and start a managed project itself; without either, the self-approve setting counts. A device moves no AUTO job
+  that still waits for approval into a managed project that was started, as it already could not into an AUTO project
+  (v3.104).
 - **The minute loop** approves no job of a managed project whose `approve` limit is `ask`: it waits for the owner.
 - **POST /jobs** with an `idempotency_key` that starts `pm:` counts toward at most 3 per standing board in 24 hours; the
   next is 429 `manager_limit` and creates nothing. A replay returns its job. It counts the board the new job lands on

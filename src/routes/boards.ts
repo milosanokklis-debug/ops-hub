@@ -210,11 +210,12 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
-  if (isDevice(c) && to.auto && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and an AUTO project would approve it");
+  const approvesItself = to.auto || (to.board.mode === "managed" && to.board.state !== "planning");
+  if (isDevice(c) && approvesItself && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and this project would approve it without the owner");
   const project = to.board.kind === "project" ? target : null;
   const change = `board ${job.board_id} -> ${target}`;
   return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
-    `state = ? AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state NOT IN ('done', 'archived')))`, [job.state, job.board_id, project, project],
+    `state = ? AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state = ?))`, [job.state, job.board_id, project, project, to.board.state],
     { type: "job.moved", audit: change, log: `job ${id} moved: ${change}`, projects: [job.project_id, project] });
 }
 

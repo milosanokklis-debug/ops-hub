@@ -11,8 +11,11 @@ export const submit = (c: Ctx) => {
   return transition(c, c.params[0], "draft", "state = 'qualifying'", [], "job.submitted");
 };
 
-/** v3.109, SQL on `jobs`: an AUTO section or change job of an active managed project; `also` is a condition on that project. */
-const inManagedProject = (also: string) => `drive = 'auto' AND project_role IN ('section', 'change') AND project_id IN (SELECT id FROM projects WHERE mode = 'managed' AND state = 'active' AND ${also})`;
+/**
+ * v3.109, SQL on `jobs`: an AUTO section or change job of an active managed project the owner decided on (AUTO drive or
+ * limits, which no device sets; a device may start a project of its own). `also` is a condition on that project.
+ */
+const inManagedProject = (also: string) => `drive = 'auto' AND project_role IN ('section', 'change') AND project_id IN (SELECT id FROM projects WHERE mode = 'managed' AND state = 'active' AND (drive = 'auto' OR limits IS NOT NULL) AND ${also})`;
 
 /**
  * v3.11: a device may approve or reject only with its lane's self-approve switch on (v3.13: device_self_approve for
