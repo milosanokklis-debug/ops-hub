@@ -329,9 +329,10 @@ async function setState(c: Ctx): Promise<Response> {
     ]);
   if (!ok) {
     const now = await head(c, p.id);
-    if (goesActive && (now.limits_draft !== p.limits_draft || now.limits !== p.limits || now.mode !== p.mode)) throw badState("the limits draft, the limits or the mode changed; read the project again before starting it");
-    if (goesActive && p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
-    throw badState(goesActive ? "a project goes active only with at least one section" : `the project is no longer ${p.state}`);
+    if (!goesActive || now.state !== p.state) throw badState(`the project is no longer ${p.state}`);
+    if (now.limits_draft !== p.limits_draft || now.limits !== p.limits || now.mode !== p.mode) throw badState("the limits draft, the limits or the mode changed; read the project again before starting it");
+    if (p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
+    throw badState("a project goes active only with at least one section");
   }
   return json(await full(c.env.DB, await head(c, p.id)));
 }

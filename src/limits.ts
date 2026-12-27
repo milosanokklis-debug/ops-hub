@@ -25,7 +25,7 @@ export function limitsBody(v: unknown): LimitsList {
   const rules = b.rules === undefined ? {} : object(b.rules, "limits.rules");
   onlyKeys(rules, Object.keys(LIMIT_DEFAULTS));
   for (const [k, value] of Object.entries(rules)) oneOf(value, `limits.rules.${k}`, ["allow", "ask"]);
-  const notes = b.notes ?? [];
+  const notes = b.notes === undefined ? [] : b.notes;
   if (!Array.isArray(notes) || notes.length > MAX_NOTES) throw badBody(`limits.notes must be an array of at most ${MAX_NOTES} texts`);
   return {
     rules,
