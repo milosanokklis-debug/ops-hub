@@ -59,6 +59,7 @@ describe("branch repair requests (v3.110)", () => {
     expect(await read(r.id)).toMatchObject({ state: "done", note: "moved" });
     expect(await flags(job)).toEqual([]);
     expect(await progress(job)).toContain(`branch repair ${REPO}: done`);
+    expect(await progress(job)).toContain("git reset --hard " + r.target);
     expect(await env.DB.prepare("SELECT state FROM commands WHERE id = ?").bind(c.id).first("state")).toBe("done");
     expect(await status(result(d, r.id, "failed"))).toBe(409);
   });

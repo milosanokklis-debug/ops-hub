@@ -40,6 +40,13 @@ async function sent() {
   return o;
 }
 
+const flagged = async (d: TestDevice, reason: string) => {
+  const j = (await (await personCall("POST", "/jobs", { lane: "hub", repo: "milosanokklis-debug/ops-controller", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
+  expect(await status(deviceCall(d, "POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason }))).toBe(200);
+  return j.id;
+};
+const cleared = (id: string) => env.DB.prepare("SELECT cleared_by FROM job_flags WHERE job_id = ? AND kind = 'helpmee'").bind(id).first("cleared_by");
+
 describe("a credential for a device from the site (v3.110)", () => {
   it("public key to the owner, sealed text to the device once; no read ever returns the sealed text", async () => {
     const d = await ready();
@@ -129,17 +136,28 @@ describe("a credential for a device from the site (v3.110)", () => {
 
   it("a connected planner-access report clears only the helpmee its own device set", async () => {
     const [mine, other] = [await ready(), await ready()];
-    const flagged = async (d: TestDevice, reason: string) => {
-      const j = (await (await personCall("POST", "/jobs", { lane: "hub", repo: "milosanokklis-debug/ops-controller", path: ".", title: "t", prompt: "p", idempotency_key: crypto.randomUUID(), flow: "v3" })).json()) as { id: string };
-      expect(await status(deviceCall(d, "POST", `/jobs/${j.id}/flags`, { kind: "helpmee", reason }))).toBe(200);
-      return j.id;
-    };
-    const cleared = (id: string) => env.DB.prepare("SELECT cleared_by FROM job_flags WHERE job_id = ? AND kind = 'helpmee'").bind(id).first("cleared_by");
     const a = await flagged(mine, "connection planner-access: attachments");
     const rest = [await flagged(other, "connection planner-access: attachments"), await flagged(mine, "connection planner-access-2: x")];
     await report(mine, "connected");
     expect(await cleared(a)).toBe("hub");
     for (const id of rest) expect(await cleared(id)).toBeNull();
+  });
+
+  it("a stored value clears the ask also when the row said connected all along", async () => {
+    for (const [name, ok] of [["planner-access", true], ["hub-key", true], ["planner-access", false]] as const) {
+      const [d, other] = [await ready(), await ready()];
+      await deviceCall(d, "POST", "/connections", { connections: [
+        row({ name: "planner-access", kind: "device_credential", state: "connected" }),
+        row({ name: "hub-key", kind: "mcp_server", state: "connected", detail: "lane key: mcp.vendor.example" }),
+      ] });
+      const job = await flagged(d, `connection ${name}: rotated`);
+      const foreign = await flagged(other, "connection planner-access: attachments");
+      const { id } = (await (await start(d, name)).json()) as Cred;
+      await claim(d);
+      expect(await status(dev(d, id, "result", { ok, note: "x" }))).toBe(200);
+      expect(await cleared(job), name).toBe(ok ? "hub" : null);
+      expect(await cleared(foreign)).toBeNull();
+    }
   });
 
   it("the fix step of a credential and of a key server is the Connections page", async () => {
