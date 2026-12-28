@@ -102,7 +102,7 @@
       "runs_per_day": 288,
       "max_rows_read": 150,
       "one_off_max_rows_read": 250,
-      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key. v3.116: measured 119, as before; the one tick on which a project ends (one_off, once per project; a managed one then queues its check) measured 204 with one more project of three sections.",
+      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key. v3.116: measured 119, as before; the one tick on which a project ends (one_off, once per project; a managed one then queues its check) measured 208 with one more project of three sections.",
       "allow_scan": [
         "correlated:jobs"
       ]
