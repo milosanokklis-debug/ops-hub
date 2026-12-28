@@ -567,17 +567,37 @@ export interface Project {
   jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
+  /** v3.115: the ones not ended, then the newest 20 ended; [] in a classic project. Absent from an older hub. */
+  fast_fixes?: FastFix[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
   usage: ProjectUsage;
   /** Agent runs of change jobs (shown, never counted). */
   usage_manual: ProjectUsage;
 }
+/** v3.115: `merged` waits for the permanent PR; `dropped`: the fast PR was closed unmerged. */
+export type FastFixState = "open" | "merged" | "closed" | "undone" | "dropped";
+/** v3.115: a small fix DevOps merged on green in a managed project, the PR that makes it permanent and any undo. */
+export interface FastFix {
+  id: string; project_id: string; job_id: string; lane: Lane; repo: string; reason: string;
+  fast_pr: string; /** The only head the listener merges. */ fast_sha: string;
+  permanent_pr: string | null; /** Null when the PR belongs to a normal job, which merges it. */ permanent_sha: string | null;
+  undo_pr: string | null; undo_sha: string | null; undo_reason: string | null;
+  state: FastFixState; starter: "devops" | "pm"; /** The caller, device:<id>. */ started_by: string;
+  created_at: string; updated_at: string; merged_at: string | null; permanent_at: string | null; undo_at: string | null; /** closed, undone or dropped */ ended_at: string | null;
+}
+export type FastFixInput = Pick<FastFix, "job_id" | "repo" | "reason" | "fast_pr" | "fast_sha" | "starter">;
+/** v3.115: one step per call. A permanent PR without a sha is a normal job's. */
+export type FastFixStep =
+  | { state: FastFixState }
+  | { fast_sha: string }
+  | { permanent_pr: string; permanent_sha?: string }
+  | { undo_pr: string; undo_sha: string; undo_reason: string };
 /** v3.104: a project's board, or one of the standing ones (mode, goal and state are null). */
 export interface BoardInfo { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: ProjectMode | null; goal: string | null; state: ProjectState | null }
 /** v3.104: state_since is when the job entered its state. */
 export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null }
 /** v3.104: jobs by state; a state without jobs is absent. Closed ones: the newest 20 done, and the newest 20 failed, dead or cancelled. */
-export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[] }
+export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[]; /** v3.115: as on Project; absent from an older hub */ fast_fixes?: FastFix[] }
 /** v3.109: what a standing board's manager logged, or the owner's message to the manager of any board (read_at: when its run took it). */
 export interface BoardEntry { seq: number; board_id: string; kind: "log" | "message"; job_id: string | null; text: string; actor: string; created_at: string; read_at: string | null }
 /** v3.113: an owner message (reply_to null) or the manager's reply (kind "log") to one. The owner saves a proposal with patchProject; the hub never applies it. */

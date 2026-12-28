@@ -48,6 +48,10 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
     db.prepare(`${series(4 * PROJECTS)} INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, tries, logged_state, created_at, updated_at)
       SELECT 'seed-s' || i, j.project_id, 's' || i, i, 'S', 's', 'o/repo1', j.id, 1, 'done', ?2, ?2
       FROM s JOIN jobs j ON j.id = 'job-' || CASE WHEN i <= 18 THEN i ELSE 100 * ((i - 19) / 2 + 1) + (i - 19) % 2 END`).bind(nowMs, at),
+    // v3.115: each managed project has 2 fast fixes that wait and 8 ended ones.
+    db.prepare(`${series(10)} INSERT INTO fast_fixes (id, project_id, job_id, lane, repo, reason, fast_pr, fast_sha, state, starter, started_by, created_at, updated_at, ended_at)
+      SELECT p.id || '-ff-' || i, p.id, (SELECT id FROM jobs WHERE project_id = p.id LIMIT 1), p.lane, 'o/repo1', 'r', p.id || '-pr-' || i, 'a', CASE WHEN i <= 2 THEN 'open' ELSE 'dropped' END,
+        'devops', 'seed', ?2, ?2, CASE WHEN i > 2 THEN ?2 END FROM s JOIN projects p ON p.mode = 'managed'`).bind(nowMs, at),
     // Two owner questions, two of BigBossSteven's and two HELPMEE flags are open.
     db.prepare(`${series(4)} INSERT INTO questions (id, job_id, text, asked_at, audience) SELECT 'seed-q' || i, 'job-' || (100 * i), 'q?', ?2, CASE WHEN i <= 2 THEN 'owner' ELSE 'steven' END FROM s`).bind(nowMs, dayAgo),
     db.prepare(`${series(2)} INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) SELECT 'seed-f' || i, 'job-' || (300 * i), 'helpmee', 'r', 'seed', ?2 FROM s`).bind(nowMs, dayAgo),

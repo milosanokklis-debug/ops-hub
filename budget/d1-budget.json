@@ -829,6 +829,18 @@
       "runs_per_day": 10,
       "max_rows_read": 15,
       "note": "v3.114: once per proposal by its board's manager. Proposal and fix job by primary key (measured 8)."
+    },
+    {
+      "name": "POST /d/v1/fast-fixes",
+      "runs_per_day": 10,
+      "max_rows_read": 40,
+      "note": "v3.115: DevOps opens a fast fix in a managed project, a few a day: the job with its project by primary key, the project's sections, one insert and the project change it logs."
+    },
+    {
+      "name": "POST /d/v1/fast-fixes/{id}",
+      "runs_per_day": 40,
+      "max_rows_read": 35,
+      "note": "v3.115: about 4 steps per fast fix (merged, permanent PR, closed, or an undo): the row and its project by primary key, one update and the project change it logs."
     }
   ]
 }

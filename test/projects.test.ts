@@ -719,7 +719,7 @@ describe("GET /projects/:id reads in one round trip", () => {
     const batches = batch.mock.calls.map((c) => c[0].length);
     batch.mockRestore();
     spyPrepare.mockRestore();
-    expect(batches).toEqual([4]);
+    expect(batches).toEqual([5]);
     expect(all).not.toHaveBeenCalled();
     expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "done"], ["b", "ready"]]);
     expect(got.jobs.map((j) => [j.id, j.project_role, (j as unknown as { section_key: string | null }).section_key]).sort()).toEqual(
