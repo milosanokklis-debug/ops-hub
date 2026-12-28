@@ -1,7 +1,7 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import { isOwner, type Lane } from "../auth";
 import { MANAGER_JOBS_PER_DAY, priorityBody } from "../boards";
-import { limitsBody, nextLimits, type Limits, type LimitsList } from "../limits";
+import { limitsBody, nextLimits, SELF_APPROVING, type Limits, type LimitsList } from "../limits";
 import { loadSettings } from "../settings";
 import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
 import { assertHubRepos } from "../hub-repos";
@@ -12,7 +12,7 @@ import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQu
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
-import { badState, closeQuestions, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, ownerTurnOnly, PROJECT_JOB_OPEN, unapprovedInProject, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
@@ -465,23 +465,33 @@ async function startSections(c: Ctx): Promise<Response> {
   return json(await full(db, await head(c, p.id)));
 }
 
-/** POST /projects/:id/jobs: a job started by hand (project_role change); v3.68: pm: keys (the project manager) are capped per 24 h. */
-async function createJob(c: Ctx): Promise<Response> {
+/**
+ * POST /projects/:id/jobs: a job started by hand (project_role change); v3.68: pm: keys (the project manager) are capped per 24 h.
+ * v3.112: a lane console adds one in an owner turn only, never to a done or workspace project, and never an AUTO job
+ * to a project that would approve it without the owner.
+ */
+export async function createJob(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["title", "prompt", "repo", "related_repos", "drive", "idempotency_key", "priority"]);
   const priority = priorityBody(b.priority);
   const title = reqStr(b.title, "title", 1000);
   const prompt = reqStr(b.prompt, "prompt", 100_000);
   const key = reqStr(b.idempotency_key, "idempotency_key", 500);
+  const byConsole = c.caller.console === true;
+  ownerTurnOnly(c, "adds a job to a project");
   const p = await head(c, c.params[0]);
+  if (byConsole && p.kind === "workspace") throw badState("a workspace project takes no jobs from a lane console");
+  if (byConsole && p.state === "done") throw badState("a done project takes no new jobs");
   if (p.kind === "workspace" && (b.repo !== undefined || b.related_repos !== undefined)) throw badBody("a workspace job has no repo");
   const repo = b.repo === undefined ? (JSON.parse(p.repos) as string[])[0] ?? "" : repoName(b.repo, "repo");
   if (b.related_repos !== undefined && !repo) throw badBody("related_repos needs a repo");
   const related = b.related_repos === undefined ? [] : relatedRepos(b.related_repos, repo);
   const drive = b.drive === undefined ? p.drive : oneOf(b.drive, "drive", DRIVES);
   if (p.state === "archived") throw badState("an archived project takes no new jobs");
-  await assertHubRepos(c.env.DB, p.lane, [repo, ...related].filter(Boolean));
   const db = c.env.DB;
+  const needsOwner = byConsole && drive === "auto";
+  if (needsOwner && (await db.prepare(`SELECT 1 FROM projects WHERE id = ? AND ${SELF_APPROVING}`).bind(p.id).first())) throw unapprovedInProject();
+  await assertHubRepos(db, p.lane, [repo, ...related].filter(Boolean));
   const id = crypto.randomUUID();
   const token = newToken();
   const m = meta(c, "job.created");
@@ -491,16 +501,17 @@ async function createJob(c: Ctx): Promise<Response> {
   const pmPrefix = `project:${p.id}:job:pm:`;
   const cap = manager ? " AND (SELECT COUNT(*) FROM jobs WHERE idempotency_key >= ? AND idempotency_key < ? AND created_at > ?) < ?" : "";
   const capBinds = manager ? [pmPrefix, `project:${p.id}:job:pm;`, iso(c.now - 86_400_000), MANAGER_JOBS_PER_DAY] : [];
+  const takes = `state != 'archived'${byConsole ? " AND state != 'done'" : ""}${needsOwner ? ` AND NOT ${SELF_APPROVING}` : ""}`;
   const res = await db.batch([
     ...jobInsert(db, { id, lane: p.lane, repo, related, title, prompt, key: jobKey, drive, projectId: p.id, role: "change", sectionKey: null, actor: m.actor, at: m.at, token, priority },
-      `EXISTS (SELECT 1 FROM projects WHERE id = ? AND state != 'archived')${cap}`, [p.id, ...capBinds]),
+      `EXISTS (SELECT 1 FROM projects WHERE id = ? AND ${takes})${cap}`, [p.id, ...capBinds]),
     logChange(db, "jobs", token, { kind: "job", text: `job ${id} started: ${title}`, jobId: id }, m.actor, m.at),
     db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(m.at, p.id, token),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(jobKey),
   ]);
   const rows = res.at(-1)!.results as (JobRow & { wtoken: string })[];
   if (rows.length === 0 && manager) throw new HttpError(429, "manager_limit", `at most ${MANAGER_JOBS_PER_DAY} project manager (pm:) jobs per project in 24 hours`);
-  if (rows.length === 0) throw badState("an archived project takes no new jobs");
+  if (rows.length === 0) throw badState(byConsole ? "the project changed meanwhile; read it again" : "an archived project takes no new jobs");
   const { wtoken, ...row } = rows[0];
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
@@ -643,13 +654,25 @@ function turnHead(c: Ctx): Promise<ProjectRow> {
   return head(c, c.caller.projectId);
 }
 
+/** A project as a console reads it: with its last 50 changes only. */
+async function forConsole(c: Ctx, p: ProjectRow) {
+  const f = await full(c.env.DB, p);
+  return { ...f, changes: f.changes.slice(-50) };
+}
+
+/** GET /console/projects/:id (v3.112): one project of the console's lane, in any turn. */
+export async function consoleProject(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  return json(await forConsole(c, await head(c, c.params[0])));
+}
+
 /** GET /console/project (v3.76): the turn's project with its schedules and its last 50 changes. */
 export async function turnProject(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const p = await turnHead(c);
-  const f = await full(c.env.DB, p);
+  const f = await forConsole(c, p);
   const { results: schedules } = await c.env.DB.prepare(`SELECT ${SCHEDULE_COLS} FROM project_schedules WHERE project_id = ? ORDER BY created_at, id`).bind(p.id).all();
-  return json({ ...f, changes: f.changes.slice(-50), schedules });
+  return json({ ...f, schedules });
 }
 
 /** POST /console/project/changes (v3.76): a note in the turn's project log. */
