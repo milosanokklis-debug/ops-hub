@@ -275,6 +275,16 @@ async function requestFor(name: string): Promise<Request> {
   if (path.endsWith("/proofs") && method === "POST") return deviceReq(work, method, path.slice(5), { step: "1", kind: "lint", exit_code: 0 });
   if (path === "/d/v1/boards/general-work/log") return deviceReq(work, method, path.slice(5), { text: "manager: retry: budget" });
   if (path === "/v1/boards/general-work/messages") return personReq(method, path.slice(3), { text: "budget" });
+  if (path === "/d/v1/boards/messages/{seq}/read") {
+    const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
+    return deviceReq(work, method, `/boards/messages/${message.seq}/read`, {});
+  }
+  if (name.endsWith("(manager key)")) {
+    await env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, standing_board)
+      SELECT 'old-pm-' || value, 'work', 'o/repo1', '.', 'Old fix', 'p', 'pm:general-work:old-' || value, 'done', ?1, ?1, ?1, 'v3', 'general-work' FROM json_each(?2)`)
+      .bind(new Date(NOW - 90 * 24 * HOUR).toISOString(), JSON.stringify(Array.from({ length: 1000 }, (_, i) => i))).run();
+    return deviceReq(work, method, "/jobs", { lane: "work", flow: "v3", title: "Fix", prompt: "p", priority: 2, idempotency_key: "pm:general-work:budget" });
+  }
   // job-400 is an open job on a standing board of seed-p1's lane.
   if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
   if (path === "/v1/jobs/job-400/board") return personReq(method, path.slice(3), { board_id: "seed-p1" });
@@ -350,6 +360,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.104: changing a job's priority and board have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /v1/jobs/job-400/priority", "POST /v1/jobs/job-400/board"]));
+  });
+
+  it("v3.109: a manager's job and a read message have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
   it("every tick loop has a budget entry", () => {
