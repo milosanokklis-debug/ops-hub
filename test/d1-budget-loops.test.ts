@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import budget from "../budget/d1-budget.json";
 import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
@@ -447,6 +447,39 @@ describe("D1 budget (budget/d1-budget.json)", () => {
       await waitOnExecutionContext(ctx);
       expect(res.status, `${e.name}: ${await res.clone().text()}`).toBeLessThan(300);
     });
+  });
+
+  it("v3.114: the bound of the one-day usage summary is 1.25 times a full 24 hours of seeded runs", async () => {
+    const e = endpoints.find((x) => x.name === "GET /v1/runs/summary?lane=work&days=1")!;
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // the seed ends at 00:00 UTC: later in the day the window holds fewer runs
+    try {
+      const { rows } = await measure(async (cenv) => {
+        const ctx = createExecutionContext();
+        expect((await worker.fetch(await requestFor(e.name), cenv, ctx)).status).toBe(200);
+        await waitOnExecutionContext(ctx);
+      });
+      console.log(`d1-budget ${e.name} at 00:00 UTC: ${rows} rows read`);
+      expect(rows).toBeGreaterThan(600);
+      expect(e.max_rows_read).toBeGreaterThanOrEqual(1.25 * rows);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v3.114: the bound of loop:github covers a day with 150 completed runs on job branches, and its note states them", async () => {
+    const e = loops.find((x) => x.name === "loop:github")!;
+    const tick = async () => (await measure(async (cenv) => { await hubLoops(cenv, NOW + 60_000, () => {}).find(([n]) => n === "github")![1](); })).rows;
+    const idle = await tick();
+    const payload = { action: "completed", repository: { full_name: "o/side", default_branch: "main" }, workflow_run: { name: "CI", head_branch: "ops/job-100", conclusion: "success" } };
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE jobs SET related_repos = '["o/side"]' WHERE id = 'job-100'`),
+      env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES ('budget-ci-run', 'workflow_run', ?, ?)").bind(JSON.stringify(payload), new Date(NOW).toISOString()),
+    ]);
+    const perRun = (await tick()) - idle;
+    expect(await env.DB.prepare("SELECT result FROM webhook_deliveries WHERE id = 'budget-ci-run'").first("result")).toBe("ci_runs");
+    console.log(`d1-budget loop:github: ${idle} rows idle, ${perRun} more per completed run`);
+    expect(1440 * idle + 150 * perRun).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
+    expect(e.note).toContain(`150 completed runs a day on job branches, ${perRun} rows each`);
   });
 
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {
