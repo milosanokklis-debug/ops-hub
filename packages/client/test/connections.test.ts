@@ -48,6 +48,29 @@ describe("connections (v3.66)", () => {
     ]);
   });
 
+  it("v3.110: the credential and branch repair calls use the contract paths and bodies", async () => {
+    const { f, seen } = fakeFetch({});
+    const c = personClient({ baseUrl: "https://hub.example/", fetch: f });
+    await c.startCredential("dev-1", "planner-access");
+    await c.credential("c 1");
+    await c.sendCredential("c1", "BASE64");
+    await c.cancelCredential("c1");
+    await c.branchRepairs("j 1");
+    await c.branchRepair("r1");
+    await c.approveBranchRepair("r1", { tip: "a", target: "b" });
+    await c.declineBranchRepair("r1");
+    expect(seen).toEqual([
+      { method: "POST", path: "/v1/credentials", body: { device: "dev-1", name: "planner-access" } },
+      { method: "GET", path: "/v1/credentials/c%201", body: undefined },
+      { method: "POST", path: "/v1/credentials/c1/sealed", body: { sealed: "BASE64" } },
+      { method: "POST", path: "/v1/credentials/c1/cancel", body: {} },
+      { method: "GET", path: "/v1/jobs/j%201/branch-repairs", body: undefined },
+      { method: "GET", path: "/v1/branch-repairs/r1", body: undefined },
+      { method: "POST", path: "/v1/branch-repairs/r1/approve", body: { tip: "a", target: "b" } },
+      { method: "POST", path: "/v1/branch-repairs/r1/decline", body: {} },
+    ]);
+  });
+
   it("a device reports its set with an optional command id", async () => {
     const keys = await generateDeviceKeys();
     const { f, seen } = fakeFetch({ ok: true });

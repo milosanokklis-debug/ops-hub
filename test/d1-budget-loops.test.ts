@@ -295,6 +295,20 @@ async function requestFor(name: string): Promise<Request> {
     ]);
     return path.startsWith("/d/") ? deviceReq(work, method, path.slice(5), {}) : personReq(method, path.slice(3));
   }
+  if (path.includes("/credentials/seed-credential")) {
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, started_at) VALUES ('seed-credential', 'credential', ?1, 'running', ?2, 'person:o', ?2)").bind(hub.id, new Date(NOW).toISOString()),
+      env.DB.prepare("INSERT OR IGNORE INTO sealed_credentials (device_id, command_id, name, public_key) VALUES (?, 'seed-credential', 'planner-access', 'B')").bind(hub.id),
+    ]);
+    return path.startsWith("/d/") ? deviceReq(hub, method, path.slice(5), {}) : personReq(method, path.slice(3));
+  }
+  if (path.endsWith("/branch-repairs") || path === "/v1/branch-repairs/seed-repair-0") {
+    const sha = (n: number) => String(n).repeat(40);
+    await env.DB.batch([0, 1, 2].map((n) =>
+      env.DB.prepare("INSERT OR IGNORE INTO branch_repairs (id, job_id, repo, tip, target, commits, why, device_id, state, created_at, updated_at) VALUES (?, 'job-100', 'o/r', ?, ?, '[]', 'w', ?, ?, ?, ?)")
+        .bind(`seed-repair-${n}`, sha(n), sha(n + 3), hub.id, n ? "done" : "open", new Date(NOW).toISOString(), new Date(NOW).toISOString())));
+    return personReq(method, path.slice(3));
+  }
   if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);

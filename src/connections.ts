@@ -1,7 +1,7 @@
 /** Contract v3.66: device connection status (never a token), its scrub and the owner fix step of each kind. */
 import { badBody, isoTime, oneOf, onlyKeys, reqStr, str } from "./validate";
 
-export const CONNECTION_KINDS = ["claude_login", "claude_ai_connector", "mcp_server", "github", "personal_agent"] as const;
+export const CONNECTION_KINDS = ["claude_login", "claude_ai_connector", "mcp_server", "github", "personal_agent", "device_credential"] as const;
 export const CONNECTION_SOURCES = ["opsctl", "ops-pc"] as const;
 export const CONNECTION_STATES = ["connected", "expiring", "expired", "failing", "unknown"] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
@@ -64,8 +64,8 @@ const CONNECTORS_URL = "https://claude.ai/settings/connectors";
 /** v3.107: opsctl marks an MCP server attached to one lane in `detail`, with how it is signed in to and its host. */
 const LANE_SERVER = /^lane (login|key|open): /;
 
-/** The owner's fix step for one connection; a Claude login (v3.105) and a lane server's login (v3.107) start on the site. */
-export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null; lane: string }, device: string): Fix {
+/** The owner's fix step for one connection; a Claude login (v3.105), a lane server's login (v3.107) and a credential (v3.110) are done on the site. */
+export function fixFor(c: { kind: string; name: string; detail: string | null; account: string | null }, device: string): Fix {
   const as = c.account ? ` (signed in as ${c.account})` : "";
   switch (c.kind) {
     case "claude_login":
@@ -81,11 +81,13 @@ export function fixFor(c: { kind: string; name: string; detail: string | null; a
         case "login":
           return { owner_only: true, text: `Sign in to ${c.name} from the site's Connections page.` };
         case "key":
-          return { owner_only: true, text: `On ${device}, run \`${c.lane === "hub" ? "OPSCTL_INSTANCE=hub " : ""}opsctl connections key ${c.name}\` and paste the key.` };
+          return { owner_only: true, text: `Add the key of ${c.name} for ${device} on the site's Connections page.` };
         case "open":
           return { owner_only: true, text: `${c.name} needs no login: re-test ${device} from the Connections page.` };
       }
       return { owner_only: true, text: `On ${device}, start \`claude\`${as}, run /mcp, pick ${c.name} and choose Authenticate.` };
+    case "device_credential":
+      return { owner_only: true, text: `Add ${c.name} for ${device} on the site's Connections page.` };
     case "personal_agent": {
       const [agent, label] = c.name.split(":", 2);
       return agent === "canvas"

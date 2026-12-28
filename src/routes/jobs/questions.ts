@@ -4,6 +4,7 @@ import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
+import { nextAsk } from "../branch-repairs";
 import { wrongLane } from "../tasks";
 import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
 
@@ -137,6 +138,7 @@ export async function answer(c: Ctx): Promise<Response> {
       `EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ? AND audience = 'owner')
        AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state NOT IN ('draft', 'qualifying', 'needs_answers'))
        AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`, [qid, qtoken, q.job_id, q.job_id]),
+    ...(q.audience === "steven" ? [] : await nextAsk(db, q.job_id, meta(c, "flag.set"), null)),
     // v3.7: a device answer is activity on the job.
     db.prepare(`UPDATE jobs SET last_activity_at = ? WHERE id = ? AND ? IS NOT NULL AND ${answered}`).bind(activity(c), q.job_id, activity(c), qid, qtoken),
     // v3.11: a device answer to an owner question leaves an audit row, only when the answer was written.

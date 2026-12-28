@@ -509,9 +509,9 @@
     {
       "name": "POST /d/v1/checks/claim",
       "runs_per_day": 600,
-      "max_rows_read": 92,
+      "max_rows_read": 80,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.97: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day."
+      "note": "v3.97: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day. v3.110: bound 92 -> 80 (1.3 times) to make room for the owner-action entries."
     },
     {
       "name": "POST /d/v1/checks/{id}/release",
@@ -741,7 +741,31 @@
       "name": "POST /d/v1/connections",
       "runs_per_day": 1,
       "max_rows_read": 20,
-      "note": "v3.107: only a report in which an MCP server turns connected (a few a week) looks for the helpmee that asked for it: the active flags by their partial index, each with its job by primary key (measured 12). Every other report reads only the device's own rows."
+      "note": "v3.107: only a report in which an MCP server turns connected (a few a week) looks for the helpmee that asked for it: the active flags by their partial index, each with its job by primary key (measured 12). Every other report reads only the device's own rows. v3.110: the same for a device credential."
+    },
+    {
+      "name": "GET /v1/credentials/seed-credential",
+      "runs_per_day": 40,
+      "max_rows_read": 6,
+      "note": "v3.110: the planner polls one credential request every 3 s only while it runs and the tab is visible (a few a month, about 40 reads each, 300 at most in its 15 minutes). The command, its device and its sealed row by unique keys."
+    },
+    {
+      "name": "POST /d/v1/credentials/seed-credential/take",
+      "runs_per_day": 40,
+      "max_rows_read": 6,
+      "note": "v3.110: the device asks for the sealed text every 3 s while its request is open, as the sign-in does (about 40 reads each, 300 at most). The same unique-key reads plus the device's auth reads."
+    },
+    {
+      "name": "GET /v1/jobs/job-100/branch-repairs",
+      "runs_per_day": 200,
+      "max_rows_read": 10,
+      "note": "v3.110: the job page reads the job's branch repairs on load, at most 20 of them through branch_repairs_job (normally none or one), each with its command by primary key."
+    },
+    {
+      "name": "GET /v1/branch-repairs/seed-repair-0",
+      "runs_per_day": 40,
+      "max_rows_read": 6,
+      "note": "v3.110: the planner polls one running branch repair every 3 s only while it runs and the tab is visible (seconds to a minute, a few a month); the device reads it once before it moves the branch. The repair and its command by primary key."
     }
   ]
 }
