@@ -140,6 +140,19 @@ describe("branch repair requests (v3.110)", () => {
     expect(await read(r.id)).toMatchObject({ state: "running" });
   });
 
+  it("the asking device reads whether the owner approved, and for which command; another device reads nothing", async () => {
+    const { d, r } = await filed();
+    const seen = async () => (await (await deviceCall(d, "GET", `/branch-repairs/${r.id}`)).json()) as Repair & { command_id: string | null };
+    expect(await seen()).toMatchObject({ state: "open", command_id: null });
+    await approve(r.id);
+    const c = await claim(d);
+    expect(await seen()).toMatchObject({ id: r.id, state: "running", command_id: c.id, tip: TIP, target: TARGET, commits });
+    expect(await status(deviceCall(await makeDevice("hub"), "GET", `/branch-repairs/${r.id}`))).toBe(403);
+    expect(await read(r.id)).not.toHaveProperty("command_id");
+    await env.DB.prepare("UPDATE commands SET state = 'done', result = NULL WHERE id = ?").bind(c.id).run();
+    expect(await seen()).toMatchObject({ state: "failed" });
+  });
+
   it("another device reports nothing, and a result is one of three", async () => {
     const { d, r } = await running();
     expect(await status(result(await makeDevice("hub"), r.id, "done"))).toBe(403);
