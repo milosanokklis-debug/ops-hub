@@ -474,7 +474,7 @@
       "name": "GET /d/v1/projects/seed-p1",
       "runs_per_day": 8,
       "max_rows_read": 440,
-      "note": "v3.116 (175f4879): the listener reads the mode of a project that is not active, while it holds a review job of it, to decide on QA Kevin. Once per project and listener start (the mode changes only while planning; active projects' modes come with GET /projects), counted as 8 a day. Measured 352: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own reads of active projects, which are older than this entry. allow_scan: a scheduled job's after-job by primary key.",
+      "note": "v3.116 (175f4879): the listener reads the mode of a project that is not active, while it holds a review job of it, to decide on QA Kevin. Once per project and listener start (the mode changes only while planning; active projects' modes come with GET /projects), counted as 8 a day. Measured 352: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own reads of active projects, which are older than this entry. allow_scan: each section's job state by primary key.",
       "allow_scan": [
         "correlated:jobs"
       ]
