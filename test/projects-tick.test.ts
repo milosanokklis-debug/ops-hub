@@ -364,3 +364,43 @@ describe("v3.77 an AUTO project waits at the done gate", () => {
     expect(await verifyAt(plan.id)).toBeNull();
   });
 });
+
+describe("v3.116 a managed project gets one Taskmaster check, at its end", () => {
+  const checks = async (id: string) =>
+    (await env.DB.prepare("SELECT c.job_id, c.trigger, c.state FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = ?").bind(id).all()).results;
+  const finish = (id: string, at: number) =>
+    env.DB.prepare("UPDATE jobs SET state = 'done', handoff = '# handoff', closed_at = ? WHERE id = ?").bind(new Date(at).toISOString(), id).run();
+  /** A project with three finished sections; "b" finished last. */
+  async function finished(mode: string, drive: string) {
+    const p = await activeProject([sec("a"), sec("b"), sec("c")]);
+    await env.DB.prepare("UPDATE projects SET mode = ?, goal = 'g', drive = ? WHERE id = ?").bind(mode, drive, p.id).run();
+    const ends: Record<string, number> = { a: t0 + 1000, b: t0 + 9000, c: t0 + 5000 };
+    for (let i = 0; i < 3; i++) {
+      await tick(t0 + i * TICK);
+      for (const j of await sectionJobs(p.id)) if (j.state !== "done") await finish(j.id, ends[j.section_key]);
+      expect(await checks(p.id)).toEqual([]);
+    }
+    return p.id;
+  }
+
+  it.each(["auto", "plan"])("queues exactly one on the job that finished last (%s drive), and a second loop adds none", async (drive) => {
+    const id = await finished("managed", drive);
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    await projectsLoop(env.DB, t0 + 4 * TICK);
+    const last = (await sectionJobs(id)).find((j) => j.section_key === "b")!;
+    expect(await checks(id)).toEqual([{ job_id: last.id, trigger: "done", state: "waiting" }]);
+    expect((await getProject(id)).state).toBe(drive === "auto" ? "active" : "done");
+  });
+
+  it("overlapping loop runs queue one", async () => {
+    const id = await finished("managed", "auto");
+    await Promise.all([projectsLoop(env.DB, t0 + 3 * TICK), projectsLoop(env.DB, t0 + 3 * TICK)]);
+    expect(await checks(id)).toHaveLength(1);
+  });
+
+  it("a classic project's end queues none: its jobs have their own checks", async () => {
+    const id = await finished("classic", "auto");
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    expect(await checks(id)).toEqual([]);
+  });
+});
