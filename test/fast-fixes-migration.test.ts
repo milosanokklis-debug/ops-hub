@@ -8,7 +8,7 @@ const add = (id: string, pr: string, state = "open", more: Record<string, string
   return db.prepare(`INSERT INTO fast_fixes (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).bind(...Object.values(row)).run();
 };
 
-it("migration 0081 adds the fast fixes and refuses a row that skips a step", async () => {
+it("migration 0082 adds the fast fixes and refuses a row that skips a step", async () => {
   await applyD1Migrations(db, env.TEST_MIGRATIONS);
   await db.batch([
     db.prepare("INSERT INTO projects (id, lane, title, proposal, repos, idempotency_key, created_by, created_at, updated_at) VALUES ('p1', 'work', 't', 'p', '[]', 'k', 'c', ?1, ?1)").bind(at),

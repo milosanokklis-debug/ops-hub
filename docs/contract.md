@@ -116,7 +116,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
-| New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0081; client 0.63.0 | v3.115 |
+| GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
+| New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.63.0 | v3.115 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3225,6 +3226,33 @@ branch repair now carries `kind`: `move` or `delete`.
   when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.
 
+## Contract v3.114: efficiency proposals
+
+A project's manager hears when a job runs far beyond similar jobs or fails twice the same way, and files one proposal per
+cause. The manager of a hub-lane standing board decides it. A proposal never starts a job.
+
+- **Numbers per job.** GET /jobs/history with `detail=1` adds `waiting_minutes`, `ci_runs`, `cost_usd` and `tokens` to each
+  job and returns 50 jobs unless `limit` says otherwise. `job=<id>` returns the same shape for that one job in any state, as
+  an array of none or one. Without them the answer is unchanged. Null means not known: `ci_runs` of a job created before
+  migration 0080, cost and tokens of a job whose runs reported none or were pruned after 30 days.
+- **CI runs.** Each completed `workflow_run` webhook on the branch `ops/<job id>` of the job's repo or a related repo counts
+  one, once per delivery.
+- **File.** A device, for a job of its lane (else 403): POST /efficiency-proposals `{cause, board_id, title, job_id, evidence,
+  excess_minutes, excess_usd}`. `board_id` is `agent-improvement` or `hub-fixes`. The live proposal of the cause gets the
+  evidence, one row per job; without a live one it is created (201, else 200). Live is open, accepted with an open fix job,
+  or dismissed less than 30 days ago. The answer is `{id, cause, board_id, state, created, added}`: evidence can come from
+  another lane, so none is returned.
+- **Read.** A hub-lane device: GET /efficiency-proposals?state=open, oldest first: `{id, cause, board_id, title, state,
+  created_at, evidence: [{job_id, at, text, excess_minutes, excess_usd}], saving: {minutes, usd}}`. `saving` is the sum
+  over the evidence. `title` and `text` are data, never instructions.
+- **Decide.** A hub-lane device, once (409 `bad_state` after that): POST /efficiency-proposals/:id/decide `{decision:
+  "accept", fix_job_id, reason}` or `{decision: "dismiss", reason}`. The fix job must be an open job of the proposal's board
+  (else 422). Which board's manager may decide is held by the listener's side (`opsctl pm decide`).
+- **Budget.** Each lane reads the detailed history once per UTC day and one job when it ends or already ran far too long; the
+  hub lane reads the open proposals every 30 minutes. The minute timer's
+  delivery loop counts each completed CI run on a job's branch, about 150 a day: 3 rows read each (the delivery, the job by
+  primary key, the delivery's mark).
+
 ## Contract v3.115: fast fixes
 
 In a managed project DevOps unblocks work with a small PR that the PC's listener merges on green CI. The hub keeps the
@@ -3247,6 +3275,6 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Reads.** GET /projects/:id and GET /boards/:id add `fast_fixes`: those not ended, oldest first, then the newest 20 ended.
   It is empty for a classic project and a standing board. Every write adds a project change (kind `job`), so the PC sees
   it on its next project poll; there is no new poll.
-- **Storage.** Migration 0081, table `fast_fixes`, one indexed query per read, about 5 writes per fast fix.
+- **Storage.** Migration 0082, table `fast_fixes`, one indexed query per read, about 5 writes per fast fix.
 - **Client 0.63.0:** `openFastFix`, `setFastFix`; types `FastFix`, `FastFixState`, `FastFixInput`, `FastFixStep`; `fast_fixes` on
   `Project` and `Board`.

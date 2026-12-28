@@ -42,6 +42,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - conversations: `GET /conversations/:id`, `POST /conversations/:id/messages`
 - credentials: `POST[p] /credentials`, `GET[p] /credentials/:id`, `POST[p] /credentials/:id/cancel`, `POST[d] /credentials/:id/key`, `POST[d] /credentials/:id/result`, `POST[p] /credentials/:id/sealed`, `POST[d] /credentials/:id/take`
 - devices: `GET[p] POST[p] /devices`
+- efficiency-proposals: `GET[d] POST[d] /efficiency-proposals`, `POST[d] /efficiency-proposals/:id/decide`
 - events: `GET[p] /events`
 - fast-fixes: `POST[d] /fast-fixes`, `POST[d] /fast-fixes/:id`
 - feeds: `POST[d] /feeds/health`
