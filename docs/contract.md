@@ -3305,5 +3305,5 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
 - **For the device.** The check looks like any other. The device sees from the project (`mode`, `verify_requested_at`,
   `state`) that it covers the whole project, and tests the goal across the PRs of all its done jobs.
 - **D1 reads per day.** No new loop. `loop:checks` reads one project row per newly finished job; `loop:projects` reads more
-  only on the tick a project ends. The listener reads GET /projects/:id once per start for a project that is not active and
-  has a job in review. Bounds are in `budget/d1-budget.json`.
+  only on the tick a project ends. opsctl reads a project's mode from GET /boards/:id, about 70 times a
+  day: in `opsctl job`, and every 10 minutes while a job of a project that is not active waits in review. Bounds are in `budget/d1-budget.json`.

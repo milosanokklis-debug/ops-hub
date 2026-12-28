@@ -428,8 +428,8 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     ]));
   });
 
-  it("v3.116: the listener's read of a project's mode has a budget entry", () => {
-    expect(endpoints.map((e) => e.name)).toContain("GET /d/v1/projects/seed-p1");
+  it("v3.116: opsctl's reads of a project's mode are counted on the board read", () => {
+    expect(endpoints.find((e) => e.name === "GET /d/v1/boards/seed-p1")).toMatchObject({ runs_per_day: 370, note: expect.stringContaining("70 reads of a project's mode") });
   });
 
   it("every tick loop has a budget entry", () => {
