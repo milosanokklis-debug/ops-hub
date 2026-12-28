@@ -123,7 +123,7 @@ async function claim(c: Ctx): Promise<Response> {
   const [upd] = await db.batch([
     db.prepare(
       `UPDATE consoles SET state = 'running', turn_id = ?5, turn_kind = ?6, turn_device_id = ?7, turn_token_hash = ?8, turn_claimed_at = ?9,
-         turn_expires_at = ?10, turn_resets = resets, status = NULL, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
+         turn_expires_at = ?10, turn_resets = resets, status = NULL, turn_from_seq = consumed_seq, consumed_seq = ?1, updated_at = ?9, ${remainder("?1")}
        WHERE ${same("?11")} RETURNING session_id`,
     ).bind(upto, lane, cur.consumed_seq, cur.turn_id ?? "", turnId, stored, me, await hashTurnToken(token), at, expires, terminal),
     ...ended(turnId),

@@ -17,7 +17,7 @@ export const MAX_TERMINALS = 3;
 
 export interface ConsoleRow {
   lane: ConsoleKey; terminal: number; project_id: string | null; name: string | null; closed_at: string | null; state: string; session_id: string | null; reset_at: string | null; resets: number; status: string | null;
-  consumed_seq: number; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
+  consumed_seq: number; turn_from_seq: number | null; owner_waiting_at: string | null; first_event_at: string | null; last_event_at: string | null; events_waiting: number; urgent_waiting_at: string | null;
   turn_id: string | null; turn_kind: string | null; turn_device_id: string | null; turn_token_hash: string | null;
   turn_claimed_at: string | null; turn_expires_at: string | null; turn_resets: number | null;
 }
@@ -117,13 +117,16 @@ export interface MessageRow { seq: number; lane: string; terminal: number; role:
 export const MSG_COLS = "seq, lane, terminal, role, kind, body, created_at";
 export const shapeMessage = (m: MessageRow) => ({ ...m, body: JSON.parse(m.body) as Record<string, unknown> });
 
-/** An owner message into an open terminal (no row when it is closed) and the wake of its console, for one batch. */
-export const ownerMessage = (db: D1Database, lane: string, terminal: number, body: Record<string, unknown>, at: string) => [
+/**
+ * An owner message into an open terminal (no row when it is closed) and the wake of its console, for one batch.
+ * v3.112: `fromOwner` only when the owner himself typed it; his approval of a ref deletion counts in no other message.
+ */
+export const ownerMessage = (db: D1Database, lane: string, terminal: number, body: Record<string, unknown>, at: string, fromOwner = false) => [
   db.prepare(
-    `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at)
-     SELECT ?1, ?2, 'owner', 'text', ?3, ?4 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
+    `INSERT INTO console_messages (lane, terminal, role, kind, body, created_at, from_owner)
+     SELECT ?1, ?2, 'owner', 'text', ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM consoles WHERE lane = ?1 AND terminal = ?2 AND closed_at IS NULL)
      RETURNING ${MSG_COLS}`,
-  ).bind(lane, terminal, JSON.stringify(body), at),
+  ).bind(lane, terminal, JSON.stringify(body), at, fromOwner ? 1 : 0),
   db.prepare("UPDATE consoles SET owner_waiting_at = COALESCE(owner_waiting_at, ?), updated_at = ? WHERE lane = ? AND terminal = ? AND closed_at IS NULL")
     .bind(at, at, lane, terminal),
 ];

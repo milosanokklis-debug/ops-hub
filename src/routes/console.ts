@@ -1,4 +1,5 @@
 /** Contract v3.16 person routes: a person reads and drives both lanes' consoles; v3.59 adds terminals (?terminal=, 1 when absent); v3.80 an optional via "concierge" on an owner message; v3.92 the concierge console, messaged by a verified owner only. */
+import { isOwner } from "../auth";
 import { iso } from "../time";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -53,7 +54,7 @@ async function postMessage(c: Ctx): Promise<Response> {
   if (b.via !== undefined && b.via !== "concierge") throw bad("via must be \"concierge\"");
   // A concierge message names its owner, so every action of its turn can be logged under them.
   const body = { text, ...(b.via === undefined ? {} : { via: b.via }), ...(lane === "concierge" ? { owner: c.caller.actor.slice("person:".length) } : {}) };
-  const [ins] = await c.env.DB.batch(ownerMessage(c.env.DB, lane, terminal, body, iso(c.now)));
+  const [ins] = await c.env.DB.batch(ownerMessage(c.env.DB, lane, terminal, body, iso(c.now), isOwner(c.caller) && b.via === undefined));
   const m = (ins.results as MessageRow[])[0];
   if (!m) throw notFound(`no open terminal ${terminal}`);
   return json(shapeMessage(m), 201);

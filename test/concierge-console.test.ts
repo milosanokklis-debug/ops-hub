@@ -78,7 +78,8 @@ describe("concierge console (v3.92)", () => {
 describe("migration 0059 (concierge console), applied after 0060 as in production", () => {
   it("keeps every console row, message, archive, index, trigger and seq counter, and adds the concierge console", async () => {
     const mig = env.MIG_DB;
-    const all = env.TEST_MIGRATIONS;
+    // 0078 adds columns to the rebuilt tables; in production it runs after 0059.
+    const all = env.TEST_MIGRATIONS.filter((m) => m.name < "0078");
     await applyD1Migrations(mig, all.filter((m) => !m.name.startsWith("0059")));
     const at = "2026-12-01T10:00:00.000Z";
     await mig.batch([
