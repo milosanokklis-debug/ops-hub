@@ -86,6 +86,15 @@ async function processOne(db: D1Database, d: { id: string; event: string; payloa
       ).bind(p.repository.full_name, w.name, w.head_branch, w.conclusion ?? null, w.html_url ?? null, now));
       result = "ci_status";
     }
+    // v3.114: a completed run on a job's branch counts on that job. updated_at stays: GET /jobs/history sorts by it.
+    const jobId = /^ops\/(.+)$/.exec(String(w?.head_branch))?.[1];
+    if (d.event === "workflow_run" && p.action === "completed" && jobId && typeof p.repository?.full_name === "string") {
+      stmts.push(db.prepare(
+        `UPDATE jobs SET ci_runs = ci_runs + 1 WHERE id = ?1
+           AND (lower(repo) = lower(?2) OR EXISTS (SELECT 1 FROM json_each(COALESCE(related_repos, '[]')) WHERE lower(value) = lower(?2)))`,
+      ).bind(jobId, p.repository.full_name));
+      result = "ci_runs";
+    }
     const url = p.pull_request?.html_url;
     if (d.event === "pull_request" && p.action === "closed" && p.pull_request?.merged === true && typeof url === "string") {
       const token = newToken();
