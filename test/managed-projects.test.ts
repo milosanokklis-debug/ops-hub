@@ -98,6 +98,23 @@ describe("project mode and goal (v3.103)", () => {
     expect((await get(p.id)).goal).toBe("mine");
   });
 
+  it("only the owner moves a started managed project back to planning, where its goal is open again", async () => {
+    const other = await accessToken({ sub: "", common_name: "other.access" });
+    const p = await managed({ goal: "first" });
+    await plan(p.id);
+    expect((await start(p.id)).status).toBe(200);
+    const back = (id: string, token?: string) => personCall("POST", `/projects/${id}/state`, { state: "planning" }, token);
+    expect(await refusal(await back(p.id, other))).toMatchObject({ status: 403, error: "forbidden" });
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "paused" }, other)).status).toBe(200);
+    expect(await refusal(await back(p.id, other))).toMatchObject({ status: 403, error: "forbidden" });
+    expect((await get(p.id)).state).toBe("paused");
+    expect((await back(p.id)).status).toBe(200);
+    const classic = await newProject();
+    await plan(classic.id);
+    expect((await start(classic.id)).status).toBe(200);
+    expect((await back(classic.id, other)).status).toBe(200);
+  });
+
   it("a service token still sets the goal of a started classic project", async () => {
     const p = await newProject();
     await plan(p.id);
