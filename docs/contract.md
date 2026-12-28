@@ -3307,4 +3307,4 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
 - **D1 reads per day.** No new loop. `loop:checks` reads one project row per newly finished job; `loop:projects` reads more
   only on the tick a project ends. opsctl reads a project's mode from GET /boards/:id, about 90 times a
   day (`opsctl job`, a job of a project that is not active waiting in review, a check), and a managed project in full
-  for its check, about 8 times. Bounds are in `budget/d1-budget.json`.
+  for its check, about 8 times, with one GET /jobs/:id for each other finished job, about 40. Bounds are in `budget/d1-budget.json`.
