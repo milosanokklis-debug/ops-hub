@@ -398,17 +398,51 @@ describe("v3.116 a managed project gets one Taskmaster check, at its end", () =>
     expect(await checks(id)).toHaveLength(1);
   });
 
-  it.each([["checking", "c"], ["waiting", "b"]])("a to-do recheck that is %s on the last job does not cost the project its check", async (state, on) => {
-    const id = await finished("managed", "auto");
-    const job = Object.fromEntries((await sectionJobs(id)).map((j) => [j.section_key, j.id]));
-    await env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, state, queued_at) SELECT 'recheck-' || id, id, lane, 1, 'todo_ticked', ?, ? FROM jobs WHERE id = ?")
-      .bind(state, new Date(t0).toISOString(), job.b).run();
+  const recheck = (jobId: string, state: string) =>
+    env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, state, queued_at) SELECT 'recheck-' || id, id, lane, 1, 'todo_ticked', ?, ? FROM jobs WHERE id = ?")
+      .bind(state, new Date(t0).toISOString(), jobId).run();
+
+  it.each([["auto", 1], ["plan", 1], ["auto", 3]])("waits for a running recheck of a section job, then ends with its check (%s drive, %i sections left)", async (drive, left) => {
+    const id = await finished("managed", drive);
+    if (left === 1) await env.DB.prepare("UPDATE project_sections SET skipped_at = ? WHERE project_id = ? AND key != 'b'").bind(new Date(t0).toISOString(), id).run();
+    const b = (await sectionJobs(id)).find((j) => j.section_key === "b")!.id;
+    await recheck(b, "checking");
     await projectsLoop(env.DB, t0 + 3 * TICK);
-    // A waiting recheck starts after the end, so it is the project's check; a running one started before it.
-    const recheck = { job_id: job.b, trigger: "todo_ticked", state };
-    const all = await checks(id);
-    expect(all).toHaveLength(on === "b" ? 1 : 2);
-    expect(all).toEqual(expect.arrayContaining(on === "b" ? [recheck] : [recheck, { job_id: job[on], trigger: "done", state: "waiting" }]));
+    expect(await getProject(id)).toMatchObject({ state: "active", verify_requested_at: null });
+    expect(await checks(id)).toEqual([{ job_id: b, trigger: "todo_ticked", state: "checking" }]);
+
+    await env.DB.prepare("UPDATE job_checks SET state = 'settled', outcome = 'confirmed' WHERE job_id = ?").bind(b).run();
+    await projectsLoop(env.DB, t0 + 4 * TICK);
+    expect((await getProject(id)).state).toBe(drive === "auto" ? "active" : "done");
+    expect(await checks(id)).toEqual([{ job_id: b, trigger: "todo_ticked", state: "settled" }, { job_id: b, trigger: "done", state: "waiting" }]);
+  });
+
+  it("a recheck still waiting on the last job is the project's check", async () => {
+    const id = await finished("managed", "auto");
+    const b = (await sectionJobs(id)).find((j) => j.section_key === "b")!.id;
+    await recheck(b, "waiting");
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    expect(await getProject(id)).toMatchObject({ verify_requested_at: new Date(t0 + 3 * TICK).toISOString() });
+    expect(await checks(id)).toEqual([{ job_id: b, trigger: "todo_ticked", state: "waiting" }]);
+  });
+
+  it.each([["managed", 409], ["classic", 200]])("POST /finish before the loop saw the end: %s answers %i", async (mode, status) => {
+    const id = await finished(mode, "auto");
+    expect((await personCall("POST", `/projects/${id}/finish`, { proof: "ok" })).status).toBe(status);
+    if (mode === "classic") return;
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    expect((await personCall("POST", `/projects/${id}/finish`, { proof: "ok" })).status).toBe(200);
+    expect(await checks(id)).toHaveLength(1);
+  });
+
+  it("a switch to plan after the end adds no second check", async () => {
+    const id = await finished("managed", "auto");
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    await env.DB.prepare("UPDATE job_checks SET state = 'settled', outcome = 'confirmed' WHERE job_id IN (SELECT id FROM jobs WHERE project_id = ?)").bind(id).run();
+    await env.DB.prepare("UPDATE projects SET drive = 'plan' WHERE id = ?").bind(id).run();
+    await projectsLoop(env.DB, t0 + 4 * TICK);
+    expect((await getProject(id)).state).toBe("done");
+    expect(await checks(id)).toHaveLength(1);
   });
 
   it("a classic project's end queues none: its jobs have their own checks", async () => {
