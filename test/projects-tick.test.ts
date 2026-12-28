@@ -377,7 +377,7 @@ describe("v3.116 a managed project gets one Taskmaster check, at its end", () =>
     const ends: Record<string, number> = { a: t0 + 1000, b: t0 + 9000, c: t0 + 5000 };
     for (let i = 0; i < 3; i++) {
       await tick(t0 + i * TICK);
-      for (const j of await sectionJobs(p.id)) if (j.state !== "done") await finish(j.id, ends[j.section_key]);
+      for (const j of await sectionJobs(p.id)) if (j.state !== "done") await finish(j.id, ends[j.section_key!]);
       expect(await checks(p.id)).toEqual([]);
     }
     return p.id;

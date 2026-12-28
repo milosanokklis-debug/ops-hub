@@ -101,7 +101,8 @@
       "name": "loop:projects",
       "runs_per_day": 288,
       "max_rows_read": 150,
-      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key.",
+      "one_off_max_rows_read": 250,
+      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key. v3.116: measured 119, as before; the one tick on which a project ends (one_off, once per project; a managed one then queues its check) measured 204 with one more project of three sections.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -132,7 +133,7 @@
       "name": "loop:checks",
       "runs_per_day": 288,
       "max_rows_read": 42,
-      "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
+      "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows. v3.116: one projects row by primary key per newly finished job, to leave out managed projects; measured 28, as before."
     },
     {
       "name": "loop:deliver",

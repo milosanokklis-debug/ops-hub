@@ -2,6 +2,7 @@
 import { placeJob, type Purpose } from "./boards";
 import { eventFor, newToken } from "./events";
 import { APPROVES_ITSELF } from "./limits";
+import { queueProjectEnd } from "./loops/checks";
 import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
@@ -202,7 +203,8 @@ type StepProject = { id: string; lane: string; title: string; drive: string; ver
 
 /**
  * One project's step. v3.77: an AUTO project whose sections are all done or skipped stays active: the first time, it
- * sets verify_requested_at and waits for the manager's POST /projects/:id/finish.
+ * sets verify_requested_at and waits for the manager's POST /projects/:id/finish. v3.116: a managed project's end
+ * queues its one Taskmaster check.
  */
 export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], at: string): D1PreparedStatement[] {
   const states = sectionStates(rows);
@@ -228,6 +230,7 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
           .bind(at, at, token, p.id),
         eventFor(db, "projects", token, { at, actor: HUB, type: "project.change" }, PROJECT_DATA),
         logChange(db, "projects", token, { kind: "scope", text: "all sections finished; waiting for the manager's final verification" }, HUB, at),
+        queueProjectEnd(db, p.id, token, at),
       );
       return out;
     }
@@ -236,6 +239,7 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
       db.prepare("UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active'").bind(at, token, p.id),
       eventFor(db, "projects", token, m, PROJECT_DATA),
       logChange(db, "projects", token, { kind: "scope", text: "state active -> done (every section done or skipped)" }, HUB, at),
+      queueProjectEnd(db, p.id, token, at),
     );
     return out;
   }

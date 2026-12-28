@@ -116,6 +116,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
+| GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last. No route, shape or migration changes; no client change; see v3.116 | v3.116 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2741,7 +2742,7 @@ A finished job gets a check: the Taskmaster tests it end to end and the hub stor
 **The queue** (`loop:checks`, every 5 minutes). A check is `waiting`, `checking` or `settled`; a job has at most one that
 is not settled. Its `trigger`: `done` (the job finished), `fix_done` (every fix job of its last check ended), `todo_ticked`
 (the owner did a step), `backlog` (once: at most 20 jobs per lane finished in the 7 days before migration 0061). No check:
-auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
+jobs of a managed project when they finish (v3.116), auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
 check filed. The waiting check of a job that is cancelled settles as `cannot_verify`. Setting `taskmaster_daily` (0..200, default 24) caps the runs per lane and UTC day; 0 turns them off.
 
 | Route | Who | Rule |
@@ -3223,3 +3224,16 @@ branch repair now carries `kind`: `move` or `delete`.
   name by primary key. The device reads the request up to 3 times per run, and starts a run without a result again only
   when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.
+
+## Contract v3.116: one Taskmaster check per managed project
+
+- **Managed projects.** A finished job of a project with `mode: managed` queues no check: not in `loop:checks`, not in the
+  backlog, not when it finishes again while a check runs. When every section is done or skipped, the write that sets
+  `verify_requested_at` (AUTO) or `state: done` (PLAN) also queues one check, trigger `done`, on the project's section job
+  that finished last. It happens once per project; a job that v3.97 leaves out is passed over.
+- **Rechecks stay.** `fix_done` and `todo_ticked` work as in v3.97, also in a managed project.
+- **Everything else** is checked as before: classic projects, standing boards and jobs without a project.
+- **For the device.** The check looks like any other. The device sees from the project (`mode`, `verify_requested_at`,
+  `state`) that it covers the whole project, and tests the goal across the PRs of all its done jobs.
+- **D1 reads per day.** No new loop. `loop:checks` reads one project row per newly finished job; `loop:projects` reads more
+  only on the tick a project ends. Bounds are in `budget/d1-budget.json`.

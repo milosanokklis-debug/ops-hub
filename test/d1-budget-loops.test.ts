@@ -426,6 +426,15 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     });
   });
 
+  // v3.116: the tick that queues a managed project's one check; last, so no entry above reads its project.
+  it("loop:projects stays within its one-off bound on the tick a managed project ends", async () => {
+    await seedAutoProject("managed-end");
+    await env.DB.prepare("UPDATE projects SET mode = 'managed', goal = 'g', verify_requested_at = NULL WHERE id = 'managed-end'").run();
+    const e = loops.find((l) => l.name === "loop:projects")!;
+    await check({ ...e, max_rows_read: e.one_off_max_rows_read! }, (cenv) => hubLoops(cenv, NOW, () => {}).find(([n]) => n === "projects")![1]());
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
+  });
+
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {
     const e = { name: "loop:selftest", runs_per_day: 1, max_rows_read: 100, note: "" };
     await expect(check(e, (cenv) => cenv.DB.prepare("SELECT * FROM heartbeats").all())).rejects.toThrow(/over its bound/);
