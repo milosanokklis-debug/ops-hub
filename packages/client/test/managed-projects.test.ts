@@ -54,3 +54,12 @@ it("v3.108 sends a limits list and reads the limits and the draft", async () => 
   expect(set.limits?.version).toBe(1);
   expect(h.seen).toEqual([["PATCH /d/v1/projects/p1", { limits }], ["PATCH /v1/projects/p1", { limits: { notes: ["n"] } }]]);
 });
+
+it("v3.109 the owner writes to a board's manager and reads the board's log", async () => {
+  const entry = { seq: 7, board_id: "hub-fixes", kind: "message", job_id: null, text: "Fix CI first", actor: "person:o", created_at: "2026-12-27T10:00:00.000Z", read_at: null };
+  const h = hub(entry, { board: { id: "hub-fixes" }, jobs: {}, log: [entry] });
+  const me = personClient({ baseUrl: BASE, fetch: h.fetch });
+  expect((await me.sendBoardMessage("hub-fixes", "Fix CI first")).seq).toBe(7);
+  expect((await me.getBoard("hub-fixes")).log?.[0].text).toBe("Fix CI first");
+  expect(h.seen[0]).toEqual(["POST /v1/boards/hub-fixes/messages", { text: "Fix CI first" }]);
+});

@@ -11,9 +11,10 @@ async function v3Job(c: Ctx, id: string) {
   return cur;
 }
 
-/** v3.98: a done job takes no flag, but a project's plan job is done once the project starts and still calls the owner. */
-const TAKES_FLAG = "(state != 'done' OR (project_role = 'plan' AND ? = 'helpmee'))";
-const refused = (j: { state: string; project_role: string | null }, kind: string) => j.state === "done" && !(j.project_role === "plan" && kind === "helpmee");
+/** v3.98: a done job takes no flag, but a project's plan job is done once the project starts and still calls the owner. v3.109: so does the project
+ *  manager of a standing board, whose jobs may all be done; opsctl's update pass still needs the refusal of its own HELPMEE. */
+const callsOwner = (j: { project_id: string | null; project_role: string | null }, kind: string, reason: string) =>
+  kind === "helpmee" && (j.project_role === "plan" || (!j.project_id && /^PM( limit)?: /.test(reason)));
 const jobDone = () => new HttpError(409, "job_done", "nobody acts on a flag of a done job; reopen the job first");
 
 /**
@@ -31,9 +32,11 @@ export async function set(c: Ctx): Promise<Response> {
   onlyKeys(b, ["kind", "reason"]);
   const kind = oneOf(b.kind, "kind", FLAG_KINDS);
   const reason = reqStr(b.reason, "reason", 2000);
-  if (refused(await v3Job(c, id), kind)) throw jobDone();
-  const [ins] = await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }, `EXISTS (SELECT 1 FROM jobs WHERE id = ? AND ${TAKES_FLAG})`, [id, kind]));
-  if (ins.meta.changes === 0 && refused(await jobHead(c, id), kind)) throw jobDone();
+  const job = await v3Job(c, id);
+  const onDone = callsOwner(job, kind, reason);
+  if (job.state === "done" && !onDone) throw jobDone();
+  const [ins] = await c.env.DB.batch(setFlag(c.env.DB, id, kind, reason, { at: iso(c.now), actor: c.caller.actor, type: "flag.set" }, "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND (state != 'done' OR ?))", [id, onDone ? 1 : 0]));
+  if (ins.meta.changes === 0 && !onDone && (await jobHead(c, id)).state === "done") throw jobDone();
   return json(await oneJob(c.env.DB, id));
 }
 

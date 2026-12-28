@@ -1,6 +1,7 @@
 /** Contract v3.27: projects. Section states are derived from their jobs at read time (never stored). */
 import { placeJob, type Purpose } from "./boards";
 import { eventFor, newToken } from "./events";
+import { APPROVES_ITSELF } from "./limits";
 import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
@@ -140,11 +141,11 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
 
 /**
  * v3.40: a waiting section or change job in AUTO drive of an active AUTO project, with a valid agent, tier and mode
- * (as POST /jobs/:id/approve requires). Read on `jobs`; the project's current drive counts.
+ * (as POST /jobs/:id/approve requires). Read on `jobs`; the project's current drive counts, and (v3.109) its approve limit.
  */
 const AUTO_APPROVABLE = `flow = 'v3' AND state = 'awaiting_approval' AND project_role IN ('section', 'change') AND drive = 'auto' AND repo <> ''
   AND agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')
-  AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto')`;
+  AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto' AND ${APPROVES_ITSELF})`;
 
 /** v3.40: approves one job as the hub, only while it is still AUTO_APPROVABLE, so a manual decision in between wins. */
 function autoApprove(db: D1Database, projectId: string, jobId: string, at: string): D1PreparedStatement[] {

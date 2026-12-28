@@ -328,8 +328,8 @@
     {
       "name": "GET /v1/jobs/closed?lane=work&limit=200",
       "runs_per_day": 300,
-      "max_rows_read": 302,
-      "note": "c460cc0d: the planner's Board page, at most 5 pages on each of about 60 page loads a day, never polled. One jobs_closed index seek per page and limit + 1 jobs (measured 201)."
+      "max_rows_read": 262,
+      "note": "c460cc0d: the planner's Board page, at most 5 pages on each of about 60 page loads a day, never polled. One jobs_closed index seek per page and limit + 1 jobs (measured 201). v3.109: bound 302 -> 262 (1.3 times) to make room for the managers' entries."
     },
     {
       "name": "GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200",
@@ -641,8 +641,8 @@
     {
       "name": "GET /v1/boards/seed-p1",
       "runs_per_day": 960,
-      "max_rows_read": 60,
-      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22)."
+      "max_rows_read": 45,
+      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22), and at most 20 log entries (v3.109). v3.109: bound 60 -> 45 to make room for the managers' entries."
     },
     {
       "name": "GET /v1/boards/general-work",
@@ -655,6 +655,54 @@
       "runs_per_day": 960,
       "max_rows_read": 520,
       "note": "v3.104: the all-boards overview, polled every 30 s for 8 visible hours a day, six statements in one batch (measured 472): the non-plan jobs and sections of the projects that are not archived, every open job through jobs_board_open, and the standing boards' done jobs of 7 days through jobs_board_closed. allow_scan correlated:jobs: one index seek per standing board.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "GET /d/v1/boards/messages",
+      "runs_per_day": 864,
+      "max_rows_read": 3,
+      "note": "v3.109: 3 listeners read the owner's unread messages with each full job list, so only when the hub changed or every 300 s; board_entries_unread holds unread rows only, normally 0 (measured 2)."
+    },
+    {
+      "name": "GET /d/v1/boards/seed-p1",
+      "runs_per_day": 300,
+      "max_rows_read": 45,
+      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log)."
+    },
+    {
+      "name": "GET /d/v1/jobs/job-100",
+      "runs_per_day": 100,
+      "max_rows_read": 30,
+      "note": "v3.109: the listener reads a standing-board job once when it leaves the open list, to see whether it failed; about 100 a day (measured 20). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "POST /d/v1/boards/general-work/log",
+      "runs_per_day": 200,
+      "max_rows_read": 15,
+      "note": "v3.109: one entry per action of a standing board's manager, 5 boards, about 2 a run, 200 a day: the board by primary key and one insert (measured 12)."
+    },
+    {
+      "name": "POST /v1/boards/general-work/messages",
+      "runs_per_day": 50,
+      "max_rows_read": 15,
+      "note": "v3.109: the owner writes to a board's manager, about 50 a day: the board by primary key and one insert (measured 12)."
+    },
+    {
+      "name": "POST /d/v1/boards/messages/{seq}/read",
+      "runs_per_day": 50,
+      "max_rows_read": 10,
+      "note": "v3.109: the listener marks an owner message read once its manager's run started: at most one per message, about 50 a day, by primary key (measured 6)."
+    },
+    {
+      "name": "POST /d/v1/jobs (manager key)",
+      "runs_per_day": 30,
+      "max_rows_read": 52,
+      "note": "v3.109: a standing board's manager starts a job: at most 3 a board a day on 5 boards (15), counted twice for replays and refusals. The cap reads only that board's pm: jobs of the last 24 hours through jobs_manager (at most 3), so neither old jobs nor a busy day add to it (measured in the full budget run: 41 for the whole request, with 1000 old pm: jobs; 1041 through the idempotency_key index). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"
       ]
