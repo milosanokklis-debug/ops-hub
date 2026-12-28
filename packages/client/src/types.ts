@@ -524,7 +524,7 @@ export type ProjectMode = "classic" | "managed";
 export type LimitKey = "money" | "delete_data" | "secrets" | "publish" | "goal" | "other_lane" | "answer" | "approve" | "priority" | "retry" | "restart" | "new_job" | "sections" | "doc" | "search_limit" | "clear_flag";
 /** v3.108: `ask` makes the action wait for the owner; `notes` are rules code cannot check. */
 export interface ProjectLimitsList { rules: Partial<Record<LimitKey, "allow" | "ask">>; notes: string[] }
-/** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time. `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
+/** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time, except that only the owner changes the goal of a started managed project (v3.113). `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
 export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode; limits?: Partial<ProjectLimitsList> }
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
 export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103, default classic; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
@@ -600,6 +600,12 @@ export interface BoardJob extends JobSummary { priority: Priority; board_id: str
 export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[]; /** v3.115: as on Project; absent from an older hub */ fast_fixes?: FastFix[] }
 /** v3.109: what a standing board's manager logged, or the owner's message to the manager of any board (read_at: when its run took it). */
 export interface BoardEntry { seq: number; board_id: string; kind: "log" | "message"; job_id: string | null; text: string; actor: string; created_at: string; read_at: string | null }
+/** v3.113: an owner message (reply_to null) or the manager's reply (kind "log") to one. The owner saves a proposal with patchProject; the hub never applies it. */
+export interface BoardChatEntry extends BoardEntry { reply_to: number | null; proposal: { goal?: string; limits?: ProjectLimitsList } | null }
+/** v3.113: message_seq is the owner message the item comes from; null: the manager's own note. */
+export interface BoardMemoryItem { id: number; kind: "decision" | "preference" | "open"; text: string; message_seq: number | null; actor: string; created_at: string }
+/** v3.113: messages: the newest 30, oldest first; memory: at most 30; results: the manager's newest 20 log entries, newest first. */
+export interface BoardChat { board: BoardInfo; messages: BoardChatEntry[]; memory: BoardMemoryItem[]; results: Pick<BoardEntry, "seq" | "job_id" | "text" | "actor" | "created_at">[] }
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */
