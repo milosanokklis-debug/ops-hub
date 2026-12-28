@@ -1,6 +1,6 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import { isOwner, type Lane } from "../auth";
-import { priorityBody } from "../boards";
+import { MANAGER_JOBS_PER_DAY, priorityBody } from "../boards";
 import { limitsBody, nextLimits, type Limits, type LimitsList } from "../limits";
 import { loadSettings } from "../settings";
 import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
@@ -26,8 +26,6 @@ const PROJECT_MODES = ["classic", "managed"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
-/** v3.68: the project manager's jobs (idempotency key `pm:...`) per project in 24 h. */
-const MANAGER_JOBS_PER_DAY = 3;
 /** A section with a job, now or before, is locked: only its title and summary may change. */
 const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries > 0)";
 /** The state changes a device may make (a person may make any). */

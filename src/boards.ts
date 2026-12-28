@@ -8,6 +8,9 @@ export type Purpose = keyof typeof PRIORITY;
 /** A fix of what an improver found is an improvement. */
 export const fixPurpose = (auditor: string | undefined): Purpose => (auditor === "agent-improver" || auditor === "hub-improver" ? "improvement" : "finding_fix");
 
+/** v3.68: the jobs a manager starts (idempotency key `pm:...`) per project, and (v3.109) per standing board, in 24 hours. */
+export const MANAGER_JOBS_PER_DAY = 3;
+
 /** The optional `priority` of a request body. */
 export function priorityBody(v: unknown): number | undefined {
   if (v === undefined) return undefined;

@@ -141,6 +141,13 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Messages to a board's manager (0.59.0, contract v3.109)
+
+`sendBoardMessage(id, text)` is the owner's message to the project manager of a managed project or a standing board;
+anyone else gets 403 and a classic project 409. `getBoard(id)` returns `log`: the board's newest 20 entries, which are
+its manager's log (standing boards) and the owner's messages. An older hub answers 404 and lacks `log`. Rules:
+`docs/contract.md` v3.109.
+
 ## Boards (0.54.0, contract v3.104)
 
 `listBoards({ lane? })` gives every board with its progress, what waits on the owner and the project manager's last

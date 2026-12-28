@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  Board, BoardOverview, Priority,
+  Board, BoardEntry, BoardOverview, Priority,
   Agent, AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
@@ -140,6 +140,8 @@ function taskCalls(send: Send) {
     listBoards: (q?: { lane?: Lane }) => send<BoardOverview[]>("GET", withQuery("/boards", q)),
     /** One board by project id or standing board id: its open jobs and its newest closed ones, by state. */
     getBoard: (id: string) => send<Board>("GET", `/boards/${seg(id)}`),
+    /** v3.109: the owner's message to the manager of a managed project or a standing board (anyone else is 403). */
+    sendBoardMessage: (id: string, text: string) => send<BoardEntry>("POST", `/boards/${seg(id)}/messages`, { text }),
     /** A device only on a standing board or in a managed project (403 otherwise). */
     setJobPriority: (id: string, priority: Priority) => send<Job>("POST", `/jobs/${seg(id)}/priority`, { priority }),
     /** Moves an open job to another board of its lane; a plan or section job stays (409). A device as setJobPriority. */
