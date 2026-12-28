@@ -3248,4 +3248,5 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
   "accept", fix_job_id, reason}` or `{decision: "dismiss", reason}`. The fix job must be an open job of the proposal's board
   (else 422). Which board's manager may decide is held by the listener's side (`opsctl pm decide`).
 - **Budget.** Each lane reads the detailed history once per UTC day and one job when it ends or already ran far too long; the
-  hub lane reads the open proposals every 30 minutes. No minute-loop work.
+  hub lane reads the open proposals every 30 minutes. The minute timer's
+  delivery loop counts each completed CI run on a job's branch: one update by primary key, 3 rows read, about 150 a day.
