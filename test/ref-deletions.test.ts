@@ -172,6 +172,11 @@ describe("ref deletions (v3.111)", () => {
     expect(await status(personCall("POST", `/branch-repairs/${r.id}/decline`, {}))).toBe(200);
     expect(await read(r.id)).toMatchObject({ state: "failed", lost: false, note: expect.stringContaining("timed out") });
     expect((await flags(job)).map((f) => f.kind)).toEqual(["devops"]);
+    // The device comes back: only that the ref is gone, and where the backup is, still counts.
+    expect(await status(result(d, r.id, { state: "failed" }))).toBe(409);
+    expect(await status(result(d, r.id, { state: "done", ...BACKUP }))).toBe(200);
+    expect(await read(r.id)).toMatchObject({ state: "done", ...BACKUP });
+    expect(await progress(job)).toContain(BACKUP.backup_path);
   });
 
   it("a declined deletion changes nothing and says so in the progress log", async () => {
