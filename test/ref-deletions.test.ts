@@ -54,12 +54,12 @@ describe("ref deletions (v3.111)", () => {
     expect(r.device_name).toBe(await env.DB.prepare("SELECT name FROM devices WHERE id = ?").bind(d.id).first("name"));
     expect(await flags(job)).toEqual([{ kind: "helpmee", reason: `ref deletion ${RELATED} ${TAG}: ${request.why}` }]);
 
-    expect(await (await approve(r.id)).json()).toMatchObject({ state: "running" });
+    expect(await (await approve(r.id)).json()).toMatchObject({ state: "running", approval: null });
     const c = (await (await claim(d)).json()) as Record<string, unknown>;
     expect(c).toMatchObject({ kind: "branch_repair", branch_repair: { id: r.id, kind: "delete", repo: RELATED, ref: TAG, tip: OBJECT, commit: COMMIT } });
     expect(c.branch_repair).not.toHaveProperty("target");
     expect(await status(result(d, r.id, { state: "done", ...BACKUP }))).toBe(200);
-    expect(await read(r.id)).toMatchObject({ state: "done", ...BACKUP, deleted_at: expect.stringMatching(/^20/) });
+    expect(await read(r.id)).toMatchObject({ state: "done", ...BACKUP, deleted_at: expect.stringMatching(/^20/), approval: null });
     expect(await flags(job)).toEqual([]);
     expect(await progress(job)).toContain(BACKUP.backup_path);
     expect(await progress(job)).not.toContain("git reset --hard");
