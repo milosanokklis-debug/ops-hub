@@ -398,6 +398,19 @@ describe("v3.116 a managed project gets one Taskmaster check, at its end", () =>
     expect(await checks(id)).toHaveLength(1);
   });
 
+  it.each([["checking", "c"], ["waiting", "b"]])("a to-do recheck that is %s on the last job does not cost the project its check", async (state, on) => {
+    const id = await finished("managed", "auto");
+    const job = Object.fromEntries((await sectionJobs(id)).map((j) => [j.section_key, j.id]));
+    await env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, state, queued_at) SELECT 'recheck-' || id, id, lane, 1, 'todo_ticked', ?, ? FROM jobs WHERE id = ?")
+      .bind(state, new Date(t0).toISOString(), job.b).run();
+    await projectsLoop(env.DB, t0 + 3 * TICK);
+    // A waiting recheck starts after the end, so it is the project's check; a running one started before it.
+    const recheck = { job_id: job.b, trigger: "todo_ticked", state };
+    const all = await checks(id);
+    expect(all).toHaveLength(on === "b" ? 1 : 2);
+    expect(all).toEqual(expect.arrayContaining(on === "b" ? [recheck] : [recheck, { job_id: job[on], trigger: "done", state: "waiting" }]));
+  });
+
   it("a classic project's end queues none: its jobs have their own checks", async () => {
     const id = await finished("classic", "auto");
     await projectsLoop(env.DB, t0 + 3 * TICK);
