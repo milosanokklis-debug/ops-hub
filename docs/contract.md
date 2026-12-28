@@ -3122,10 +3122,11 @@ event and checks every action against the project's limits (v3.108) first; the h
 - **POST /jobs** with an `idempotency_key` that starts `pm:` counts toward at most 3 per standing board in 24 hours; the
   next is 429 `manager_limit` and creates nothing. A replay returns its job. It counts the board the new job lands on
   (lane and priority, v3.103).
-- **Storage.** Migration 0075 adds `board_entries` with an index per board and a partial one on unread messages.
+- **Storage.** Migration 0075 adds `board_entries` with an index per board and a partial one on unread messages, and
+  the partial index `jobs_manager` on jobs with a `pm:` key.
 - **Client 0.59.0:** `sendBoardMessage`; `Board.log`; type `BoardEntry`.
 - **D1 reads per day.** Unread messages: about 864 reads of 2 rows, one per full job list. A board read per manager run:
   at most 300 of 45 rows. A standing-board job that leaves the open list: about 100 job reads of 30 rows. Log entries and
   messages: about 250 writes of 12 rows. Marking a message read: at most one per message, about 50 a day of 6 rows. A
-  `pm:` POST /jobs: about 30 a day of at most 100 rows; its count reads the jobs created in the last 24 hours (index
-  `jobs_created`), so it does not grow with the managers' old jobs. Each is in `budget/d1-budget.json`.
+  `pm:` POST /jobs: about 30 a day of at most 52 rows; its count reads only the board's `pm:` jobs of the last 24 hours
+  (index `jobs_manager`, at most 3), so it does not grow with old jobs. Each is in `budget/d1-budget.json`.

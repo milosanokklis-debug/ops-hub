@@ -12,3 +12,5 @@ CREATE TABLE board_entries (
 );
 CREATE INDEX board_entries_board ON board_entries (board_id, seq);
 CREATE INDEX board_entries_unread ON board_entries (seq) WHERE kind = 'message' AND read_at IS NULL;
+
+CREATE INDEX jobs_manager ON jobs (standing_board, created_at) WHERE idempotency_key >= 'pm:' AND idempotency_key < 'pm;';
