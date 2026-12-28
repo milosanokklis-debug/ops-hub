@@ -3220,5 +3220,6 @@ branch repair now carries `kind`: `move` or `delete`.
   report how it ended; until then the owner's decline ends it as `failed`, so the job goes on, and a later `done` still counts.
 - **Storage.** Migration 0077 rebuilds `branch_repairs` with nullable `target` and `commits` and the deletion's columns. The
   hub holds the backup's path and checksum, never the backup. No new loop or query: the v3.110 reads, plus the device's
-  name by primary key.
+  name by primary key. The device reads the request up to 3 times per run, and starts a run without a result again only
+  when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.

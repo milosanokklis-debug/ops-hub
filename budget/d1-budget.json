@@ -765,7 +765,7 @@
       "name": "GET /v1/branch-repairs/seed-repair-0",
       "runs_per_day": 40,
       "max_rows_read": 6,
-      "note": "v3.110: the planner polls one running branch repair every 3 s only while it runs and the tab is visible (seconds to a minute, a few a month); the device reads it once before it moves the branch. v3.111: a ref deletion the same way. The repair, its command and its device by primary key."
+      "note": "v3.110: the planner polls one running branch repair every 3 s only while it runs and the tab is visible (seconds to a minute, a few a month); the device reads it once before it moves the branch. v3.111: a ref deletion the same way, but the device reads it up to 3 times per run (at its start, under its lock, right before the push). A run whose result the hub never got starts again only when the listener starts and with the next command it claims, never by a timer. The repair, its command and its device by primary key."
     }
   ]
 }
