@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceClient, generateDeviceKeys, personClient } from "../src/index.js";
+import { deviceClient, generateDeviceKeys, personClient, type BoardChat } from "../src/index.js";
 
 function fakeFetch() {
   const seen: [string, unknown][] = [];
@@ -53,4 +53,26 @@ describe("v3.104 board calls", () => {
       ["POST /d/v1/console/jobs/j1/board", { board_id: "p1" }],
     ]);
   });
+});
+
+it("v3.113 getBoardChat reads the conversation with a board's manager, its memory and its results", async () => {
+  const at = "2026-12-28T10:00:00.000Z";
+  const chat: BoardChat = {
+    board: { id: "p 1", lane: "work", kind: "project", name: "P", mode: "managed", goal: "g", state: "active" },
+    messages: [
+      { seq: 1, board_id: "p 1", kind: "message", job_id: null, text: "Aim higher", actor: "person:o", created_at: at, read_at: at, reply_to: null, proposal: null },
+      { seq: 2, board_id: "p 1", kind: "log", job_id: null, text: "Save this", actor: "device:d", created_at: at, read_at: null, reply_to: 1, proposal: { goal: "Higher" } },
+    ],
+    memory: [{ id: 4, kind: "decision", text: "Login first", message_seq: 1, actor: "device:d", created_at: at }],
+    results: [{ seq: 9, job_id: "j1", text: "manager: retry: network", actor: "device:d", created_at: at }],
+  };
+  const seen: string[] = [];
+  const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    seen.push(`${req.method} ${new URL(req.url).pathname}`);
+    return Response.json(chat);
+  }) as typeof fetch;
+  const got = await personClient({ baseUrl, fetch: f }).getBoardChat("p 1");
+  expect(seen).toEqual(["GET /v1/boards/p%201/chat"]);
+  expect(got).toEqual(chat);
 });
