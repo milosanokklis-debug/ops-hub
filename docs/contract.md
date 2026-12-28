@@ -3232,7 +3232,7 @@ run, which answers with a reply. The PM keeps one short memory per board, which 
 - **GET /boards/:id/chat**, a lane device or a person: `{board, messages, memory, results}`. `messages`: the newest 30
   owner messages and replies, oldest first, as entries (v3.109) with `reply_to` and `proposal`. `memory`: every item, by
   id. `results`: the manager's newest 20 log entries, newest first, `{seq, job_id, text, actor, created_at}`: the entries
-  that start with `manager:`, from a project's changes or a standing board's log. A classic project has empty lists.
+  that start with `manager:`, from a project's changes or a standing board's log. A classic project has no messages and no memory.
 - **POST /boards/:id/replies** `{reply_to, text, proposal?}`, a lane device: 201 with the entry. It has kind `log`, and
   `reply_to` is the `seq` of the message it answers: an owner message of this board (else 422). At most 4000 characters.
   GET /boards/:id and GET /boards do not show replies.

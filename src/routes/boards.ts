@@ -300,8 +300,8 @@ async function ownerMessage(c: Ctx, board: Board, v: unknown, name: string): Pro
 function proposalBody(v: unknown, board: Board): string {
   if (board.mode !== "managed") throw badBody("only a managed project has a goal and limits to propose");
   if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("proposal must be an object");
-  const { goal, limits, ...other } = v as Record<string, unknown>;
-  onlyKeys(other, []);
+  const { goal, limits } = v as Record<string, unknown>;
+  onlyKeys(v as Record<string, unknown>, ["goal", "limits"]);
   if (goal === undefined && limits === undefined) throw badBody("proposal needs a goal or limits");
   return JSON.stringify({ ...(goal === undefined ? {} : { goal: goalBody(goal) }), ...(limits === undefined ? {} : { limits: limitsBody(limits) }) });
 }
