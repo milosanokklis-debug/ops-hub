@@ -3,7 +3,8 @@
  * owner approves exactly the tip and target he is shown, the asking device's listener code (no agent) makes the move,
  * and the job goes on. The branch name always comes from the job id.
  * Contract v3.111: kind `delete` asks for the deletion of one branch or `deleted/...` tag instead. The owner's approval
- * works once, and the device keeps a private backup.
+ * works once, and the device keeps a private backup. v3.112: he can give it through his lane console too
+ * (console-ref-deletions.ts).
  */
 import { isOwner } from "../auth";
 import { scrub } from "../connections";
@@ -17,7 +18,7 @@ import { badState, clearFlag, forbidden, jobHead, leaseLost, setFlag } from "./j
 
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_COMMITS = 50;
-const LIST_CAP = 20;
+export const LIST_CAP = 20;
 const TIMED_OUT = "timed out: the device did not finish";
 const MAX_REF = 250;
 const MAX_OTHERS = 50;
@@ -27,30 +28,43 @@ const ODD_REF = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\/$|\.$|\.lock(\/|$)
 interface Commit { sha: string; subject: string }
 interface Base { id: string; job_id: string; repo: string; tip: string; why: string; device_id: string; device_name: string; state: string; note: string | null; command_id: string | null; created_at: string; updated_at: string }
 interface Move extends Base { kind: "move"; target: string; commits: string }
-interface Deletion extends Base { kind: "delete"; ref: string; commit_sha: string; facts: string; backup_path: string | null; backup_sha256: string | null; deleted_at: string | null; lost: number }
-type Row = Move | Deletion;
+interface Deletion extends Base { kind: "delete"; ref: string; commit_sha: string; facts: string; backup_path: string | null; backup_sha256: string | null; deleted_at: string | null; approval: string | null; lost: number }
+export type Row = Move | Deletion;
+/** v3.112: how the owner approved a deletion through his lane console. */
+export interface Approval { via: "console"; words: string; lane: string; terminal: number; turn_id: string; message_seq: number; at: string }
 
 /** SQL on `branch_repairs r`: its command ended without a result, so a `running` request reads as failed. */
 const LOST = "(r.state = 'running' AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.id = r.command_id AND c.state IN ('pending', 'running')))";
 /** SQL on `branch_repairs`: the owner can approve it. A deletion that failed has spent its approval. */
 const WAITS = "(state = 'open' OR (state = 'failed' AND kind = 'move'))";
-const SELECT = `SELECT r.id, r.job_id, r.repo, r.kind, r.tip, r.target, r.commits, r.ref, r.commit_sha, r.facts, r.backup_path, r.backup_sha256, r.deleted_at,
+export const SELECT = `SELECT r.id, r.job_id, r.repo, r.kind, r.tip, r.target, r.commits, r.ref, r.commit_sha, r.facts, r.backup_path, r.backup_sha256, r.deleted_at, r.approval,
   r.why, r.device_id, r.command_id, r.created_at, r.updated_at, (SELECT name FROM devices WHERE id = r.device_id) AS device_name, ${LOST} AS lost,
   CASE WHEN ${LOST} THEN 'failed' ELSE r.state END AS state, CASE WHEN ${LOST} THEN '${TIMED_OUT}' ELSE r.note END AS note FROM branch_repairs r WHERE `;
 
-function view(r: Row) {
+function approvalView(stored: string | null) {
+  if (!stored) return null;
+  const { via, words, terminal, turn_id, message_seq, at } = JSON.parse(stored) as Approval;
+  return { via, words, terminal, turn_id, message_seq, at };
+}
+
+export function view(r: Row) {
   const { id, job_id, repo, tip, why, state, note, created_at, updated_at } = r;
   const shown = { id, job_id, repo, tip, why, state, note, created_at, updated_at };
   if (r.kind === "move") return { ...shown, kind: r.kind, branch: `ops/${job_id}`, target: r.target, commits: JSON.parse(r.commits) as Commit[] };
   const { kind, ref, commit_sha: commit, device_name, backup_path, backup_sha256, deleted_at } = r;
-  return { ...shown, kind, ref, commit, ...(JSON.parse(r.facts) as Facts), device_name, backup_path, backup_sha256, deleted_at, lost: !!r.lost };
+  return { ...shown, kind, ref, commit, ...(JSON.parse(r.facts) as Facts), device_name, backup_path, backup_sha256, deleted_at, approval: approvalView(r.approval), lost: !!r.lost };
 }
 
 const reasonOf = (r: { repo: string; why: string; ref?: string | null }) => (r.ref ? `ref deletion ${r.repo} ${r.ref}: ${r.why}` : `branch repair ${r.repo}: ${r.why}`);
 
-async function find(c: Ctx): Promise<Row> {
-  const r = await c.env.DB.prepare(`${SELECT} r.id = ?`).bind(c.params[0]).first<Row>();
+export async function load(db: D1Database, id: string): Promise<Row> {
+  const r = await db.prepare(`${SELECT} r.id = ?`).bind(id).first<Row>();
   if (!r) throw notFound("no such branch repair");
+  return r;
+}
+
+async function find(c: Ctx): Promise<Row> {
+  const r = await load(c.env.DB, c.params[0]);
   if (c.caller.kind === "device" && r.device_id !== c.caller.deviceId) throw new HttpError(403, "forbidden", "not this device's branch repair");
   return r;
 }
@@ -158,9 +172,16 @@ const undecided = (r: Row) => {
 async function approve(c: Ctx): Promise<Response> {
   ownerOnly(c);
   const b = jsonBody(c);
+  await sweepCommands(c.env.DB, c.now);
+  return start(c, await find(c), b);
+}
+
+/**
+ * The one way an approval starts its command, from the website or (with `approval`) the lane console: the request is
+ * still undecided and `b` names exactly what the owner was shown.
+ */
+export async function start(c: Ctx, r: Row, b: Record<string, unknown>, approval: Approval | null = null): Promise<Response> {
   const db = c.env.DB;
-  await sweepCommands(db, c.now);
-  const r = await find(c);
   undecided(r);
   const shown = r.kind === "move" ? { tip: r.tip, target: r.target } : { tip: r.tip, commit: r.commit_sha, ref: r.ref };
   onlyKeys(b, Object.keys(shown));
@@ -172,11 +193,11 @@ async function approve(c: Ctx): Promise<Response> {
   const [, upd] = await db.batch([
     db.prepare(`INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, reason)
       SELECT ?, 'branch_repair', r.device_id, 'pending', ?, ?, 'manual' FROM branch_repairs r WHERE r.id = ? AND (${WAITS} OR (r.kind = 'move' AND ${LOST}))`).bind(command, at, c.caller.actor, r.id),
-    db.prepare("UPDATE branch_repairs SET state = 'running', note = NULL, command_id = ?1, decided_by = ?2, updated_at = ?3 WHERE id = ?4 AND EXISTS (SELECT 1 FROM commands WHERE id = ?1)")
-      .bind(command, c.caller.actor, at, r.id),
+    db.prepare("UPDATE branch_repairs SET state = 'running', note = NULL, command_id = ?1, decided_by = ?2, updated_at = ?3, approval = ?5 WHERE id = ?4 AND EXISTS (SELECT 1 FROM commands WHERE id = ?1)")
+      .bind(command, c.caller.actor, at, r.id, approval && JSON.stringify(approval)),
   ]);
   if (!upd.meta.changes) throw new HttpError(409, "busy", "another command is running on this device; try again in a few minutes");
-  return json(view(await find(c)));
+  return json(view(await load(db, r.id)));
 }
 
 /** What the job reads after a done request, so its next push does not undo it. */

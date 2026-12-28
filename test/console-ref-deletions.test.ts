@@ -54,6 +54,7 @@ let r: Deletion;
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM branch_repairs").run();
   await resetConsoles();
+  await env.DB.prepare("UPDATE consoles SET project_id = NULL WHERE terminal = 1").run();
   hub = await makeDevice("hub");
   r = await file(hub);
 });
@@ -63,7 +64,7 @@ describe("the owner's approval of a ref deletion through his lane console (v3.11
     const t = await turn(hub, `Good.  ${WORDS.replace(" that", "\n that")}!`);
     const res = await approve(hub, r.id, t.token);
     expect(res.status, await res.clone().text()).toBe(200);
-    const approval = { via: "console", words: WORDS, terminal: 1, turn_id: t.turn_id, message_seq: t.messages[0].seq, at: expect.stringMatching(/^20/) };
+    const approval = { via: "console", words: WORDS, terminal: 1, turn_id: t.turn_id, message_seq: t.messages.at(-1)!.seq, at: expect.stringMatching(/^20/) };
     expect(await res.json()).toMatchObject({ id: r.id, state: "running", approval });
     expect((await read(r.id)).approval).toEqual(approval);
     expect(await env.DB.prepare("SELECT decided_by, json_extract(approval, '$.lane') AS lane FROM branch_repairs WHERE id = ?").bind(r.id).first()).toEqual({ decided_by: "console:hub", lane: "hub" });
@@ -169,7 +170,7 @@ describe("the owner's approval of a ref deletion through his lane console (v3.11
     it("words that stand only in an event of this turn", async () => {
       await env.DB.prepare("INSERT INTO console_messages (lane, role, kind, body, created_at) VALUES ('hub', 'event', 'event', ?, ?)").bind(JSON.stringify({ text: WORDS }), new Date().toISOString()).run();
       const t = await turn(hub, "hello");
-      expect(t.messages).toHaveLength(2);
+      expect(JSON.stringify(t.messages)).toContain(WORDS);
       await refused(await approve(hub, r.id, t.token));
     });
   });

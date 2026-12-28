@@ -20,10 +20,11 @@ const SECRETS = [
   /[A-Za-z0-9+/=_-]{32,}/g,
 ];
 
-/** Text with every token-like run replaced by [redacted], cut to 300 characters. */
-export function scrub(s: string): string {
-  return SECRETS.reduce((t, re) => t.replace(re, "[redacted]"), s).slice(0, ERROR_MAX);
-}
+/** Text with every token-like run replaced by [redacted]. */
+export const redact = (s: string): string => SECRETS.reduce((t, re) => t.replace(re, "[redacted]"), s);
+
+/** `redact`, cut to 300 characters. */
+export const scrub = (s: string): string => redact(s).slice(0, ERROR_MAX);
 
 export interface ConnectionItem { name: string; kind: ConnectionKind; state: string; detail: string | null; account: string | null; last_error: string | null; checked_at: string }
 

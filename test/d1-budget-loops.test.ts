@@ -309,6 +309,18 @@ async function requestFor(name: string): Promise<Request> {
         .bind(`seed-repair-${n}`, sha(n), sha(n + 3), hub.id, n ? "done" : "open", new Date(NOW).toISOString(), new Date(NOW).toISOString())));
     return personReq(method, path.slice(3));
   }
+  if (path.startsWith("/d/v1/console/ref-deletions")) {
+    // 25 open deletions of the lane, more than one read returns; consoleTurn's message ("go") is the owner's.
+    const sha = "a".repeat(40);
+    const pc = await makeDevice("work");
+    await env.DB.batch(Array.from({ length: 25 }, (_, i) =>
+      env.DB.prepare("INSERT OR IGNORE INTO branch_repairs (id, job_id, repo, tip, why, device_id, state, created_at, updated_at, kind, ref, commit_sha, facts) SELECT ?1, id, 'o/r', ?2, 'w', ?3, 'open', ?4, ?4, 'delete', ?5, ?2, '{}' FROM jobs WHERE lane = 'work' AND state != 'done' LIMIT 1")
+        .bind(`seed-deletion-${i}`, sha, pc.id, new Date(NOW).toISOString(), `refs/heads/made-up-${i}`)));
+    const token = await consoleTurn(work);
+    const req = await deviceReq(work, method, path.slice(5), method === "POST" ? { ref: "refs/heads/made-up-0", tip: sha, commit: sha, words: "go" } : undefined);
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
   if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);

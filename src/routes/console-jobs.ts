@@ -16,12 +16,15 @@ import { approveInfra } from "./jobs/infra";
 import { reschedule } from "./jobs/schedule";
 import { jobHead } from "./jobs/shared";
 import { clear as clearFlag, set as setFlag } from "./flags";
+import type { ConsoleRow } from "./console-shared";
 import { liveTurn } from "./console-turn";
 
 type Handler = (c: Ctx) => Promise<Response>;
 
-export async function asConsole(c: Ctx): Promise<Ctx> {
-  const t = await liveTurn(c);
+export const asConsole = async (c: Ctx): Promise<Ctx> => inTurn(c, await liveTurn(c));
+
+/** The request as the lane's console in its live turn `t`. */
+export function inTurn(c: Ctx, t: ConsoleRow): Ctx {
   // A turn the owner asked to stop may still append and finish, but no longer acts on the job board.
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the console turn is stopping");
   return { ...c, caller: { kind: "device", actor: `console:${t.lane}`, lane: c.caller.lane, console: true, turnKind: t.turn_kind, projectId: t.project_id } };
