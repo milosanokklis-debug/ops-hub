@@ -335,8 +335,8 @@
     {
       "name": "GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200",
       "runs_per_day": 60,
-      "max_rows_read": 302,
-      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201)."
+      "max_rows_read": 262,
+      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201). v3.116: bound 302 -> 262 (1.3 times) to make room for the check at a managed project's end."
     },
     {
       "name": "GET /v1/jobs?open=1",
@@ -471,6 +471,15 @@
       "note": "v3.86: a listener claims only while its job list shows an unclaimed job of the stage it can take (opsctl skips the claim with exclude_repos while every listed approved job is on an excluded repo): about 50 jobs a day, one qualifying and one approved claim each, counted 3x for races and empty claims (300). Measured the worst case: exclude_repos of 60 repos and every approved job of the lane (20 seeded) on them, so the LIMIT 1 walks all of them: 95 rows (device auth and usage check about 14, then about 4 per approved candidate through jobs_waiting, in priority then age order without a sort; v3.103). The exclude filter is written before the branch check so a skipped job never runs the per-repo NOT EXISTS (8485 rows on this seed otherwise). allow_scan correlated:jobs: the branch check runs per candidate as an indexed search of running jobs (jobs_state_updated), not a scan. The seeded backlog is created just before this request, so only the finish entry runs after it. About 30k rows a day."
     },
     {
+      "name": "GET /d/v1/projects/seed-p1",
+      "runs_per_day": 8,
+      "max_rows_read": 440,
+      "note": "v3.116: the listener reads a managed project in full when it claims a check of one of its jobs: one check at each project's end, its rechecks, and an hourly retry while the end is not live yet, about 8 a day. Measured 352: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own full reads, which are older than this entry (ops-hub issue 297). allow_scan: each section's job state by primary key.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
       "name": "POST /d/v1/projects/seed-auto/finish",
       "runs_per_day": 2,
       "max_rows_read": 90,
@@ -587,8 +596,8 @@
     {
       "name": "POST /d/v1/jobs/{half-done}/reopen",
       "runs_per_day": 36,
-      "max_rows_read": 393,
-      "note": "v3.98: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 269 + 46%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key; the job's decision events through events_subject_type.",
+      "max_rows_read": 350,
+      "note": "v3.98: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 269 + 46%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key; the job's decision events through events_subject_type. v3.116: bound 393 -> 350 (1.3 times) to make room for the check at a managed project's end.",
       "allow_scan": ["correlated:events", "correlated:jobs"]
     },
     {
@@ -668,9 +677,9 @@
     },
     {
       "name": "GET /d/v1/boards/seed-p1",
-      "runs_per_day": 370,
+      "runs_per_day": 390,
       "max_rows_read": 45,
-      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log). v3.116: plus 70 reads of a project's mode for QA Kevin: opsctl job pr-ready, review, qa-request and done (about 50), and the listener every 10 minutes while it holds a review job of a project that is not active (about 20). Active projects' modes come with GET /projects."
+      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log). v3.116: plus 90 reads of a project's mode: for QA Kevin opsctl job pr-ready, review, qa-request and done (about 50), and the listener every 10 minutes while it holds a review job of a project that is not active (about 20); the Taskmaster's check of a job of such a project (about 20). Active projects' modes come with GET /projects."
     },
     {
       "name": "GET /d/v1/jobs/job-100",

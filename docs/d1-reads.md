@@ -205,7 +205,7 @@ Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jo
 | Key | Runs/day | Bound | Rows/day | Plan |
 |---|---:|---:|---:|---|
 | `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 165 | 71,280 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 50; SEARCH jobs by primary key; for a plan job, events_subject_type |
-| `POST /d/v1/jobs/:id/reopen` | 36 | 393 | 14,148 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
+| `POST /d/v1/jobs/:id/reopen` | 36 | 350 | 12,600 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
 | `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
 
 To fit them under the unchanged `ci_headroom`, `GET /v1/runs/summary?lane=work&days=7` (measured 15,603) went from 23,405
@@ -218,7 +218,7 @@ One read per opened project, about 60 a day, never polled. Seed numbers, measure
 
 | Key | Runs/day | Rows/run | Rows/day | Plan |
 |---|---:|---:|---:|---|
-| `GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200` | 60 (usually 1 page an open, at most 5) | 201 (bound 302) | 12,060 | SEARCH jobs USING INDEX jobs_group_closed (lane=? AND <expr>=? AND <expr>>? AND <expr><?), no sort |
+| `GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200` | 60 (usually 1 page an open, at most 5) | 201 (bound 262) | 12,060 | SEARCH jobs USING INDEX jobs_group_closed (lane=? AND <expr>=? AND <expr>>? AND <expr><?), no sort |
 
 To fit it under the unchanged `ci_headroom`, the bound of `GET /v1/runs/summary?lane=work&days=7` (measured 15493) went
 from 25649 to 23405, about 1.5 times its measured rows.
