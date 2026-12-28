@@ -49,9 +49,9 @@ export async function create(c: Ctx): Promise<Response> {
   const projectId = c.caller.projectId ?? null;
   const place = placeJob({ lane: j.lane, projectId, priority });
   const capped = place.standing_board !== null && j.idempotency_key.startsWith("pm:");
-  // The range on the unique idempotency_key index reads only the managers' jobs.
-  const cap = capped ? "(SELECT COUNT(*) FROM jobs WHERE idempotency_key >= 'pm:' AND idempotency_key < 'pm;' AND standing_board = ? AND created_at > ?) < ?" : "1";
-  const capBinds = capped ? [place.standing_board, iso(c.now - 86_400_000), MANAGER_JOBS_PER_DAY] : [];
+  // INDEXED BY: https://www.sqlite.org/lang_indexedby.html
+  const cap = capped ? "(SELECT COUNT(*) FROM jobs INDEXED BY jobs_created WHERE created_at > ? AND standing_board = ? AND idempotency_key >= 'pm:' AND idempotency_key < 'pm;') < ?" : "1";
+  const capBinds = capped ? [iso(c.now - 86_400_000), place.standing_board, MANAGER_JOBS_PER_DAY] : [];
   const [, , sel] = await db.batch([
     db.prepare(
       `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role, priority, standing_board)

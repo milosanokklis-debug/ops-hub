@@ -3126,4 +3126,6 @@ event and checks every action against the project's limits (v3.108) first; the h
 - **Client 0.59.0:** `sendBoardMessage`; `Board.log`; type `BoardEntry`.
 - **D1 reads per day.** Unread messages: about 864 reads of 2 rows, one per full job list. A board read per manager run:
   at most 300 of 45 rows. A standing-board job that leaves the open list: about 100 job reads of 30 rows. Log entries and
-  messages: about 250 writes of 12 rows. Each is in `budget/d1-budget.json`.
+  messages: about 250 writes of 12 rows. Marking a message read: at most one per message, about 50 a day of 6 rows. A
+  `pm:` POST /jobs: about 30 a day of at most 100 rows; its count reads the jobs created in the last 24 hours (index
+  `jobs_created`), so it does not grow with the managers' old jobs. Each is in `budget/d1-budget.json`.
