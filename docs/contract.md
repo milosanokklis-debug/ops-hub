@@ -116,6 +116,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
+| New POST /console/projects/:id/jobs and GET /console/projects/:id; /console/jobs/:id/board | A lane console adds a job to a project of its lane in an owner turn and reads one project. A console no longer moves an AUTO job that is not approved yet into a project that approves its jobs itself (403 `forbidden`). No migration, no client change; an older hub answers 404; see v3.112 | v3.112 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2980,6 +2981,7 @@ An array of every standing board and every project that is not `archived`. Each 
 - **Moves.** A board of another lane is 403 `wrong_lane`. 409 `bad_state`: a `plan` or `section` job, into or out of a
   `workspace` project, into a `done` or `archived` project. A device cannot move an AUTO job that is
   not approved yet (`draft`, `qualifying`, `needs_answers`, `awaiting_approval`) into an AUTO project (403 `forbidden`).
+  (v3.112) Neither can a console, and the project may also be a managed one that was started or has limits.
 - **On a project** the job gets `project_role: "change"`; on a standing board it has no project. State, holder, lease and
   idempotency key stay, so a running job runs on and a project's daily cap on `pm:` jobs (v3.68) still counts a job where
   it was created.
@@ -3223,3 +3225,26 @@ branch repair now carries `kind`: `move` or `delete`.
   name by primary key. The device reads the request up to 3 times per run, and starts a run without a result again only
   when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.
+
+## Contract v3.112: a lane console adds a job to a project
+
+In an owner turn a lane console creates a job in a project of its lane, or moves one there (v3.104). It reads one project to
+pick the right one. POST /console/jobs still refuses `project_id`, and what a person, a device and a project console may do
+does not change.
+
+- **POST /console/projects/:id/jobs**: the body and answer of POST /projects/:id/jobs (201, or 200 with the first job for a
+  known `idempotency_key`). The job is `qualifying`, with `project_role: "change"` and `created_by: "console:<lane>"`.
+  - 403 `forbidden` in an event turn, 403 `wrong_lane` for another lane's project, 403 `wrong_project` for a project
+    console, 403 `not_hub_repo` for a repo outside the hub lane's list, 404 for an unknown project.
+  - 409 `bad_state` for a `done`, `archived` or `workspace` project, or one that changed since it was read.
+- **GET /console/projects/:id**: the shape of GET /projects/:id with only the last 50 `changes`, in any turn. Another lane's
+  project is 403 `wrong_lane`; a project console reads only its own (403 `wrong_project`).
+- **Approval rule for a console, creating or moving.** A project approves its jobs itself when it has AUTO drive, or is
+  `managed` and was started or has limits. From a console it takes no AUTO job that the owner has not approved (`draft`,
+  `qualifying`, `needs_answers`, `awaiting_approval`): 403 `forbidden`.
+  - A new job there needs drive `plan`, sent or inherited from the project, and waits for the owner.
+  - An approved or running job may move in, and so may a PLAN job. The other way is to approve the job outside the project
+    and then move it.
+  - Any other project takes the job as usual, and it waits for its normal approval.
+  - The write checks the project again, so one that changed in between is 409 `bad_state`.
+- **D1 reads per day** (bounds in `budget/d1-budget.json`): the read 10 x 450, the new job 10 x 60, about 5k rows.
