@@ -137,7 +137,8 @@ describe("a board's memory (v3.113)", () => {
     const old = await saved(await remember(p.id, { kind: "open", text: "Which vendor?" }));
     const kept = await saved(await remember(p.id, { kind: "preference", text: "Short answers" }));
     const next = await saved(await remember(p.id, { kind: "decision", text: "Vendor A", replaces: old.id }));
-    expect((await chat(p.id)).memory).toEqual([kept, next]);
+    expect(next).toMatchObject({ id: old.id, kind: "decision", text: "Vendor A" });
+    expect((await chat(p.id)).memory).toEqual([next, kept]);
     expect((await forget(p.id, next.id)).status).toBe(200);
     expect((await chat(p.id)).memory).toEqual([kept]);
     expect((await forget(p.id, next.id)).status).toBe(404);

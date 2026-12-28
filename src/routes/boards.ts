@@ -325,7 +325,7 @@ async function postReply(c: Ctx): Promise<Response> {
 
 const noItem = () => notFound("no such memory item on this board");
 
-/** POST /boards/:id/memory: one item more, or one in the place of `replaces`. */
+/** POST /boards/:id/memory: one item more, or new content for the item `replaces`, which keeps its id. */
 async function addMemory(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["kind", "text", "message_seq", "replaces"]);
@@ -334,17 +334,18 @@ async function addMemory(c: Ctx): Promise<Response> {
   const replaces = b.replaces === undefined ? null : int(b.replaces, "replaces");
   const board = await managerBoard(c, c.caller.lane);
   const message = b.message_seq === undefined ? null : await ownerMessage(c, board, b.message_seq, "message_seq");
-  const db = c.env.DB;
-  if (replaces !== null && !(await db.prepare("SELECT 1 FROM board_memory WHERE id = ? AND board_id = ?").bind(replaces, board.id).first())) throw noItem();
-  const [, added] = await db.batch([
-    db.prepare("DELETE FROM board_memory WHERE id = ? AND board_id = ?").bind(replaces, board.id),
-    db.prepare(
+  const values = [board.id, kind, text, message, c.caller.actor, iso(c.now)];
+  const row = replaces === null
+    ? await c.env.DB.prepare(
       `INSERT INTO board_memory (board_id, kind, text, message_seq, actor, created_at)
        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM board_memory WHERE board_id = ?1) < ${MAX_MEMORY} RETURNING ${MEMORY_COLS}`,
-    ).bind(board.id, kind, text, message, c.caller.actor, iso(c.now)),
-  ]);
-  if (added.results.length === 0) throw new HttpError(409, "memory_full", `the board's memory holds ${MAX_MEMORY} items; replace or remove one`);
-  return json(added.results[0], 201);
+    ).bind(...values).first()
+    : await c.env.DB.prepare(
+      `UPDATE board_memory SET kind = ?2, text = ?3, message_seq = ?4, actor = ?5, created_at = ?6 WHERE id = ?7 AND board_id = ?1 RETURNING ${MEMORY_COLS}`,
+    ).bind(...values, replaces).first();
+  if (!row && replaces !== null) throw noItem();
+  if (!row) throw new HttpError(409, "memory_full", `the board's memory holds ${MAX_MEMORY} items; replace or remove one`);
+  return json(row, 201);
 }
 
 /** POST /boards/:id/memory/:item/remove: returns the removed item. */
