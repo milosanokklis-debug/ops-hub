@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
+import { accessToken, call, deviceReq, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleRow, resetConsoles } from "./console-helpers";
 
 interface Pending { state: string; turn: string | null; stop: boolean; turn_id: string | null; holder: string | null }
@@ -384,5 +384,35 @@ describe("v3.80 concierge messages in the claim", () => {
       await dcall(p, "POST", "/console/finish", { outcome: "error", detail: "crashed" }, c2.token);
       expect((await notices(c2)).results).toEqual([]);
     });
+  });
+});
+
+describe("who typed a console message, and which messages a turn holds (v3.112)", () => {
+  const marks = async (lane: string) =>
+    (await env.DB.prepare("SELECT json_extract(body, '$.text') AS text, from_owner FROM console_messages WHERE lane = ? AND role = 'owner' ORDER BY seq DESC LIMIT 4").bind(lane).all<{ text: string; from_owner: number }>())
+      .results.reverse().map((m) => [m.text, m.from_owner]);
+
+  it("only a message the owner typed himself is marked: not one with via, one the Concierge sent or another service token's", async () => {
+    const hub = await makeDevice("hub");
+    const typed = await owner("work", "typed");
+    expect(await typed.json()).not.toHaveProperty("from_owner");
+    await personCall("POST", "/consoles/work/messages", { text: "spoken", via: "concierge" });
+    await personCall("POST", "/consoles/concierge/messages", { text: "go" });
+    const t = (await (await dcall(hub, "POST", "/console/claim", { console: "concierge" })).json()) as Claim;
+    expect((await dcall(hub, "POST", "/concierge/lanes/work/console/messages", { text: "relayed" }, t.token)).status).toBe(201);
+    expect((await personCall("POST", "/consoles/work/messages", { text: "service" }, await accessToken({ common_name: "some-agent.access" }))).status).toBe(201);
+    expect(await marks("work")).toEqual([["typed", 1], ["spoken", 0], ["relayed", 0], ["service", 0]]);
+  });
+
+  it("a turn starts after the last message of the turn before it", async () => {
+    const start = (await consoleRow("work"))!.consumed_seq;
+    await owner("work", "one");
+    const first = (await claim(w))!;
+    expect((await consoleRow("work"))!).toMatchObject({ turn_from_seq: start, consumed_seq: first.messages[0].seq });
+    await owner("work", "two");
+    await dcall(w, "POST", "/console/finish", { outcome: "done" }, first.token);
+    const second = (await claim(w))!;
+    expect(second.messages.map((m) => m.body.text)).toEqual(["two"]);
+    expect((await consoleRow("work"))!).toMatchObject({ turn_from_seq: first.messages[0].seq, consumed_seq: second.messages[0].seq });
   });
 });
