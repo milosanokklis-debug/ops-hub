@@ -3236,7 +3236,7 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
   an array of none or one. Without them the answer is unchanged. Null means not known: `ci_runs` of a job created before
   migration 0080, cost and tokens of a job whose runs reported none or were pruned after 30 days.
 - **CI runs.** Each completed `workflow_run` webhook on the branch `ops/<job id>` of the job's repo or a related repo counts
-  one, once per delivery.
+  one, once per delivery. A run with the conclusion `skipped` (a push to a draft PR) does not count (v3.116).
 - **File.** A device, for a job of its lane (else 403): POST /efficiency-proposals `{cause, board_id, title, job_id, evidence,
   excess_minutes, excess_usd}`. `board_id` is `agent-improvement` or `hub-fixes`. The live proposal of the cause gets the
   evidence, one row per job; without a live one it is created (201, else 200). Live is open, accepted with an open fix job,
@@ -3259,6 +3259,7 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
   backlog, not when it finishes again while a check runs. When every section is done or skipped, the write that sets
   `verify_requested_at` (AUTO) or `state: done` (PLAN) also queues one check, trigger `done`, on the project's section job
   that finished last. It happens once per project; a job that v3.97 leaves out is passed over.
+  So is a job whose recheck is running at that moment; a recheck still waiting there is the project's check.
 - **Rechecks stay.** `fix_done` and `todo_ticked` work as in v3.97, also in a managed project.
 - **Everything else** is checked as before: classic projects, standing boards and jobs without a project.
 - **For the device.** The check looks like any other. The device sees from the project (`mode`, `verify_requested_at`,
