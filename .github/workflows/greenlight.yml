@@ -3,6 +3,7 @@
 # merges into main until they pass. Keep the job names: required checks match them exactly.
 # CI runs once a PR is ready, then on each push to it: no job runs on a draft. A required check's name comes from a
 # one-value matrix, because a skipped job that is named `verify` would count as passed.
+# The run on main stays: the hub's CI status comes only from it, and a squash commit is new to the secret scan.
 name: greenlight
 on:
   push:
