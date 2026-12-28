@@ -49,13 +49,13 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 });
 
 /** GET /projects/:id: the project with its sections, jobs and change log. */
-async function full(db: D1Database, p: ProjectRow) {
+async function full(db: D1Database, p: ProjectRow, lastChanges = 500) {
   const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }] = await db.batch([
     sectionsQuery(db, [p.id]),
     db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
     db.prepare(
-      "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
-    ).bind(p.id),
+      "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+    ).bind(p.id, lastChanges),
     db.prepare(
       `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
      FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
@@ -655,10 +655,7 @@ function turnHead(c: Ctx): Promise<ProjectRow> {
 }
 
 /** A project as a console reads it: with its last 50 changes only. */
-async function forConsole(c: Ctx, p: ProjectRow) {
-  const f = await full(c.env.DB, p);
-  return { ...f, changes: f.changes.slice(-50) };
-}
+const forConsole = (c: Ctx, p: ProjectRow) => full(c.env.DB, p, 50);
 
 /** GET /console/projects/:id (v3.117): one project of the console's lane, in any turn. */
 export async function consoleProject(c: Ctx): Promise<Response> {

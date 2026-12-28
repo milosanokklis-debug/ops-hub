@@ -728,8 +728,8 @@
     {
       "name": "GET /d/v1/console/projects/seed-p1",
       "runs_per_day": 10,
-      "max_rows_read": 450,
-      "note": "v3.117: a lane console reads one project before it adds a job, about 10 a day: its sections, jobs and runs by project index, and its last 500 changes, of which 50 are sent (measured 369). allow_scan correlated:jobs: a section's job by primary key.",
+      "max_rows_read": 400,
+      "note": "v3.117: a lane console reads one project before it adds a job, about 10 a day: its sections, jobs and runs by project index, and its last 50 changes (measured 366). allow_scan correlated:jobs: a section's job by primary key.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -737,7 +737,7 @@
     {
       "name": "POST /d/v1/console/projects/seed-p1/jobs",
       "runs_per_day": 10,
-      "max_rows_read": 60,
+      "max_rows_read": 55,
       "note": "v3.117: a lane console adds a job to a project, about 10 a day: the turn and the project by key, the guarded insert with its event and change log entry by wtoken, the job read back (measured 46; an AUTO job checks the project once more, by primary key). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"

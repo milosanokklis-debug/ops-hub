@@ -3275,4 +3275,4 @@ does not change.
     and then move it.
   - Any other project takes the job as usual, and it waits for its normal approval.
   - The write checks the project again, so one that changed in between is 409 `bad_state`.
-- **D1 reads per day** (bounds in `budget/d1-budget.json`): the read 10 x 450, the new job 10 x 60, about 5k rows.
+- **D1 reads per day** (bounds in `budget/d1-budget.json`): the read 10 x 400, the new job 10 x 55, about 4.6k rows.
