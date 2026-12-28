@@ -16,6 +16,7 @@ import { conversationRoutes } from "./conversations";
 import { credentialRoutes } from "./credentials";
 import { deviceRoutes } from "./devices";
 import { eventRoutes } from "./events";
+import { fastFixRoutes } from "./fast-fixes";
 import { feedRoutes } from "./feeds";
 import { flagRoutes } from "./flags";
 import { jobChatRoutes } from "./job-chat";
@@ -35,5 +36,5 @@ import { usageWindowRoutes } from "./usage-windows";
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
   ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...connectionRoutes, ...claudeLoginRoutes, ...credentialRoutes, ...branchRepairRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes, ...conciergeRoutes,
-  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...checkRoutes, ...pcAgentRoutes, ...boardRoutes,
+  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...checkRoutes, ...pcAgentRoutes, ...boardRoutes, ...fastFixRoutes,
 ];

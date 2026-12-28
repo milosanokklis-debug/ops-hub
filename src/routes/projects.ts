@@ -10,6 +10,7 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
+import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
 import { badState, closeQuestions, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
@@ -48,9 +49,9 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
   job: s.job_id ? { id: s.job_id, state: s.job_state, title: s.job_title, pr_url: s.job_pr_url, pr_urls: JSON.parse(s.job_pr_urls ?? "[]") as string[] } : null,
 });
 
-/** GET /projects/:id: the project with its sections, jobs and change log. */
+/** GET /projects/:id: the project with its sections, jobs, change log and (v3.115) fast fixes. */
 async function full(db: D1Database, p: ProjectRow) {
-  const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }] = await db.batch([
+  const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }, { results: fast_fixes }] = await db.batch([
     sectionsQuery(db, [p.id]),
     db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
     db.prepare(
@@ -60,7 +61,8 @@ async function full(db: D1Database, p: ProjectRow) {
       `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
      FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
     ).bind(p.id),
-  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string }>, D1Result, D1Result<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>];
+    fastFixesQuery(db, p.id),
+  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string }>, D1Result, D1Result<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>, D1Result];
   const states = sectionStates(sections);
   const usage = (manual: number) => {
     const { manual: _m, ...u } = use.find((x) => x.manual === manual) ?? { manual, runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 };
@@ -74,6 +76,7 @@ async function full(db: D1Database, p: ProjectRow) {
     estimate: parsedOrNull(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
     jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: parsedOrNull(j.estimate) })),
     changes,
+    fast_fixes,
     usage: usage(0),
     usage_manual: usage(1),
   };

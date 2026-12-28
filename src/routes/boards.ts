@@ -7,6 +7,7 @@ import { logChange } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, onlyKeys, reqStr, str } from "../validate";
+import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
 import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
 import { readLane } from "./lane-query";
@@ -45,7 +46,7 @@ async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
 
-/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages. */
+/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages; v3.115: and its fast fixes. */
 async function getBoard(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const db = c.env.DB;
@@ -53,8 +54,9 @@ async function getBoard(c: Ctx): Promise<Response> {
   const closed = (done: 0 | 1) => db.prepare(
     `SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND (state = 'done') = ${done} AND ${CLOSED} ORDER BY ${CLOSED_AT} DESC, id DESC LIMIT ${CLOSED_LIMIT}`,
   ).bind(board.id);
-  const [log, ...read] = await db.batch([
+  const [log, fastFixes, ...read] = await db.batch([
     db.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE board_id = ? ORDER BY seq DESC LIMIT ${LOG_LIMIT}`).bind(board.id),
+    fastFixesQuery(db, board.id),
     db.prepare(`SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND ${OPEN} ORDER BY priority, created_at, id`).bind(board.id),
     closed(1),
     closed(0),
@@ -63,7 +65,7 @@ async function getBoard(c: Ctx): Promise<Response> {
   for (const r of read.flatMap((x) => x.results as BoardJobRow[])) {
     (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
   }
-  return json({ board, jobs, log: log.results });
+  return json({ board, jobs, log: log.results, fast_fixes: fastFixes.results });
 }
 
 /** A standing board never ends, so its `done` counts this many days, not all time. */
