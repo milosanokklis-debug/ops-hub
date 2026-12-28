@@ -108,6 +108,8 @@ describe("a lane console creates a job in a project (v3.112)", () => {
     await personCall("POST", `/consoles/work/messages?terminal=${terminal}`, { text: "go" });
     const own = ((await (await consoleCall(w, "POST", "/console/claim", { terminal })).json()) as { token: string }).token;
     expect(await refusal(await add(proj.id, own))).toEqual([403, "wrong_project"]);
+    expect((await consoleCall(w, "GET", `/console/projects/${proj.id}`, undefined, own)).status).toBe(200);
+    expect(await refusal(await consoleCall(w, "GET", `/console/projects/${done.id}`, undefined, own))).toEqual([403, "wrong_project"]);
     for (const p of [proj, done, archived, space]) expect(await jobsOf(p.id)).toBe(0);
   });
 

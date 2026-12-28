@@ -288,6 +288,12 @@ async function requestFor(name: string): Promise<Request> {
   // job-400 is an open job on a standing board of seed-p1's lane.
   if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
   if (path === "/v1/jobs/job-400/board") return personReq(method, path.slice(3), { board_id: "seed-p1" });
+  if (path.startsWith("/d/v1/console/projects/seed-p1")) {
+    const token = await consoleTurn(work);
+    const req = await deviceReq(work, method, path.slice(5), method === "POST" ? { title: "Fix", prompt: "p", drive: "plan", idempotency_key: "budget" } : undefined);
+    req.headers.set("X-Console-Token", token);
+    return req;
+  }
   if (path.includes("/claude-logins/seed-claude")) {
     await env.DB.batch([
       env.DB.prepare("INSERT OR IGNORE INTO commands (id, kind, device_id, state, created_at, created_by, started_at) VALUES ('seed-claude', 'claude_login', ?1, 'running', ?2, 'person:o', ?2)").bind(work.id, new Date(NOW).toISOString()),
@@ -378,6 +384,11 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.109: a manager's job and a read message have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
+  });
+
+  it("v3.112: a lane console's project read and new project job have budget entries at 10 a day", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect([runs["GET /d/v1/console/projects/seed-p1"], runs["POST /d/v1/console/projects/seed-p1/jobs"]]).toEqual([10, 10]);
   });
 
   it("every tick loop has a budget entry", () => {
