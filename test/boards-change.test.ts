@@ -248,19 +248,27 @@ describe("who may change a job's priority or board (v3.104)", () => {
   it("the lane console's move holds only while the target still does not approve itself; a person's holds (v3.112)", async () => {
     const start = (id: string) => db.prepare("UPDATE projects SET drive = 'auto' WHERE id = ?").bind(id).run();
     const token = await consoleTurn(work);
-    const race = async (target: string, req: Request) => {
+    const race = async (change: () => Promise<unknown>, req: Request) => {
       const ctx = createExecutionContext();
-      const r = await worker.fetch(req, { ...env, DB: changedBefore(/^UPDATE jobs SET project_id/, () => start(target)) }, ctx);
+      const r = await worker.fetch(req, { ...env, DB: changedBefore(/^UPDATE jobs SET project_id/, change) }, ctx);
       await waitOnExecutionContext(ctx);
       return r;
     };
     const [a, b] = [await newProject(), await newProject()];
-    const [mine, his] = [await job({ state: "awaiting_approval" }), await job({ state: "awaiting_approval" })];
-    const req = await deviceReq(work, "POST", `/console/jobs/${mine}/board`, { board_id: a.id });
-    req.headers.set("X-Console-Token", token);
-    expect(await refusal(await race(a.id, req))).toEqual([409, "bad_state"]);
+    const [mine, his, plan] = [await job({ state: "awaiting_approval" }), await job({ state: "awaiting_approval" }), await job({ state: "awaiting_approval" })];
+    const consoleMove = async (id: string) => {
+      const req = await deviceReq(work, "POST", `/console/jobs/${id}/board`, { board_id: a.id });
+      req.headers.set("X-Console-Token", token);
+      return req;
+    };
+    expect(await refusal(await race(() => start(a.id), await consoleMove(mine)))).toEqual([409, "bad_state"]);
     expect(await row(mine)).toMatchObject({ project_id: null, standing_board: "general-work", updated_at: OLD });
-    expect((await race(b.id, await personReq("POST", `/jobs/${his}/board`, { board_id: b.id }))).status).toBe(200);
+    // A PLAN job may enter the project, which now approves itself, but not when it turns AUTO on the way.
+    const drive = (d: string) => db.prepare("UPDATE jobs SET drive = ? WHERE id = ?").bind(d, plan).run();
+    await drive("plan");
+    expect(await refusal(await race(() => drive("auto"), await consoleMove(plan)))).toEqual([409, "bad_state"]);
+    expect(await row(plan)).toMatchObject({ project_id: null, updated_at: OLD });
+    expect((await race(() => start(b.id), await personReq("POST", `/jobs/${his}/board`, { board_id: b.id }))).status).toBe(200);
   });
 
   it("the lane console's move: 409 for a done, archived or workspace project, 403 in an event turn or to another lane (v3.112)", async () => {
