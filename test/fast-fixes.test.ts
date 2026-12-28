@@ -106,6 +106,22 @@ describe("fast fixes (contract v3.115)", () => {
     expect(await refusal(await set(dropped.id, { state: "merged" }))).toEqual([409, "bad_state"]);
   });
 
+  it("a permanent PR is refused once an undo runs", async () => {
+    const { f } = await opened();
+    await step(f.id, { state: "merged" });
+    await step(f.id, { undo_pr: pr(), undo_sha: sha("c"), undo_reason: "it broke the build" });
+    expect(await refusal(await set(f.id, { permanent_pr: pr() }))).toEqual([409, "bad_state"]);
+  });
+
+  it("what GitHub did is recorded after the project stopped, new PRs are not", async () => {
+    const { p, f } = await opened();
+    await step(f.id, { state: "merged" });
+    await step(f.id, { permanent_pr: pr() });
+    await env.DB.prepare("UPDATE projects SET state = 'done' WHERE id = ?").bind(p.id).run();
+    expect(await refusal(await set(f.id, { permanent_pr: pr() }))).toEqual([409, "bad_state"]);
+    expect((await step(f.id, { state: "closed" })).state).toBe("closed");
+  });
+
   it("refuses a classic or inactive project, a job outside a project, another lane and a repo or PR outside the project", async () => {
     expect(await refusal(await post(body((await project("classic")).job)))).toEqual([409, "bad_state"]);
     expect(await refusal(await post(body((await project("managed", "paused")).job)))).toEqual([409, "bad_state"]);

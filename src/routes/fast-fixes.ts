@@ -104,6 +104,7 @@ function stepOf(b: Record<string, unknown>, f: FastFix, at: string): { from: Sta
   }
   if (b.permanent_pr !== undefined) {
     onlyKeys(b, ["permanent_pr", "permanent_sha"]);
+    if (f.undo_pr) throw badState(`this fast fix is being undone: ${f.undo_pr}`);
     const permanent_pr = prOf(b.permanent_pr, "permanent_pr", f.repo);
     const permanent_sha = b.permanent_sha === undefined ? null : shaOf(b.permanent_sha, "permanent_sha");
     return { from: "merged", set: { permanent_pr, permanent_sha, permanent_at: at }, text: `has its permanent PR: ${permanent_pr}` };
@@ -133,10 +134,13 @@ async function move(c: Ctx): Promise<Response> {
   if (!step) return json(f);
   const token = newToken();
   const cols = Object.keys(step.set);
+  // A state is what GitHub did, so it is kept also after the project was paused or finished; a new PR needs an active one.
+  const guard = "state" in step.set ? "" : "AND state = 'active'";
   const [upd] = await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE fast_fixes SET ${cols.map((k) => `${k} = ?`).join(", ")}, updated_at = ?, wtoken = ?
-       WHERE id = ? AND state = ? AND EXISTS (SELECT 1 FROM projects WHERE id = fast_fixes.project_id AND mode = 'managed' AND state = 'active')`,
+       WHERE id = ? AND state = ? ${"permanent_pr" in step.set ? "AND undo_pr IS NULL" : ""}
+         AND EXISTS (SELECT 1 FROM projects WHERE id = fast_fixes.project_id AND mode = 'managed' ${guard})`,
     ).bind(...Object.values(step.set), at, token, f.id, step.from),
     ...logged(c, f, token, step.text),
   ]);

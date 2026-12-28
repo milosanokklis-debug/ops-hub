@@ -3241,8 +3241,9 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   the job's repos and `fast_pr` a PR of it (422). 201, or 200 with the stored record for a fast PR already known.
 - **Move on.** A device of the lane: POST /fast-fixes/:id with exactly one of `{fast_sha}` (while `open`), `{permanent_pr,
   permanent_sha?}` or `{undo_pr, undo_sha, undo_reason}` (while `merged`, again to replace the PR), or `{state}`. `closed`
-  needs a permanent PR and `undone` an undo PR. A step out of order, or a project that is not active, is 409 `bad_state`;
-  the state it already has is 200 and writes nothing.
+  needs a permanent PR and `undone` an undo PR; once there is an undo PR, no other permanent PR is taken. A step out of
+  order is 409 `bad_state`, and so is a new sha or PR while the project is not active. A state is what GitHub did: it is
+  recorded also after the project was paused or finished. The state it already has is 200 and writes nothing.
 - **Reads.** GET /projects/:id and GET /boards/:id add `fast_fixes`: those not ended, oldest first, then the newest 20 ended.
   It is empty for a classic project and a standing board. Every write adds a project change (kind `job`), so the PC sees
   it on its next project poll; there is no new poll.
