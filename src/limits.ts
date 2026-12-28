@@ -8,6 +8,8 @@ export const LIMIT_DEFAULTS = {
 } as const;
 /** SQL on `projects`: jobs are approved without the owner; false only for a managed project whose list says ask. */
 export const APPROVES_ITSELF = "NOT (mode = 'managed' AND json_extract(limits, '$.rules.approve') IS 'ask')";
+/** SQL on `projects`: its jobs may be approved without the owner: AUTO drive, or a managed project that was started or has limits. */
+export const SELF_APPROVING = "(drive = 'auto' OR (mode = 'managed' AND (state <> 'planning' OR limits IS NOT NULL)))";
 const MAX_NOTES = 10;
 const MAX_NOTE = 200;
 

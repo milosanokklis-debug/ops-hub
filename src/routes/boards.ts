@@ -3,12 +3,13 @@ import { isOwner, type Lane } from "../auth";
 import { priorityBody } from "../boards";
 import { eventFor, newToken } from "../events";
 import { json, notFound } from "../http";
+import { SELF_APPROVING } from "../limits";
 import { logChange } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, onlyKeys, reqStr, str } from "../validate";
 import { SUMMARY_COLS } from "./jobs/list";
-import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES, unapprovedInProject } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 
@@ -34,7 +35,7 @@ interface LoadedBoard { board: Board; workspace: boolean; approvesItself: boolea
 /** 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
 async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<LoadedBoard> {
   const row = await db.prepare(
-    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, drive = 'auto' OR (mode = 'managed' AND (state <> 'planning' OR limits IS NOT NULL)) AS approves FROM projects WHERE id = ?1
+    `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, ${SELF_APPROVING} AS approves FROM projects WHERE id = ?1
      UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0, 0 FROM standing_boards WHERE id = ?1`,
   ).bind(id).first<Board & { workspace: number; approves: number }>();
   if (!row) throw notFound("no such board");
@@ -210,11 +211,14 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
-  if (isDevice(c) && to.approvesItself && job.drive === "auto" && DRIVE_STATES.includes(job.state)) throw forbidden("the owner has not approved the job yet, and this project would approve it without the owner");
+  // v3.112: the console too; only a person may let the project decide.
+  const unapproved = c.caller.kind === "device" && job.drive === "auto" && DRIVE_STATES.includes(job.state);
+  if (unapproved && to.approvesItself) throw unapprovedInProject();
   const project = to.board.kind === "project" ? target : null;
   const change = `board ${job.board_id} -> ${target}`;
   return changeJob(c, id, "project_id = ?, project_role = ?, standing_board = ?", [project, project && "change", project ? null : target],
-    `state = ? AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state = ?))`, [job.state, job.board_id, project, project, to.board.state],
+    `state = ? AND drive = ? AND ${BOARD} = ? AND (? IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id = ? AND state = ?${unapproved ? ` AND NOT ${SELF_APPROVING}` : ""}))`,
+    [job.state, job.drive, job.board_id, project, project, to.board.state],
     { type: "job.moved", audit: change, log: `job ${id} moved: ${change}`, projects: [job.project_id, project] });
 }
 
