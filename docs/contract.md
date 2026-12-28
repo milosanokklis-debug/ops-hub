@@ -117,7 +117,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
-| New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.63.0 | v3.115 |
+| New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3315,5 +3315,5 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   It is empty for a classic project and a standing board. Every write adds a project change (kind `job`), so the PC sees
   it on its next project poll; there is no new poll.
 - **Storage.** Migration 0082, table `fast_fixes`, one indexed query per read, about 5 writes per fast fix.
-- **Client 0.63.0:** `openFastFix`, `setFastFix`; types `FastFix`, `FastFixState`, `FastFixInput`, `FastFixStep`; `fast_fixes` on
+- **Client 0.64.0:** `openFastFix`, `setFastFix`; types `FastFix`, `FastFixState`, `FastFixInput`, `FastFixStep`; `fast_fixes` on
   `Project` and `Board`.

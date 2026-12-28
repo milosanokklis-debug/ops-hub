@@ -141,7 +141,7 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
-## Fast fixes (0.63.0, contract v3.115)
+## Fast fixes (0.64.0, contract v3.115)
 
 `getProject(id)` and `getBoard(id)` carry `fast_fixes`: the fast fixes of a managed project that have not ended, then the
 newest 20 that have. A device writes them with `openFastFix` and `setFastFix`. An older hub sends no `fast_fixes` and
