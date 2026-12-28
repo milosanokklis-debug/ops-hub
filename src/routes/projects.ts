@@ -305,7 +305,7 @@ function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] 
 
 /**
  * POST /projects/:id/state: going active needs a section, and a goal when managed; a device may only start, pause and
- * resume. v3.108: a managed project going active approves its limits draft, so with a draft only the owner does that.
+ * resume, and only the owner moves a started managed project back to planning (v3.113). v3.108: a managed project going active approves its limits draft, so with a draft only the owner does that.
  */
 async function setState(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -313,6 +313,7 @@ async function setState(c: Ctx): Promise<Response> {
   const state = oneOf(b.state, "state", PROJECT_STATES);
   const p = await head(c, c.params[0]);
   if (c.caller.kind !== "person" && !DEVICE_MOVES.includes(`${p.state}>${state}`)) throw forbidden(`a device may not move a project from ${p.state} to ${state}`);
+  if (state === "planning" && p.state !== "planning" && p.mode === "managed" && !isOwner(c.caller)) throw forbidden("only the owner moves a started managed project back to planning, where others may set its goal");
   const goesActive = state === "active";
   const draft = goesActive && p.mode === "managed" ? p.limits_draft : null;
   if (draft && !isOwner(c.caller)) throw forbidden("this start approves the project's limits, which only the owner does");
@@ -357,7 +358,8 @@ function labelBody(v: unknown): string | null {
 /**
  * PATCH /projects/:id: the label (v3.87, the owner's own tag beside the state), goal and mode (v3.103), limits (v3.108).
  * A person sets label, goal and mode, the mode only while planning. A device sets only the goal and the limits draft,
- * and only while planning. The limits themselves are the owner's alone.
+ * and only while planning. The limits themselves are the owner's alone, and so is the goal of a started managed project
+ * (v3.113).
  */
 async function patchProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -373,6 +375,8 @@ async function patchProject(c: Ctx): Promise<Response> {
   if (person && limits && !isOwner(c.caller)) throw forbidden("only the owner sets a project's limits");
   const p = await head(c, c.params[0]);
   if (!person && p.state !== "planning") throw forbidden("a device sets the goal and the limits draft only while the project is planning");
+  const othersGoal = person && goal !== undefined && !isOwner(c.caller);
+  if (othersGoal && p.mode === "managed" && p.state !== "planning") throw forbidden("only the owner changes the goal of a started managed project");
   if (mode === "managed" && p.kind === "workspace") throw badBody(WORKSPACE_CLASSIC);
   if (limits && (mode ?? p.mode) !== "managed") throw badState("only a managed project has limits");
 
@@ -387,10 +391,10 @@ async function patchProject(c: Ctx): Promise<Response> {
     sets.push({ col: "limits_draft", value: JSON.stringify(limits), log: { kind: "scope", text: `limits draft set: ${JSON.stringify(limits)}` } });
   }
   const [first, ...rest] = sets.flatMap((s) => s.log ?? []);
-  const guards = [person && mode === undefined ? "1" : "state = 'planning'", ...(limits ? ["mode = ? AND limits IS ?"] : [])];
+  const guards = [person && mode === undefined ? "1" : "state = 'planning'", ...(othersGoal ? ["(mode = 'classic' OR state = 'planning')"] : []), ...(limits ? ["mode = ? AND limits IS ?"] : [])];
   const ok = await write(c, p.id, sets.map((s) => `${s.col} = ?`).join(", "), sets.map((s) => s.value), guards.join(" AND "), limits ? [p.mode, p.limits] : [], "project.change", first,
     (token) => rest.map((log) => logChange(c.env.DB, "projects", token, log, c.caller.actor, iso(c.now))));
-  if (!ok) throw badState(limits ? "the project changed; read it again" : "the mode changes only while the project is planning, and so does a goal set by a device");
+  if (!ok) throw badState(limits ? "the project changed; read it again" : "the mode changes only while the project is planning, and so does a goal that is not the owner's");
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
