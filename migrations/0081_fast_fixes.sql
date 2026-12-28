@@ -30,3 +30,5 @@ CREATE TABLE fast_fixes (
 );
 -- The project and board reads: the rows without ended_at, and the newest ended ones.
 CREATE INDEX fast_fixes_project ON fast_fixes (project_id, ended_at);
+-- The foreign key: without it every write to jobs scans this table.
+CREATE INDEX fast_fixes_job ON fast_fixes (job_id);

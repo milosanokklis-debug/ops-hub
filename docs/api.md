@@ -43,6 +43,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - credentials: `POST[p] /credentials`, `GET[p] /credentials/:id`, `POST[p] /credentials/:id/cancel`, `POST[d] /credentials/:id/key`, `POST[d] /credentials/:id/result`, `POST[p] /credentials/:id/sealed`, `POST[d] /credentials/:id/take`
 - devices: `GET[p] POST[p] /devices`
 - events: `GET[p] /events`
+- fast-fixes: `POST[d] /fast-fixes`, `POST[d] /fast-fixes/:id`
 - feeds: `POST[d] /feeds/health`
 - heartbeat: `POST[d] /heartbeat`
 - infra: `GET /infra/grafana-usage`
