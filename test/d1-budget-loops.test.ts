@@ -167,6 +167,21 @@ async function checkWrite(what: string): Promise<Request> {
   return deviceReq(work, "POST", `/checks/${id}/${what}`, { token: "budget", ...CHECK_WRITES[what] });
 }
 
+/** v3.114: three open proposals with four jobs of evidence each, beside 30 decided ones; seed-prop-1 is the one posted to. */
+async function efficiencyRequest(method: string, path: string): Promise<Request> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_proposals (id, cause, board_id, title, state, decided_at, created_at)
+      SELECT 'seed-prop-' || value, 'slow:o/repo1:ops-builder:' || (value % 3), 'agent-improvement', 'Slow', CASE WHEN value <= 3 THEN 'open' ELSE 'dismissed' END,
+        CASE WHEN value > 3 THEN '2026-01-01T00:00:00.000Z' END, ?1 FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 33 }, (_, i) => i + 1))),
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_evidence (proposal_id, job_id, at, text, excess_minutes, excess_usd)
+      SELECT p.id, 'job-' || value, ?1, 'took 200 min', 140, 2.5 FROM efficiency_proposals p, json_each('[1, 2, 3, 4]')`).bind(at),
+  ]);
+  if (method === "GET") return deviceReq(hub, method, path);
+  if (path.endsWith("/decide")) return deviceReq(hub, method, path.replace("{id}", "seed-prop-2"), { decision: "accept", reason: "budget", fix_job_id: "job-104" });
+  return deviceReq(work, method, path, { cause: "slow:o/repo1:ops-builder:1", board_id: "agent-improvement", title: "Slow", job_id: "job-100", evidence: "took 200 min", excess_minutes: 140, excess_usd: 2.5 });
+}
+
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
 /** v3.98: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
 async function seedHalfDone(): Promise<string> {
@@ -235,6 +250,7 @@ async function requestFor(name: string): Promise<Request> {
     await seedChecks();
     return deviceReq(work, method, path.slice(5), { idle: true });
   }
+  if (path.includes("/efficiency-proposals")) return efficiencyRequest(method, path.slice(5));
   if (path.startsWith("/d/v1/checks/{id}/")) return checkWrite(path.split("/")[5]);
   if (path === "/d/v1/checks") await seedCheckLists();
   if (path.startsWith("/v1/owner-todos/{id}/")) return personReq(method, path.slice(3).replace("{id}", path.endsWith("/done") ? "todo-openjob-5" : "todo-openjob-8"), {});
@@ -378,6 +394,13 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.109: a manager's job and a read message have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
+  });
+
+  it("v3.114: the efficiency reads and writes have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
+      "GET /d/v1/jobs/history?detail=1", "GET /d/v1/jobs/history?job=job-100", "POST /d/v1/efficiency-proposals",
+      "GET /d/v1/efficiency-proposals?state=open", "POST /d/v1/efficiency-proposals/{id}/decide",
+    ]));
   });
 
   it("every tick loop has a budget entry", () => {
