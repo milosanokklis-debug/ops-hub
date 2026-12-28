@@ -115,6 +115,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /boards/:id/log, POST /boards/:id/messages, GET /boards/messages, POST /boards/messages/:seq/read | New: a standing board's log and the owner's messages to a board's manager. GET /boards/:id adds `log`; GET /boards fills `pm` for standing boards. POST /jobs/:id/flags takes the manager's HELPMEE on a done standing-board job. Migration 0075, client 0.59.0 | v3.109 |
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
+| /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3193,3 +3194,31 @@ device, is 403. The console has none of these routes.
 - **Client 0.60.0:** `startCredential`, `credential`, `sendCredential`, `cancelCredential`, `branchRepairs`, `branchRepair`,
   `approveBranchRepair`, `declineBranchRepair`; types `CredentialRequest`, `BranchRepair`; `seal` from
   `@ops-hub/client/seal`; the command `ops-hub sealed-receive`.
+
+## Contract v3.111: a ref deletion the owner approves
+
+A branch or a `deleted/...` backup tag whose commit must not stay public is deleted once the owner approves it on the site.
+It is a branch repair request (v3.110) of kind `delete`: same routes, same `branch_repair` command, same owner check. Every
+branch repair now carries `kind`: `move` or `delete`.
+
+- **Ask.** A device holding the job: POST /jobs/:id/branch-repairs `{kind: "delete", repo, ref, tip, commit, default_branch,
+  others, others_total, pull, commit_count, commit_date, why}`. `ref` is `refs/heads/<branch>` or `refs/tags/deleted/...`,
+  literal and in full; `main`, `master`, `default_branch`, any other ref and a repo that is not the job's are 422. `tip` is
+  the object the ref holds, `commit` the commit behind it (the same unless the tag is annotated). `others` lists at most 50
+  of the `others_total` other refs that hold the commit, `pull` is the open PR of the branch or null. It sets a `helpmee`
+  flag `ref deletion <repo> <ref>: <why>`. One request per ref waits at a time (409 `bad_state`).
+- **Shape.** `{id, kind, job_id, repo, ref, tip, commit, others, others_total, pull, commit_count, commit_date, device_name, why,
+  state, note, backup_path, backup_sha256, deleted_at, lost, created_at, updated_at}`. A commit message is never in it. None
+  of the facts change after the request: another target is another request.
+- **Approve.** POST /branch-repairs/:id/approve `{ref, tip, commit}`: exactly what the owner was shown, else 409. It works
+  once: a second approve is 409, and a deletion that failed needs a new request. A device or console has no such route
+  (404); any other person or service token is 403. A cleared flag or an answered question approves nothing.
+- **Result.** That device: POST /branch-repairs/:id/result `{state, note}`, for `done` with `{backup_path, backup_sha256}`,
+  both required. `done` clears the flag, stores both with `deleted_at` and adds a progress entry that names the backup.
+  `outdated` (the ref is no longer as shown) and `failed` clear the flag too and set a `devops` flag with the note.
+- **No answer.** A deletion without a result after 15 minutes reads as `failed` with `lost: true`. The device can still
+  report how it ended; until then the owner's decline ends it as `failed`, so the job goes on, and a later `done` still counts.
+- **Storage.** Migration 0077 rebuilds `branch_repairs` with nullable `target` and `commits` and the deletion's columns. The
+  hub holds the backup's path and checksum, never the backup. No new loop or query: the v3.110 reads, plus the device's
+  name by primary key.
+- **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.

@@ -702,10 +702,28 @@ export interface CredentialRequest {
   public_key: string | null; created_at: string; result: { ok: boolean; note: string } | null;
 }
 
-/** v3.110: a job's request to move its own branch of one repo back from `tip` to `target`; `commits` would go. */
+/** v3.110: a job's request to move its own branch of one repo back from `tip` to `target`; `commits` would go. `kind` is absent from a hub before v3.111. */
 export interface BranchRepair {
-  id: string; job_id: string; repo: string; branch: string; tip: string; target: string; commits: { sha: string; subject: string }[]; why: string;
+  id: string; kind?: "move"; job_id: string; repo: string; branch: string; tip: string; target: string; commits: { sha: string; subject: string }[]; why: string;
   state: "open" | "running" | "done" | "failed" | "outdated" | "declined"; note: string | null; created_at: string; updated_at: string;
+}
+
+/**
+ * v3.111: a job's request to delete one ref, a branch or a `deleted/...` tag. `tip` is the object the ref holds, `commit`
+ * the commit behind it. `others` (at most 50 of `others_total`) still hold that commit; `pull` is the open PR of the branch.
+ */
+export interface RefDeletion {
+  id: string; kind: "delete"; job_id: string; repo: string; ref: string; tip: string; commit: string; others: string[]; others_total: number; pull: string | null;
+  /** How many commits of the ref the default branch lacks, and the date of its commit. */
+  commit_count: number; commit_date: string; why: string;
+  /** The device that deletes the ref and keeps the backup. */
+  device_name: string;
+  /** `failed` and `outdated` are final: a new try is a new request. */
+  state: BranchRepair["state"]; note: string | null;
+  /** Set when `done`. */
+  backup_path: string | null; backup_sha256: string | null; deleted_at: string | null;
+  /** The device never said how it ended; `declineBranchRepair` lets the job go on. */
+  lost: boolean; created_at: string; updated_at: string;
 }
 
 // ---- v3.73 PC timer agents ----
