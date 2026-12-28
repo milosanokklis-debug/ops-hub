@@ -463,6 +463,15 @@
       "note": "v3.69 (c1fe0551): a person page load (no poll, about 20 a day): the newest update result per device and instance, one ROW_NUMBER query over device_updates joined to devices by primary key. The hub keeps 10 results per device: about 3 devices x 10 rows plus their device rows (the seed has no update rows of its own; measured 8 in the full budget run, after the POST /d/v1/updates entry stored one), about 800 rows a day."
     },
     {
+      "name": "POST /d/v1/jobs (manager key)",
+      "runs_per_day": 30,
+      "max_rows_read": 100,
+      "note": "v3.109: a standing board's manager starts a job: at most 3 a board a day on 5 boards (15), counted twice for replays and refusals. The cap counts through jobs_created, so it reads the jobs of the last 24 hours (about 50 a day, 28 seeded) and does not grow with old pm: jobs (measured 65 with 1000 of them; 1038 through the idempotency_key index). Listed before the claim entry, whose seeded backlog counts as jobs of that day. allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
       "name": "POST /d/v1/queue/claim",
       "runs_per_day": 300,
       "max_rows_read": 99,
@@ -697,12 +706,6 @@
       "runs_per_day": 50,
       "max_rows_read": 10,
       "note": "v3.109: the listener marks an owner message read once its manager's run started: at most one per message, about 50 a day, by primary key (measured 6)."
-    },
-    {
-      "name": "POST /d/v1/jobs (manager key)",
-      "runs_per_day": 30,
-      "max_rows_read": 100,
-      "note": "v3.109: a standing board's manager starts a job: at most 3 a board a day on 5 boards (15), counted twice for replays and refusals. The cap counts through jobs_created, so it reads the jobs of the last 24 hours (about 50 a day, 28 seeded) and does not grow with old pm: jobs (measured 65 with 1000 of them; 1038 through the idempotency_key index)."
     },
     {
       "name": "POST /v1/jobs/job-400/priority",
