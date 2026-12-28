@@ -283,7 +283,7 @@ async function requestFor(name: string): Promise<Request> {
     await env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, standing_board)
       SELECT 'old-pm-' || value, 'work', 'o/repo1', '.', 'Old fix', 'p', 'pm:general-work:old-' || value, 'done', ?1, ?1, ?1, 'v3', 'general-work' FROM json_each(?2)`)
       .bind(new Date(NOW - 90 * 24 * HOUR).toISOString(), JSON.stringify(Array.from({ length: 1000 }, (_, i) => i))).run();
-    return deviceReq(work, method, "/jobs", { lane: "work", flow: "v3", title: "Fix", prompt: "p", priority: 2, idempotency_key: "pm:general-work:budget" });
+    return deviceReq(work, method, "/jobs", { lane: "work", path: ".", title: "Fix", prompt: "p", priority: 2, idempotency_key: "pm:general-work:budget" });
   }
   // job-400 is an open job on a standing board of seed-p1's lane.
   if (path === "/v1/jobs/job-400/priority") return personReq(method, path.slice(3), { priority: 0 });
