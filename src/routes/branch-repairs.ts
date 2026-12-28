@@ -247,8 +247,9 @@ async function result(c: Ctx): Promise<Response> {
   const [, ended] = await db.batch([
     db.prepare("UPDATE commands SET state = 'done', finished_at = ?, result = ? WHERE id = ? AND state IN ('pending', 'running')").bind(at, JSON.stringify({ state, note }), r.command_id),
     db.prepare(`UPDATE branch_repairs SET state = ?, note = ?, updated_at = ?, backup_path = ?, backup_sha256 = ?, deleted_at = ?
-      WHERE id = ? AND state = 'running' AND (kind = 'delete' OR EXISTS (SELECT 1 FROM commands WHERE id = command_id AND finished_at = ?))`)
-      .bind(state, note, at, backup?.path ?? null, backup?.sha256 ?? null, deleted ? at : null, r.id, at),
+      WHERE id = ? AND ((state = 'running' AND (kind = 'delete' OR EXISTS (SELECT 1 FROM commands WHERE id = command_id AND finished_at = ?)))
+        OR (? AND state = 'failed' AND note = '${TIMED_OUT}'))`)
+      .bind(state, note, at, backup?.path ?? null, backup?.sha256 ?? null, deleted ? at : null, r.id, at, deleted ? 1 : 0),
     ...(await settled(c, r, state, note, at, backup)),
   ]);
   if (!ended.meta.changes) throw badState("this request is over");
