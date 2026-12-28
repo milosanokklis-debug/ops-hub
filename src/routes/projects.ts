@@ -104,7 +104,7 @@ async function proposeProject(c: Ctx): Promise<Response> {
 
 const WORKSPACE_CLASSIC = "a workspace starts at once, so it cannot be managed";
 
-function goalBody(v: unknown): string {
+export function goalBody(v: unknown): string {
   const goal = reqStr(v, "goal", 4000).trim();
   if (!goal) throw badBody("goal must not be blank");
   return goal;
