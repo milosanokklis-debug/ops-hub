@@ -295,6 +295,27 @@ async function requestFor(name: string): Promise<Request> {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
     return deviceReq(work, method, `/boards/messages/${message.seq}/read`, {});
   }
+  if (path === "/d/v1/boards/seed-p1/chat") {
+    // The bound holds for a chat, a memory and a log past their limits, with other changes between the manager's.
+    const n = JSON.stringify(Array.from({ length: 60 }, (_, i) => i));
+    const at = "2026-12-01T10:00:00.000Z";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at, read_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1, ?1 FROM json_each(?2)").bind(at, n),
+      env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'open', 't', 'x', ?1 FROM json_each(?2) WHERE value < 30").bind(at, n),
+      env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'manager: note: x', 'x', ?1 FROM json_each(?2)").bind(at, n),
+      env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'other', 'x', ?1 FROM json_each(?2)").bind(at, n),
+    ]);
+    return deviceReq(work, method, path.slice(5));
+  }
+  if (path === "/d/v1/boards/general-work/replies" || path.startsWith("/d/v1/boards/general-work/memory")) {
+    const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
+    if (path.endsWith("/replies")) return deviceReq(work, method, path.slice(5), { reply_to: message.seq, text: "budget" });
+    await env.DB.prepare("DELETE FROM board_memory WHERE board_id = 'general-work'").run();
+    await env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'general-work', 'open', 't', 'x', '2026-12-01' FROM json_each(?)").bind(JSON.stringify(Array.from({ length: 29 }, (_, i) => i))).run();
+    const id = await env.DB.prepare("SELECT MAX(id) AS id FROM board_memory").first<number>("id");
+    if (path.endsWith("/remove")) return deviceReq(work, method, path.slice(5).replace("{id}", String(id)), {});
+    return deviceReq(work, method, path.slice(5), { kind: "decision", text: "budget", message_seq: message.seq, ...(name.endsWith("(replaces)") ? { replaces: id } : {}) });
+  }
   if (name.endsWith("(manager key)")) {
     await env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, standing_board)
       SELECT 'old-pm-' || value, 'work', 'o/repo1', '.', 'Old fix', 'p', 'pm:general-work:old-' || value, 'done', ?1, ?1, ?1, 'v3', 'general-work' FROM json_each(?2)`)
@@ -400,6 +421,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.109: a manager's job and a read message have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
+  });
+
+  it("v3.113: the board chat, a reply and a memory item have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/boards/seed-p1/chat", "POST /d/v1/boards/general-work/replies", "POST /d/v1/boards/general-work/memory", "POST /d/v1/boards/general-work/memory (replaces)", "POST /d/v1/boards/general-work/memory/{id}/remove"]));
   });
 
   it("v3.114: the efficiency reads and writes have budget entries", () => {
