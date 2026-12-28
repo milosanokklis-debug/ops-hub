@@ -432,7 +432,7 @@ export function ownerTurnOnly(c: Ctx, what: string): void {
   if (c.caller.console && c.caller.turnKind !== "owner") throw forbidden(`only the owner ${what}; a console event turn may not`);
 }
 
-/** v3.112: an AUTO job the owner has not approved, on its way into a project that approves its jobs itself. */
+/** v3.117: an AUTO job the owner has not approved, on its way into a project that approves its jobs itself. */
 export const unapprovedInProject = (): HttpError =>
   forbidden("the owner has not approved this job, and this project would approve it without the owner: create it with drive plan, or approve it outside the project and then move it");
 

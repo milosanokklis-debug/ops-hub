@@ -213,7 +213,7 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect(await refusal(await consoleCall(work, "POST", `/console/jobs/${personal}/board`, { board_id: "general-personal" }, owner))).toEqual([403, "wrong_lane"]);
   });
 
-  it("the lane console cannot move a job the owner has not approved yet into a project that approves itself (v3.112)", async () => {
+  it("the lane console cannot move a job the owner has not approved yet into a project that approves itself (v3.117)", async () => {
     const [auto, started, limited] = [await newProject(), await managed(), await managed()];
     await db.batch([
       db.prepare("UPDATE projects SET state = 'active', drive = 'auto' WHERE id = ?").bind(auto.id),
@@ -245,7 +245,7 @@ describe("who may change a job's priority or board (v3.104)", () => {
     for (const state of ["approved", "building"]) expect((await go(await job({ state }), auto.id)).status, state).toBe(200);
   });
 
-  it("the lane console's move holds only while the target still does not approve itself; a person's holds (v3.112)", async () => {
+  it("the lane console's move holds only while the target still does not approve itself; a person's holds (v3.117)", async () => {
     const start = (id: string) => db.prepare("UPDATE projects SET drive = 'auto' WHERE id = ?").bind(id).run();
     const token = await consoleTurn(work);
     const race = async (change: () => Promise<unknown>, req: Request) => {
@@ -271,7 +271,7 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect((await race(() => start(b.id), await personReq("POST", `/jobs/${his}/board`, { board_id: b.id }))).status).toBe(200);
   });
 
-  it("the lane console's move: 409 for a done, archived or workspace project, 403 in an event turn or to another lane (v3.112)", async () => {
+  it("the lane console's move: 409 for a done, archived or workspace project, 403 in an event turn or to another lane (v3.117)", async () => {
     const [done, archived, space] = [await managed(), await newProject(), await newProject({ kind: "workspace", repos: [] })];
     await db.batch([
       db.prepare("UPDATE projects SET state = 'done' WHERE id = ?").bind(done.id),

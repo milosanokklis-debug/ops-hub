@@ -467,7 +467,7 @@ async function startSections(c: Ctx): Promise<Response> {
 
 /**
  * POST /projects/:id/jobs: a job started by hand (project_role change); v3.68: pm: keys (the project manager) are capped per 24 h.
- * v3.112: a lane console adds one in an owner turn only, never to a done or workspace project, and never an AUTO job
+ * v3.117: a lane console adds one in an owner turn only, never to a done or workspace project, and never an AUTO job
  * to a project that would approve it without the owner.
  */
 export async function createJob(c: Ctx): Promise<Response> {
@@ -660,7 +660,7 @@ async function forConsole(c: Ctx, p: ProjectRow) {
   return { ...f, changes: f.changes.slice(-50) };
 }
 
-/** GET /console/projects/:id (v3.112): one project of the console's lane, in any turn. */
+/** GET /console/projects/:id (v3.117): one project of the console's lane, in any turn. */
 export async function consoleProject(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await forConsole(c, await head(c, c.params[0])));

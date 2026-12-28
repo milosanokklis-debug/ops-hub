@@ -59,7 +59,7 @@ const jobBody = (extra: Record<string, unknown> = {}) => ({ title: "Fix it", pro
 const set = (id: string, to: string) => env.DB.prepare(`UPDATE projects SET ${to} WHERE id = ?`).bind(id).run();
 const jobsOf = (id: string) => countRows("jobs", "project_id = ? AND project_role = 'change'", id);
 
-describe("a lane console creates a job in a project (v3.112)", () => {
+describe("a lane console creates a job in a project (v3.117)", () => {
   const add = (id: string, token: string, extra: Record<string, unknown> = {}, d = w) => consoleCall(d, "POST", `/console/projects/${id}/jobs`, jobBody(extra), token);
 
   it("an owner turn creates it in a classic and in a managed project, shown on that board", async () => {
@@ -166,7 +166,7 @@ describe("a lane console creates a job in a project (v3.112)", () => {
   });
 });
 
-describe("a lane console reads one project (v3.112)", () => {
+describe("a lane console reads one project (v3.117)", () => {
   it("in any turn: sections with their state, jobs and the last 50 changes; another lane 403, unknown 404", async () => {
     const proj = await newProject();
     expect((await personCall("PUT", `/projects/${proj.id}/sections`, { sections: [sec("a"), sec("b", ["a"])] })).status).toBe(200);

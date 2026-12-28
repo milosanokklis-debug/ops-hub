@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import budget from "../budget/d1-budget.json";
 import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
@@ -167,6 +167,21 @@ async function checkWrite(what: string): Promise<Request> {
   return deviceReq(work, "POST", `/checks/${id}/${what}`, { token: "budget", ...CHECK_WRITES[what] });
 }
 
+/** v3.114: three open proposals with four jobs of evidence each, beside 30 decided ones; seed-prop-1 is the one posted to. */
+async function efficiencyRequest(method: string, path: string): Promise<Request> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_proposals (id, cause, board_id, title, state, decided_at, created_at)
+      SELECT 'seed-prop-' || value, 'slow:o/repo1:ops-builder:' || (value % 3), 'agent-improvement', 'Slow', CASE WHEN value <= 3 THEN 'open' ELSE 'dismissed' END,
+        CASE WHEN value > 3 THEN '2026-01-01T00:00:00.000Z' END, ?1 FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 33 }, (_, i) => i + 1))),
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_evidence (proposal_id, job_id, at, text, excess_minutes, excess_usd)
+      SELECT p.id, 'job-' || value, ?1, 'took 200 min', 140, 2.5 FROM efficiency_proposals p, json_each('[1, 2, 3, 4]')`).bind(at),
+  ]);
+  if (method === "GET") return deviceReq(hub, method, path);
+  if (path.endsWith("/decide")) return deviceReq(hub, method, path.replace("{id}", "seed-prop-2"), { decision: "accept", reason: "budget", fix_job_id: "job-1301" });
+  return deviceReq(work, method, path, { cause: "slow:o/repo1:ops-builder:1", board_id: "agent-improvement", title: "Slow", job_id: "job-100", evidence: "took 200 min", excess_minutes: 140, excess_usd: 2.5 });
+}
+
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
 /** v3.98: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
 async function seedHalfDone(): Promise<string> {
@@ -235,6 +250,7 @@ async function requestFor(name: string): Promise<Request> {
     await seedChecks();
     return deviceReq(work, method, path.slice(5), { idle: true });
   }
+  if (path.includes("/efficiency-proposals")) return efficiencyRequest(method, path.slice(5));
   if (path.startsWith("/d/v1/checks/{id}/")) return checkWrite(path.split("/")[5]);
   if (path === "/d/v1/checks") await seedCheckLists();
   if (path.startsWith("/v1/owner-todos/{id}/")) return personReq(method, path.slice(3).replace("{id}", path.endsWith("/done") ? "todo-openjob-5" : "todo-openjob-8"), {});
@@ -386,7 +402,14 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
-  it("v3.112: a lane console's project read and new project job have budget entries at 10 a day", () => {
+  it("v3.114: the efficiency reads and writes have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
+      "GET /d/v1/jobs/history?detail=1", "GET /d/v1/jobs/history?job=job-100", "POST /d/v1/efficiency-proposals",
+      "GET /d/v1/efficiency-proposals?state=open", "POST /d/v1/efficiency-proposals/{id}/decide",
+    ]));
+  });
+
+  it("v3.117: a lane console's project read and new project job have budget entries at 10 a day", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect([runs["GET /d/v1/console/projects/seed-p1"], runs["POST /d/v1/console/projects/seed-p1/jobs"]]).toEqual([10, 10]);
   });
@@ -435,6 +458,41 @@ describe("D1 budget (budget/d1-budget.json)", () => {
       await waitOnExecutionContext(ctx);
       expect(res.status, `${e.name}: ${await res.clone().text()}`).toBeLessThan(300);
     });
+  });
+
+  it("v3.114: the bound of the one-day usage summary is 1.25 times a full 24 hours of seeded runs", async () => {
+    const e = endpoints.find((x) => x.name === "GET /v1/runs/summary?lane=work&days=1")!;
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // the seed ends at 00:00 UTC: later in the day the window holds fewer runs
+    try {
+      const { rows } = await measure(async (cenv) => {
+        const ctx = createExecutionContext();
+        expect((await worker.fetch(await requestFor(e.name), cenv, ctx)).status).toBe(200);
+        await waitOnExecutionContext(ctx);
+      });
+      console.log(`d1-budget ${e.name} at 00:00 UTC: ${rows} rows read`);
+      expect(rows).toBeGreaterThan(600);
+      expect(e.max_rows_read).toBeGreaterThanOrEqual(1.25 * rows);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v3.114: the bound of loop:github covers a day with 150 completed runs on job branches, and its note states them", async () => {
+    const e = loops.find((x) => x.name === "loop:github")!;
+    const tick = async () => (await measure(async (cenv) => { await hubLoops(cenv, NOW + 60_000, () => {}).find(([n]) => n === "github")![1](); })).rows;
+    const idle = await tick();
+    const payload = { action: "completed", repository: { full_name: "o/side", default_branch: "main" }, workflow_run: { name: "CI", head_branch: "ops/job-100", conclusion: "success" } };
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE jobs SET related_repos = '["o/side"]', ci_runs = 0 WHERE id = 'job-100'`),
+      env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES ('budget-ci-run', 'workflow_run', ?, ?)").bind(JSON.stringify(payload), new Date(NOW).toISOString()),
+    ]);
+    const perRun = (await tick()) - idle;
+    expect(await env.DB.prepare("SELECT result FROM webhook_deliveries WHERE id = 'budget-ci-run'").first("result")).toBe("ci_runs");
+    expect(await env.DB.prepare("SELECT ci_runs FROM jobs WHERE id = 'job-100'").first("ci_runs")).toBe(1);
+    console.log(`d1-budget loop:github: ${idle} rows idle, ${perRun} more per completed run`);
+    expect(idle).toBe(0);
+    expect(1440 * idle + 150 * perRun).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
+    expect(e.note).toContain(`150 completed runs a day on job branches, ${perRun} rows each`);
   });
 
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {

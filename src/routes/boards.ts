@@ -211,7 +211,7 @@ export async function setBoard(c: Ctx): Promise<Response> {
   if (job.project_role === "plan" || job.project_role === "section") throw badState(`a project's ${job.project_role} job stays on its project`);
   if (from.workspace || to.workspace) throw badState("a job cannot move into or out of a workspace project");
   if (to.board.state === "done" || to.board.state === "archived") throw badState(`a ${to.board.state} project takes no jobs`);
-  // v3.112: the console too; only a person may let the project decide.
+  // v3.117: the console too; only a person may let the project decide.
   const unapproved = c.caller.kind === "device" && job.drive === "auto" && DRIVE_STATES.includes(job.state);
   if (unapproved && to.approvesItself) throw unapprovedInProject();
   const project = to.board.kind === "project" ? target : null;
