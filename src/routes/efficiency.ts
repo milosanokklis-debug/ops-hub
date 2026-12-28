@@ -1,5 +1,6 @@
 /** v3.114: a job far slower than similar ones, or failing twice the same way, becomes evidence on the one live proposal of
  * its cause. The manager of the proposal's hub-lane board accepts it (with a fix job) or dismisses it. */
+import { ENDED } from "../loops/checks";
 import { iso } from "../time";
 import { json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
@@ -10,10 +11,9 @@ import { wrongLane } from "./tasks";
 const BOARDS = ["agent-improvement", "hub-fixes"] as const;
 /** A dismissed cause makes no new proposal for this long. */
 const QUIET_MS = 30 * 86_400_000;
-const CLOSED = "('done', 'failed', 'dead')";
 /** The live proposal of cause ?1; ?2: a dismissal before it no longer counts. */
 const LIVE = `SELECT p.id FROM efficiency_proposals p WHERE p.cause = ?1 AND (p.state = 'open'
-  OR (p.state = 'accepted' AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = p.fix_job_id AND j.state NOT IN ${CLOSED}))
+  OR (p.state = 'accepted' AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = p.fix_job_id AND j.state NOT IN ${ENDED}))
   OR (p.state = 'dismissed' AND p.decided_at > ?2))`;
 
 /** The one a report lands on: a retried fix job can bring an older proposal back to life beside a newer one. */
@@ -90,7 +90,7 @@ async function decide(c: Ctx): Promise<Response> {
   const id = c.params[0];
   const p = await db.prepare("SELECT board_id FROM efficiency_proposals WHERE id = ?").bind(id).first<{ board_id: string }>();
   if (!p) throw notFound("no such proposal");
-  if (fix && !(await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND standing_board = ? AND state NOT IN ${CLOSED}`).bind(fix, p.board_id).first()))
+  if (fix && !(await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND standing_board = ? AND state NOT IN ${ENDED}`).bind(fix, p.board_id).first()))
     throw badBody("fix_job_id must be an open job of the proposal's board");
   const row = await db.prepare(
     `UPDATE efficiency_proposals SET state = ?, fix_job_id = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ? AND state = 'open' RETURNING *`,
