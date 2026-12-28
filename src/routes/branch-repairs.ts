@@ -183,7 +183,7 @@ async function approve(c: Ctx): Promise<Response> {
 const followUp = (r: Row, backup: Backup | null) =>
   r.kind === "move"
     ? `. Before the next commit or push, in the worktree of ${r.repo}: git fetch origin && git reset --hard ${r.target}, or the push brings the removed commits back`
-    : `. Private backup on ${r.device_name}: ${backup!.path} (sha256 ${backup!.sha256}). Never push commit ${r.commit_sha} or a tag on it again`;
+    : `. Private backup on ${r.device_name}: ${backup!.path} (sha256 ${backup!.sha256}). Never push commit ${r.commit_sha} or a tag on it again: before the next push, rebuild every local branch that holds it without it`;
 
 /**
  * The statements that follow a request's move to `state` (written in the same batch with updated_at `at`). A failed
