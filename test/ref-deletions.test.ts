@@ -63,6 +63,7 @@ describe("ref deletions (v3.111)", () => {
     expect(await flags(job)).toEqual([]);
     expect(await progress(job)).toContain(BACKUP.backup_path);
     expect(await progress(job)).not.toContain("git reset --hard");
+    expect(await progress(job)).toContain("rebuild every local branch that holds it");
   });
 
   it("nobody but the owner approves: not a device, a console, the Concierge or another service token", async () => {
