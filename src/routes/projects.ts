@@ -54,7 +54,7 @@ async function full(db: D1Database, p: ProjectRow, lastChanges = 500) {
     sectionsQuery(db, [p.id]),
     db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
     db.prepare(
-      "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq",
+      "SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT ?",
     ).bind(p.id, lastChanges),
     db.prepare(
       `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
@@ -73,7 +73,7 @@ async function full(db: D1Database, p: ProjectRow, lastChanges = 500) {
     // v3.32: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
     estimate: parsedOrNull(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
     jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: parsedOrNull(j.estimate) })),
-    changes,
+    changes: changes.reverse(),
     usage: usage(0),
     usage_manual: usage(1),
   };
