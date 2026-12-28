@@ -13,6 +13,7 @@ import type {
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
   CheckFilter, CheckFixInput, CheckFixResult, CheckResultInput, ClaimedCheck, JobCheck, JobCheckStatus, OwnerTodo, OwnerTodoFilter, OwnerTodoInput,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectPatch, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
+  FastFix, FastFixInput, FastFixStep,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -199,6 +200,10 @@ export function deviceClient(o: DeviceClientOptions) {
   const send = sender();
   return {
     ...taskCalls(send),
+    /** v3.115: records a fast fix; a replay of the same fast PR returns the stored one. */
+    openFastFix: (f: FastFixInput) => send<FastFix>("POST", "/fast-fixes", f),
+    /** v3.115: the next step of a fast fix; one out of order is 409. */
+    setFastFix: (id: string, step: FastFixStep) => send<FastFix>("POST", `/fast-fixes/${seg(id)}`, step),
     /**
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).

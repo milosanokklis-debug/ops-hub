@@ -44,6 +44,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - devices: `GET[p] POST[p] /devices`
 - efficiency-proposals: `GET[d] POST[d] /efficiency-proposals`, `POST[d] /efficiency-proposals/:id/decide`
 - events: `GET[p] /events`
+- fast-fixes: `POST[d] /fast-fixes`, `POST[d] /fast-fixes/:id`
 - feeds: `POST[d] /feeds/health`
 - heartbeat: `POST[d] /heartbeat`
 - infra: `GET /infra/grafana-usage`

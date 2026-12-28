@@ -346,6 +346,11 @@ async function requestFor(name: string): Promise<Request> {
         .bind(`seed-repair-${n}`, sha(n), sha(n + 3), hub.id, n ? "done" : "open", new Date(NOW).toISOString(), new Date(NOW).toISOString())));
     return personReq(method, path.slice(3));
   }
+  if (path === "/d/v1/fast-fixes") {
+    const job = (await env.DB.prepare("SELECT id FROM jobs WHERE project_id = 'seed-p1' LIMIT 1").first<{ id: string }>())!.id;
+    return deviceReq(work, method, path.slice(5), { job_id: job, repo: "o/repo1", reason: "budget", fast_pr: "https://github.com/o/repo1/pull/9999", fast_sha: "a".repeat(40), starter: "devops" });
+  }
+  if (path === "/d/v1/fast-fixes/{id}") return deviceReq(work, method, "/fast-fixes/seed-p1-ff-1", { state: "merged" });
   if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
