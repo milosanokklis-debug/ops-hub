@@ -3132,11 +3132,14 @@ device, is 403. The console has none of these routes.
 - **Person routes.** GET /jobs/:id/branch-repairs, GET /branch-repairs/:id. POST /branch-repairs/:id/approve
   `{tip, target}`: the two shas the owner was shown; others are 409. It queues a `branch_repair` command for the asking
   device, whose claim carries `branch_repair` (the shape above). POST /branch-repairs/:id/decline `{}` clears the flag.
+- **Check.** That device: GET /branch-repairs/:id, the shape above and `command_id`. It moves the branch only while `state` is
+  `running` for the command it claimed, which only the owner's approve brings about.
 - **Result.** That device: POST /branch-repairs/:id/result `{state, note}`. `done` and `outdated` (the branch is no longer as it was
   shown) clear the flag and add a progress entry (`done`: with the command that moves the job's worktree back too),
   `outdated` sets a `devops` flag too; `failed` keeps the flag, for another
   try. A repair without a result after 15 minutes reads as `failed`.
-- The device recomputes tip, target and commits itself and moves only that ref, with a lease on the shown tip.
+- The device takes the facts from that read only, recomputes tip, target and commits itself and moves only that ref, with
+  a lease on the shown tip.
 
 ### Storage, reads and client
 

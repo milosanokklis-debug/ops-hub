@@ -198,7 +198,15 @@ export const branchRepairRoutes: Route[] = [
       return json(results.map(view));
     },
   },
-  { method: "GET", pattern: /^\/branch-repairs\/([^/]+)$/, bases: ["person"], handler: async (c) => json(view(await find(c))) },
+  {
+    method: "GET",
+    pattern: /^\/branch-repairs\/([^/]+)$/,
+    bases: ["device", "person"],
+    handler: async (c) => {
+      const r = await find(c);
+      return json(c.caller.kind === "device" ? { ...view(r), command_id: r.command_id } : view(r));
+    },
+  },
   { method: "POST", pattern: /^\/branch-repairs\/([^/]+)\/approve$/, bases: ["person"], handler: approve },
   { method: "POST", pattern: /^\/branch-repairs\/([^/]+)\/decline$/, bases: ["person"], handler: decline },
   { method: "POST", pattern: /^\/branch-repairs\/([^/]+)\/result$/, bases: ["device"], handler: result },
