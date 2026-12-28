@@ -117,7 +117,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
-| GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last. No route, shape or migration changes; no client change; see v3.116 | v3.116 |
+| GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2349,7 +2349,7 @@ the PC saves the session as before.
 - **POST /projects/:id/finish** `{proof}` (device or person; `proof` 1 to 4000 characters). Sets `state='done'` and
   `verified_at`, logs a `scope` change `manager: verified: <proof>`, and answers the project. 409 `not_ready` unless the
   project is `active` and AUTO, has sections, every section is done or skipped, and no non-plan job of the project is
-  open (state other than done, failed or dead). It does not need `verify_requested_at`.
+  open (state other than done, failed or dead). It does not need `verify_requested_at`, except in a managed project (v3.116).
 - **Fields.** `verify_requested_at` and `verified_at` (ISO time or null) on GET /projects/:id and on GET /projects
   rows. Migration 0051.
 - **GET /projects/:id `jobs[]`** also carry `auto_retries` (the v3.48 count of the hub's retries of a dead AUTO job;
@@ -3259,7 +3259,8 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
   backlog, not when it finishes again while a check runs. When every section is done or skipped, the write that sets
   `verify_requested_at` (AUTO) or `state: done` (PLAN) also queues one check, trigger `done`, on the project's section job
   that finished last. It happens once per project; a job that v3.97 leaves out is passed over.
-  So is a job whose recheck is running at that moment; a recheck still waiting there is the project's check.
+  While a recheck of one of its section jobs runs, that write waits for a later loop. A recheck still waiting on the last
+  job is the project's check. POST /projects/:id/finish answers 409 `not_ready` until `verify_requested_at` is set.
 - **Rechecks stay.** `fix_done` and `todo_ticked` work as in v3.97, also in a managed project.
 - **Everything else** is checked as before: classic projects, standing boards and jobs without a project.
 - **For the device.** The check looks like any other. The device sees from the project (`mode`, `verify_requested_at`,

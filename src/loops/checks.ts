@@ -37,14 +37,14 @@ function queue(db: D1Database, trigger: string, at: string, from: string, binds:
 export const queueFinish = (db: D1Database, jobId: string, at: string) =>
   queue(db, "done", at, `jobs j WHERE j.id = ? AND ${CHECKABLE} AND ${NEW_FINISH} AND ${NOT_MANAGED}`, [jobId]);
 
-/**
- * Queues the one check of a managed project whose end was written with `token`: on its section job that
- * finished last. A recheck already running there started too early to count, so the next job gets it.
- */
+/** SQL on `projects`: v3.116, a managed project's end waits for a running recheck of a section job: that job could not get the end's check. */
+export const CAN_END = `(mode IS NOT 'managed' OR NOT EXISTS (SELECT 1 FROM project_sections s CROSS JOIN job_checks c ON c.job_id = s.job_id
+  WHERE s.project_id = projects.id AND s.skipped_at IS NULL AND c.state = 'checking'))`;
+
+/** Queues the one check of a managed project whose end was written with `token`: on its section job that finished last. */
 export const queueProjectEnd = (db: D1Database, projectId: string, token: string, at: string) =>
   queue(db, "done", at, `projects p CROSS JOIN project_sections s ON s.project_id = p.id CROSS JOIN jobs j ON j.id = s.job_id
     WHERE p.id = ? AND p.wtoken = ? AND p.mode = 'managed' AND s.skipped_at IS NULL AND ${CHECKABLE}
-      AND NOT EXISTS (SELECT 1 FROM job_checks c WHERE c.job_id = j.id AND c.state = 'checking')
     ORDER BY COALESCE(j.closed_at, '') DESC LIMIT 1`, [projectId, token]);
 
 /** Queues a fresh check for each job (or only `jobId`) with a ticked to-do no check has covered yet: claiming a check covers them. */

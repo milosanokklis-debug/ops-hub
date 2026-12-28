@@ -2,7 +2,7 @@
 import { placeJob, type Purpose } from "./boards";
 import { eventFor, newToken } from "./events";
 import { APPROVES_ITSELF } from "./limits";
-import { queueProjectEnd } from "./loops/checks";
+import { CAN_END, queueProjectEnd } from "./loops/checks";
 import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
@@ -226,7 +226,7 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
     if (p.drive === "auto") {
       if (p.verify_requested_at) return out;
       out.push(
-        db.prepare("UPDATE projects SET verify_requested_at = ?, updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND drive = 'auto' AND verify_requested_at IS NULL")
+        db.prepare(`UPDATE projects SET verify_requested_at = ?, updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND drive = 'auto' AND verify_requested_at IS NULL AND ${CAN_END}`)
           .bind(at, at, token, p.id),
         eventFor(db, "projects", token, { at, actor: HUB, type: "project.change" }, PROJECT_DATA),
         logChange(db, "projects", token, { kind: "scope", text: "all sections finished; waiting for the manager's final verification" }, HUB, at),
@@ -236,10 +236,11 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
     }
     const m = { at, actor: HUB, type: "project.state" };
     out.push(
-      db.prepare("UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active'").bind(at, token, p.id),
+      db.prepare(`UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND ${CAN_END}`).bind(at, token, p.id),
       eventFor(db, "projects", token, m, PROJECT_DATA),
       logChange(db, "projects", token, { kind: "scope", text: "state active -> done (every section done or skipped)" }, HUB, at),
-      queueProjectEnd(db, p.id, token, at),
+      // Set: the project was switched from AUTO after its end, which queued the check.
+      ...(p.verify_requested_at ? [] : [queueProjectEnd(db, p.id, token, at)]),
     );
     return out;
   }
