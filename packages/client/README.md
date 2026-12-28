@@ -147,6 +147,12 @@ branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 job asks the owner to delete. `approveRefDeletion(id, { ref, tip, commit })` approves it once, `declineBranchRepair(id)`
 ends it. An older hub never returns one. Rules: `docs/contract.md` v3.111.
 
+## The chat with a board's manager (0.63.0, contract v3.113)
+
+`getBoardChat(id)` returns `messages` (the owner's, and the manager's replies with `reply_to` and maybe a `proposal`),
+`memory` and `results`. `patchProject(id, proposal)` by the owner saves a proposal. An older hub answers 404. Rules, also
+for a message that waits for its answer: `docs/contract.md` v3.113.
+
 ## Messages to a board's manager (0.59.0, contract v3.109)
 
 `sendBoardMessage(id, text)` is the owner's message to the project manager of a managed project or a standing board;
