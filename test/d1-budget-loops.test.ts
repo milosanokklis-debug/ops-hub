@@ -403,6 +403,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     ]));
   });
 
+  it("v3.116: the listener's read of a project's mode has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("GET /d/v1/projects/seed-p1");
+  });
+
   it("every tick loop has a budget entry", () => {
     const names = hubLoops(env, NOW, () => {}).map(([n]) => `loop:${n}`);
     expect(loops.map((e) => e.name).sort()).toEqual(names.sort());
