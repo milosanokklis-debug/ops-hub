@@ -178,7 +178,7 @@ async function efficiencyRequest(method: string, path: string): Promise<Request>
       SELECT p.id, 'job-' || value, ?1, 'took 200 min', 140, 2.5 FROM efficiency_proposals p, json_each('[1, 2, 3, 4]')`).bind(at),
   ]);
   if (method === "GET") return deviceReq(hub, method, path);
-  if (path.endsWith("/decide")) return deviceReq(hub, method, path.replace("{id}", "seed-prop-2"), { decision: "accept", reason: "budget", fix_job_id: "job-104" });
+  if (path.endsWith("/decide")) return deviceReq(hub, method, path.replace("{id}", "seed-prop-2"), { decision: "accept", reason: "budget", fix_job_id: "job-1301" });
   return deviceReq(work, method, path, { cause: "slow:o/repo1:ops-builder:1", board_id: "agent-improvement", title: "Slow", job_id: "job-100", evidence: "took 200 min", excess_minutes: 140, excess_usd: 2.5 });
 }
 

@@ -16,6 +16,9 @@ const LIVE = `SELECT p.id FROM efficiency_proposals p WHERE p.cause = ?1 AND (p.
   OR (p.state = 'accepted' AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = p.fix_job_id AND j.state NOT IN ${CLOSED}))
   OR (p.state = 'dismissed' AND p.decided_at > ?2))`;
 
+/** The one a report lands on: a retried fix job can bring an older proposal back to life beside a newer one. */
+const NEWEST_LIVE = `${LIVE} ORDER BY p.created_at DESC LIMIT 1`;
+
 interface Evidence { job_id: string; at: string; text: string; excess_minutes: number; excess_usd: number }
 
 /** POST /efficiency-proposals. The answer carries no text: a cause can have evidence from other lanes. */
@@ -42,9 +45,9 @@ async function propose(c: Ctx): Promise<Response> {
   const [made, added, live] = await db.batch<{ id: string; cause: string; board_id: string; state: string }>([
     db.prepare(`INSERT INTO efficiency_proposals (id, cause, board_id, title, created_at) SELECT ?3, ?1, ?4, ?5, ?6 WHERE NOT EXISTS (${LIVE})`)
       .bind(cause, since, crypto.randomUUID(), board, title, at),
-    db.prepare(`INSERT OR IGNORE INTO efficiency_evidence (proposal_id, job_id, at, text, excess_minutes, excess_usd) SELECT id, ?3, ?4, ?5, ?6, ?7 FROM (${LIVE} LIMIT 1)`)
+    db.prepare(`INSERT OR IGNORE INTO efficiency_evidence (proposal_id, job_id, at, text, excess_minutes, excess_usd) SELECT id, ?3, ?4, ?5, ?6, ?7 FROM (${NEWEST_LIVE})`)
       .bind(cause, since, job, at, text, minutes, usd),
-    db.prepare(`SELECT id, cause, board_id, state FROM efficiency_proposals WHERE id = (${LIVE} LIMIT 1)`).bind(cause, since),
+    db.prepare(`SELECT id, cause, board_id, state FROM efficiency_proposals WHERE id = (${NEWEST_LIVE})`).bind(cause, since),
   ]);
   const created = made.meta.changes > 0;
   return json({ ...live.results[0], created, added: added.meta.changes > 0 }, created ? 201 : 200);
@@ -87,8 +90,8 @@ async function decide(c: Ctx): Promise<Response> {
   const id = c.params[0];
   const p = await db.prepare("SELECT board_id FROM efficiency_proposals WHERE id = ?").bind(id).first<{ board_id: string }>();
   if (!p) throw notFound("no such proposal");
-  if (fix && !(await db.prepare("SELECT 1 FROM jobs WHERE id = ? AND standing_board = ?").bind(fix, p.board_id).first()))
-    throw badBody("fix_job_id must be a job of the proposal's board");
+  if (fix && !(await db.prepare(`SELECT 1 FROM jobs WHERE id = ? AND standing_board = ? AND state NOT IN ${CLOSED}`).bind(fix, p.board_id).first()))
+    throw badBody("fix_job_id must be an open job of the proposal's board");
   const row = await db.prepare(
     `UPDATE efficiency_proposals SET state = ?, fix_job_id = ?, decided_by = ?, decided_at = ?, decision_note = ? WHERE id = ? AND state = 'open' RETURNING *`,
   ).bind(accept ? "accepted" : "dismissed", fix, c.caller.actor, iso(c.now), reason, id).first();

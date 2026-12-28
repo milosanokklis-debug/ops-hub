@@ -7,11 +7,11 @@ import { parsedOrNull } from "./shared";
 const ev = (types: string) => `FROM events e INDEXED BY events_subject_type WHERE e.subject_id = j.id AND e.type IN (${types})`;
 
 const FIRST_BUILD = `(SELECT MIN(e.at) ${ev("'job.claimed'")} AND json_extract(e.data, '$.state') IN ('building', 'claimed'))`;
-/** v3.114: created to the first build claim, the CI runs of its branch, and [cost, tokens] of all its runs (nulls once pruned). */
+/** v3.114: created to the first build claim, the CI runs of its branch, and [cost, tokens] of all its runs (null: no run reported it, or the runs are pruned). */
 const DETAIL = `,
        ROUND((julianday(${FIRST_BUILD}) - julianday(j.created_at)) * 1440, 1) AS waiting_minutes, j.ci_runs,
-       (SELECT json_array(ROUND(SUM(r.cost_usd), 4), SUM(COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0)
-           + COALESCE(r.cache_read_tokens, 0) + COALESCE(r.cache_write_tokens, 0)))
+       (SELECT json_array(ROUND(SUM(r.cost_usd), 4), SUM(CASE WHEN COALESCE(r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens) IS NOT NULL
+           THEN COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0) + COALESCE(r.cache_read_tokens, 0) + COALESCE(r.cache_write_tokens, 0) END))
          FROM agent_runs r INDEXED BY agent_runs_job WHERE r.job_id = j.id) AS usage`;
 
 /**

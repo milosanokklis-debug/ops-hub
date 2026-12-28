@@ -263,8 +263,8 @@
     {
       "name": "GET /v1/runs/summary?lane=work&days=1",
       "runs_per_day": 96,
-      "max_rows_read": 900,
-      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 5 minutes d0227580: bound 3654 -> 3300 to make room for the history and run post entries; measured 2447 with a full 24 hours of seeded runs (1.3 times), less later in the UTC day. 59ee94b5: bound 3300 -> 900: the runs are read once and summed on the hub instead of in five statements (about 600 with a full 24 hours of seeded runs, 1.5 times)."
+      "max_rows_read": 780,
+      "note": "planner Work Mode, 8 visible hours a day: the usage panel reads it at most every 5 minutes d0227580: bound 3654 -> 3300 to make room for the history and run post entries; measured 2447 with a full 24 hours of seeded runs (1.3 times), less later in the UTC day. 59ee94b5: bound 3300 -> 900: the runs are read once and summed on the hub instead of in five statements (about 600 with a full 24 hours of seeded runs, 1.5 times). v3.114: bound 900 -> 780 (1.3 times those 600) to make room for the efficiency entries."
     },
     {
       "name": "GET /v1/runs/summary?lane=work&days=7",
@@ -766,6 +766,39 @@
       "runs_per_day": 40,
       "max_rows_read": 6,
       "note": "v3.110: the planner polls one running branch repair every 3 s only while it runs and the tab is visible (seconds to a minute, a few a month); the device reads it once before it moves the branch. v3.111: a ref deletion the same way, but the device reads it up to 3 times per run (at its start, under its lock, right before the push). A run whose result the hub never got starts again only when the listener starts and with the next command it claims, never by a timer. The repair, its command and its device by primary key."
+    },
+    {
+      "name": "GET /d/v1/jobs/history?detail=1",
+      "runs_per_day": 3,
+      "max_rows_read": 1300,
+      "note": "v3.114: the baseline of similar jobs, read by each lane's listener once per UTC day and kept in its state. The history read above plus each job's cost and tokens from its runs through agent_runs_job (measured 974 for 50 jobs).",
+      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+    },
+    {
+      "name": "GET /d/v1/jobs/history?job=job-100",
+      "runs_per_day": 40,
+      "max_rows_read": 30,
+      "note": "v3.114: one job's numbers, read when it ends or when its own slot already ran far past the baseline (measured 20).",
+      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+    },
+    {
+      "name": "POST /d/v1/efficiency-proposals",
+      "runs_per_day": 10,
+      "max_rows_read": 48,
+      "note": "v3.114: a project's manager files a proposal, about 10 a day over all boards. The job by primary key, the live proposal through efficiency_proposals_cause (measured 32).",
+      "allow_scan": ["correlated:jobs"]
+    },
+    {
+      "name": "GET /d/v1/efficiency-proposals?state=open",
+      "runs_per_day": 48,
+      "max_rows_read": 30,
+      "note": "v3.114: the hub lane's listener only, every 30 min. Open proposals through the partial index, their evidence by primary key (measured 20)."
+    },
+    {
+      "name": "POST /d/v1/efficiency-proposals/{id}/decide",
+      "runs_per_day": 10,
+      "max_rows_read": 15,
+      "note": "v3.114: once per proposal by its board's manager. Proposal and fix job by primary key (measured 8)."
     }
   ]
 }

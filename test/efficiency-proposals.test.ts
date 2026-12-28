@@ -95,7 +95,10 @@ describe("efficiency proposals: the decision", () => {
     expect(await (await decide(id, { decision: "accept", fix_job_id: fix, reason: "worth it" })).json()).toMatchObject({ state: "accepted", fix_job_id: fix });
     expect(await file(c, await job(), 200)).toMatchObject({ id, state: "accepted" });
     await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(fix).run();
-    expect((await file(c, await job(), 201)).id).not.toBe(id);
+    const next = await file(c, await job(), 201);
+    expect(next.id).not.toBe(id);
+    await env.DB.prepare("UPDATE jobs SET state = 'building' WHERE id = ?").bind(fix).run(); // reopened: both live
+    expect((await file(c, await job(), 200)).id).toBe(next.id);
   });
 
   it("is made once: a second one is 409, an unknown proposal 404", async () => {
@@ -108,8 +111,9 @@ describe("efficiency proposals: the decision", () => {
   it("needs a reason, and to accept a fix job of the proposal's own board", async () => {
     const { id } = await file(cause(), await job(), 201);
     const fix_job_id = await job("hub", "hub-fixes", "building");
+    const closed = await job("hub", "agent-improvement", "failed");
     for (const b of [{ decision: "dismiss" }, { decision: "dismiss", reason: "  " }, { decision: "accept", reason: "r" }, { decision: "later", reason: "r" },
-      { ...dismiss, fix_job_id }, { decision: "accept", reason: "r", fix_job_id }, { decision: "accept", reason: "r", fix_job_id: "nope" }])
+      { ...dismiss, fix_job_id }, { decision: "accept", reason: "r", fix_job_id }, { decision: "accept", reason: "r", fix_job_id: "nope" }, { decision: "accept", reason: "r", fix_job_id: closed }])
       expect((await decide(id, b)).status, JSON.stringify(b)).toBe(422);
   });
 });

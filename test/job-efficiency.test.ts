@@ -56,6 +56,7 @@ beforeAll(async () => {
   await run(ids.measured, "qualifier", 300_000, 0.5, 10);
   await run(ids.measured, "steven", null, null, null);
   await run(ids.running, "builder", null, 0.75, 5);
+  await run(ids.pruned, "steven", null, null, null);
 });
 
 describe("GET /jobs/history?detail=1 and ?job=<id> (v3.114)", () => {
