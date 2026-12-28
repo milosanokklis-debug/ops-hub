@@ -472,12 +472,14 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     const idle = await tick();
     const payload = { action: "completed", repository: { full_name: "o/side", default_branch: "main" }, workflow_run: { name: "CI", head_branch: "ops/job-100", conclusion: "success" } };
     await env.DB.batch([
-      env.DB.prepare(`UPDATE jobs SET related_repos = '["o/side"]' WHERE id = 'job-100'`),
+      env.DB.prepare(`UPDATE jobs SET related_repos = '["o/side"]', ci_runs = 0 WHERE id = 'job-100'`),
       env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES ('budget-ci-run', 'workflow_run', ?, ?)").bind(JSON.stringify(payload), new Date(NOW).toISOString()),
     ]);
     const perRun = (await tick()) - idle;
     expect(await env.DB.prepare("SELECT result FROM webhook_deliveries WHERE id = 'budget-ci-run'").first("result")).toBe("ci_runs");
+    expect(await env.DB.prepare("SELECT ci_runs FROM jobs WHERE id = 'job-100'").first("ci_runs")).toBe(1);
     console.log(`d1-budget loop:github: ${idle} rows idle, ${perRun} more per completed run`);
+    expect(idle).toBe(0);
     expect(1440 * idle + 150 * perRun).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
     expect(e.note).toContain(`150 completed runs a day on job branches, ${perRun} rows each`);
   });
