@@ -1,16 +1,27 @@
-# agent-kit:project-ci — installed by `agent-kit.sh ci`; edit templates/project-ci/ in the kit, not this copy.
+# Installed once by agent-kit's `agent-kit.sh ci`; this copy is edited here, in the repo.
 # Green light: `agent-kit.sh automerge <project>` makes both jobs (gitleaks, verify) required checks, so nothing
 # merges into main until they pass. Keep the job names: required checks match them exactly.
+# CI runs once a PR is ready, then on each push to it: no job runs on a draft. A required check's name comes from a
+# one-value matrix, because a skipped job that is named `verify` would count as passed.
 name: greenlight
 on:
   push:
     branches: [main, master]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
 permissions:
   contents: read
+# A newer push to a PR cancels that PR's superseded run; runs on main are keyed by commit and never cancelled.
+concurrency:
+  group: greenlight-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   gitleaks:
-    name: gitleaks
+    name: ${{ matrix.check }}
+    if: ${{ !github.event.pull_request.draft }}
+    strategy:
+      matrix:
+        check: [gitleaks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +35,11 @@ jobs:
           tar xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
           ./gitleaks git --no-banner --redact -v --log-opts="--full-history HEAD" .
   verify:
-    name: verify
+    name: ${{ matrix.check }}
+    if: ${{ !github.event.pull_request.draft }}
+    strategy:
+      matrix:
+        check: [verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
