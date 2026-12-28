@@ -3225,6 +3225,45 @@ branch repair now carries `kind`: `move` or `delete`.
   when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.
 
+## Contract v3.113: the chat with a board's manager
+
+The owner talks to the project manager (PM) of a managed project or a standing board. Every message (v3.109) starts one PM
+run, which answers with a reply. The PM keeps one short memory per board, which each of its runs gets.
+
+- **GET /boards/:id/chat**, a lane device or a person: `{board, messages, memory, results}`. `messages`: the newest 30
+  owner messages and replies, oldest first, as entries (v3.109) with `reply_to` and `proposal`. `memory`: every item, by
+  id. `results`: the manager's newest 20 log entries, newest first, `{seq, job_id, text, actor, created_at}`: the entries
+  that start with `manager:`, from a project's changes or a standing board's log. A classic project has no messages and no memory.
+- **POST /boards/:id/replies** `{reply_to, text, proposal?}`, a lane device: 201 with the entry. It has kind `log`, and
+  `reply_to` is the `seq` of the message it answers: an owner message of this board (else 422). At most 4000 characters.
+  GET /boards/:id and GET /boards do not show replies.
+- **A proposal** is `{goal?, limits?}`, at least one, in the shape and with the checks of PATCH /projects/:id; on a standing
+  board it is 422. The hub stores it and never applies it. Saving it is the owner's own PATCH /projects/:id with the
+  proposal as the body. A proposal does not say whether it was saved: compare it with the project's `goal` and `limits`.
+- **Memory items** are `{id, kind, text, message_seq, actor, created_at}`. `kind`: `decision`, `preference` or `open`.
+  `message_seq` is the owner's message the item comes from; null means the PM's own note. The text is the PM's wording.
+- **POST /boards/:id/memory** `{kind, text, message_seq?, replaces?}`, a lane device: 201 with the item. At most 300
+  characters and 30 items a board; the next is 409 `memory_full`. `message_seq` is an owner message of this board (else
+  422). `replaces` gives an item of this board new content and a new `created_at`; it keeps its id.
+- **POST /boards/:id/memory/:item/remove**, a lane device: returns the removed item. An item of another board is 404, here
+  and in `replaces`.
+- These three writes are 409 `bad_state` on a classic or archived project and 403 `wrong_lane` for another lane.
+- **Showing a conversation.** A reply belongs under the message its `reply_to` names; a message can have more than one. An
+  answer takes until the listener's next poll plus one PM run. A message without `read_at` waits for its run: at the
+  board's 20 runs a day it waits for the next day, and on a board without a job until there is one (a reply says so). One
+  with `read_at` and no reply is being worked on, or its run ended without an answer; `results` tells what the run did.
+- **Who is guarded where.** The hub enforces who writes a message, a goal and limits. It cannot tell the PM from another
+  agent on the same device, so "only in a run the owner's message started" is enforced in opsctl, as for the PM's other
+  actions.
+- **The goal of a started managed project** is the owner's alone: PATCH /projects/:id with `goal` is 403 for any other
+  person or service token unless the project is `planning`, and so is moving such a project back to `planning`. Classic
+  projects and the planning phase keep their rules.
+- **Storage.** Migration 0079 adds `reply_to` and `proposal` to `board_entries` with the partial index
+  `board_entries_chat`, and the table `board_memory` with an index per board.
+- **Client 0.63.0:** `getBoardChat`; types `BoardChat`, `BoardChatEntry` and `BoardMemoryItem`.
+- **D1 reads per day.** The chat: at most 2 reads per PM run, about 600 a day, and in an owner run one more for each
+  reply, job order or memory change, about 200 a day; at most 90 rows each. Replies and memory writes: about 200 a day. No new loop or poll. Each is in `budget/d1-budget.json`.
+
 ## Contract v3.114: efficiency proposals
 
 A project's manager hears when a job runs far beyond similar jobs or fails twice the same way, and files one proposal per
