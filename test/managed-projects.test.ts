@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { auditorsLoop } from "../src/loops/auditors";
 import { projectsLoop } from "../src/projects";
-import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { accessToken, countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { body, newProject, sec, type Project } from "./project-helpers";
 
 type Managed = Project & { mode: string; goal: string | null };
@@ -73,6 +73,36 @@ describe("project mode and goal (v3.103)", () => {
     expect(await get(p.id)).toMatchObject({ mode: "managed", goal: "second" });
     expect((await patch(p.id, { goal: "third" })).status).toBe(200);
     expect((await get(p.id)).goal).toBe("third");
+  });
+
+  it("only the owner changes the goal, the limits or writes a message once a managed project started: a service token is 403", async () => {
+    const other = await accessToken({ sub: "", common_name: "other.access" });
+    const as = (method: string, path: string, b: unknown) => personCall(method, path, b, other);
+    const p = await managed({ goal: "first" });
+    expect((await as("PATCH", `/projects/${p.id}`, { goal: "while planning" })).status).toBe(200);
+    await plan(p.id);
+    expect((await start(p.id)).status).toBe(200);
+    for (const state of ["active", "paused", "done"]) {
+      await env.DB.prepare("UPDATE projects SET state = ? WHERE id = ?").bind(state, p.id).run();
+      for (const b of [{ goal: "theirs" }, { goal: "theirs", label: "x" }, { limits: { rules: { money: "allow" } } }]) {
+        expect(await refusal(await as("PATCH", `/projects/${p.id}`, b)), `${state} ${JSON.stringify(b)}`).toMatchObject({ status: 403, error: "forbidden" });
+      }
+      expect(await refusal(await as("POST", `/boards/${p.id}/messages`, { text: "do it" }))).toMatchObject({ status: 403, error: "forbidden" });
+    }
+    expect(await get(p.id)).toMatchObject({ goal: "while planning", limits: null, label: null });
+    expect(await countRows("board_entries", "board_id = ?", p.id)).toBe(0);
+
+    expect((await as("PATCH", `/projects/${p.id}`, { label: "x" })).status).toBe(200);
+    expect((await patch(p.id, { goal: "mine", limits: { rules: { money: "allow" } } })).status).toBe(200);
+    expect((await personCall("POST", `/boards/${p.id}/messages`, { text: "do it" })).status).toBe(201);
+    expect((await get(p.id)).goal).toBe("mine");
+  });
+
+  it("a service token still sets the goal of a started classic project", async () => {
+    const p = await newProject();
+    await plan(p.id);
+    expect((await start(p.id)).status).toBe(200);
+    expect((await personCall("PATCH", `/projects/${p.id}`, { goal: "g" }, await accessToken({ sub: "", common_name: "other.access" }))).status).toBe(200);
   });
 
   it("a person changes the mode only while planning, and never makes a workspace managed", async () => {
