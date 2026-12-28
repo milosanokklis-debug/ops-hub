@@ -177,7 +177,7 @@ To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open
 
 | Key | Runs/day | Rows/run | Plan |
 |---|---:|---:|---|
-| `loop:checks` | 288 | 28 (bound 42) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
+| `loop:checks` | 288 | 28 (bound 37) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
 | `POST /d/v1/checks/claim` | 600 (3 listeners, every 10 minutes, again after a job that is not ready) | 61 (bound 92) | SEARCH job_checks USING INDEX job_checks_ready per trigger, job_checks_lane_claimed for today's runs; jobs by primary key |
 | `POST /d/v1/checks/{id}/release` | 168 (a job that is not ready) | 11 (bound 17) | the check and its job by primary key |
 | `POST /d/v1/checks/{id}/result` | 72 (24 runs in each of 3 lanes) | 14 (bound 21) | the check, its job, PRs, fix jobs and to-dos by key |
