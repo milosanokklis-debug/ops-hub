@@ -116,6 +116,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
+| New GET /console/ref-deletions, POST /console/ref-deletions/:id/approve | A lane console lists its lane's open ref deletions and passes on the owner's approval of one, in an owner turn and with the words he typed in it. A ref deletion gains `approval`. Migration 0078; client 0.62.0; an older hub answers 404; see v3.112 | v3.112 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3223,3 +3224,33 @@ branch repair now carries `kind`: `move` or `delete`.
   name by primary key. The device reads the request up to 3 times per run, and starts a run without a result again only
   when its listener starts and with the next command it claims.
 - **Client 0.61.0:** `approveRefDeletion`; type `RefDeletion`; `branchRepairs` and `branchRepair` return both kinds.
+
+## Contract v3.112: the owner approves a ref deletion through his lane console
+
+This relaxes one rule of v3.111, "a console has no such route", because the owner asked for it: when he tells his lane
+console to approve one waiting deletion, the console passes that on. Everything after the approval is v3.111 unchanged, and
+so is the approval on the site; both take the same path to the one command. A branch move and a decline stay on the site.
+
+- **List.** GET /console/ref-deletions, any live turn of a lane terminal: the lane's open deletions of jobs that are not
+  done, oldest first, at most 20, in the v3.111 shape. A project console is 403 `wrong_project`.
+- **Approve.** POST /console/ref-deletions/:id/approve `{ref, tip, commit, words}`: exactly the request's ref, tip and
+  commit, and 1 to 500 characters the owner typed. It works once, only while the request is `open`: a changed ref, tip or
+  commit, a decided request, a stopping turn, a `done` job and `busy` are 409 and spend nothing. A branch move is 404.
+- **Whose words.** The hub marks a message as the owner's own when he (or his site) posted it without `via`. `words`, with
+  whitespace collapsed, must stand as whole words in one such message of this very turn. **A message relayed by voice
+  (`via: "concierge"`) never counts**, as for browser writes: he then types it in the console or uses the site.
+- **Refused with 403**, the request still open: an event turn; a turn with a message the Concierge sent; a turn whose words
+  were relayed by voice, came from another service token, stand only in an event, an earlier turn or another terminal, or
+  arrived after the turn was claimed; another lane's console (`wrong_lane`); a project console (`wrong_project`); the
+  Concierge; a device or any other agent without a live turn of its lane's console, or with an expired, made-up or another
+  device's token. Only on this route such a token is 403 `forbidden`, not 401. A bad device signature stays 401.
+- **What the hub cannot know.** It proves that the owner typed the words in this turn, not that they were about this ref.
+  The exact ref and commit in the call, the console's own rule (show him both, act only on a plain yes) and the stored
+  words cover the rest.
+- **Shape.** A ref deletion gains `approval`: `{via: "console", words, terminal, turn_id, message_seq, at}`, or null for an
+  approval on the site or none yet. Token-like text in `words` (32 characters or more without a space, so a long ref too)
+  is stored as `[redacted]`.
+- **Storage.** Migration 0078 only adds: `console_messages.from_owner` (0 for every older message), `consoles.turn_from_seq`
+  (a turn holds the messages after it up to `consumed_seq`; a turn already running at the deploy has none and is refused),
+  `branch_repairs.approval` and a partial index on the open deletions. No loop, poll or cron.
+- **Client 0.62.0:** `RefDeletion.approval`, type `ConsoleApproval`. The console routes have no client call: opsctl uses them.

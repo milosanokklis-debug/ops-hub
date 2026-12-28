@@ -708,11 +708,16 @@ export interface BranchRepair {
   state: "open" | "running" | "done" | "failed" | "outdated" | "declined"; note: string | null; created_at: string; updated_at: string;
 }
 
+/** v3.112: the owner's own typed words (token-like text redacted), and the console turn and message they stand in. */
+export interface ConsoleApproval { via: "console"; words: string; terminal: number; turn_id: string; message_seq: number; at: string }
+
 /**
  * v3.111: a job's request to delete one ref, a branch or a `deleted/...` tag. `tip` is the object the ref holds, `commit`
  * the commit behind it. `others` (at most 50 of `others_total`) still hold that commit; `pull` is the open PR of the branch.
  */
 export interface RefDeletion {
+  /** v3.112: set when the owner approved it through his lane console; null for an approval on the site, absent from an older hub. */
+  approval?: ConsoleApproval | null;
   id: string; kind: "delete"; job_id: string; repo: string; ref: string; tip: string; commit: string; others: string[]; others_total: number; pull: string | null;
   /** How many commits of the ref the default branch lacks, and the date of its commit. */
   commit_count: number; commit_date: string; why: string;
