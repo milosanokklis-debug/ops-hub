@@ -9,6 +9,7 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { badBody, bool, onlyKeys, reqStr } from "../validate";
 import { sweepCommands } from "./commands";
+import { clearAsks } from "./connections";
 import { badState, forbidden } from "./jobs/shared";
 
 /** Base64 of an uncompressed P-256 point (65 bytes, the first is 0x04), alone or followed by the IV and ciphertext. */
@@ -128,7 +129,14 @@ export const credentialRoutes: Route[] = [
     handler: async (c) => {
       const b = jsonBody(c);
       onlyKeys(b, ["ok", "note"]);
-      return finish(c, { ok: bool(b.ok, "ok"), note: scrub(reqStr(b.note, "note", 1000)) });
+      const ok = bool(b.ok, "ok");
+      const { name } = await find(c);
+      const res = await finish(c, { ok, note: scrub(reqStr(b.note, "note", 1000)) });
+      if (ok && name) {
+        const kind = await c.env.DB.prepare("SELECT kind FROM connections WHERE device_id = ? AND name = ?").bind(c.caller.deviceId!, name).first("kind");
+        await clearAsks(c.env.DB, c.caller.lane!, [name], new Date(c.now).toISOString(), kind === "mcp_server" ? null : c.caller.actor);
+      }
+      return res;
     },
   },
 ];

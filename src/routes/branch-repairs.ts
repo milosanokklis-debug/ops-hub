@@ -146,9 +146,10 @@ async function settled(c: Ctx, r: Row, state: "done" | "failed" | "outdated" | "
   const nb = [r.id, state, at];
   if (state === "failed") return setFlag(db, r.job_id, "helpmee", reasonOf(r), m, now, nb);
   const text = `${reasonOf({ repo: r.repo, why: state })}: ${note}`;
+  const follow = state === "done" ? `. Before the next commit or push, in the worktree of ${r.repo}: git fetch origin && git reset --hard ${r.target}, or the push brings the removed commits back` : "";
   return [
     ...clearFlag(db, r.job_id, "helpmee", m, `reason = ? AND ${now}`, [reasonOf(r), ...nb]),
-    db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ?, ?, ?, ? WHERE ${now}`).bind(crypto.randomUUID(), r.job_id, at, c.caller.actor, text, ...nb),
+    db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ?, ?, ?, ? WHERE ${now}`).bind(crypto.randomUUID(), r.job_id, at, c.caller.actor, text + follow, ...nb),
     ...(state === "outdated" ? setFlag(db, r.job_id, "devops", `${text}. Read the branch again and ask again if the repair is still needed`, m, now, nb) : []),
     ...(await nextAsk(db, r.job_id, m, reasonOf(r))),
   ];

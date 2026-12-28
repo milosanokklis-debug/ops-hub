@@ -3108,7 +3108,8 @@ device, is 403. The console has none of these routes.
   `bad_state`). POST /credentials/:id/cancel.
 - **Device routes** (own request only, else 403; 409 `bad_state` once it is over). POST /credentials/:id/key `{public_key}`,
   once. POST /credentials/:id/take gives `{sealed}` (null until sent) and deletes it. POST /credentials/:id/result
-  `{ok, note}`; the note is scrubbed as `last_error` is.
+  `{ok, note}`; the note is scrubbed as `last_error` is, and `ok: true` clears the `connection <name>:` helpmee as a
+  report that turns `connected` does.
 - **Sealing.** The device makes a one-time P-256 key pair that stays in one process (`ops-hub sealed-receive`). The browser
   seals with a new ephemeral key: ECDH, HKDF-SHA256 (salt: both public keys, the ephemeral one first), AES-256-GCM with
   the command id, device id and connection name as additional data. `sealed` is base64 of the ephemeral public key (65
@@ -3132,7 +3133,8 @@ device, is 403. The console has none of these routes.
   `{tip, target}`: the two shas the owner was shown; others are 409. It queues a `branch_repair` command for the asking
   device, whose claim carries `branch_repair` (the shape above). POST /branch-repairs/:id/decline `{}` clears the flag.
 - **Result.** That device: POST /branch-repairs/:id/result `{state, note}`. `done` and `outdated` (the branch is no longer as it was
-  shown) clear the flag and add a progress entry, `outdated` sets a `devops` flag too; `failed` keeps the flag, for another
+  shown) clear the flag and add a progress entry (`done`: with the command that moves the job's worktree back too),
+  `outdated` sets a `devops` flag too; `failed` keeps the flag, for another
   try. A repair without a result after 15 minutes reads as `failed`.
 - The device recomputes tip, target and commits itself and moves only that ref, with a lease on the shown tip.
 

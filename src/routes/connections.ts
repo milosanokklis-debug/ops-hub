@@ -93,7 +93,7 @@ async function helpmee(c: Ctx, lane: string | null) {
  * is connected the ask is over, so the hub clears it and the job goes on. v3.110: a device credential is one device's,
  * so it clears only an ask `setBy` that device.
  */
-async function clearAsks(db: D1Database, lane: string, names: string[], at: string, setBy: string | null) {
+export async function clearAsks(db: D1Database, lane: string, names: string[], at: string, setBy: string | null) {
   const { results } = await db.prepare(
     `SELECT f.job_id, f.reason FROM job_flags f INDEXED BY job_flags_active CROSS JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?1 AND (?3 IS NULL OR f.set_by = ?3)
        AND EXISTS (SELECT 1 FROM json_each(?2) n WHERE substr(f.reason, 1, length(n.value) + 12) = 'connection ' || n.value || ':')`,
