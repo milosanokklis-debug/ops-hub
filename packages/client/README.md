@@ -141,6 +141,12 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Ref deletions (0.61.0, contract v3.111)
+
+`branchRepairs(jobId)` and `branchRepair(id)` also return a `RefDeletion` (`kind: "delete"`): one branch or `deleted/...` tag a
+job asks the owner to delete. `approveRefDeletion(id, { ref, tip, commit })` approves it once, `declineBranchRepair(id)`
+ends it. An older hub never returns one. Rules: `docs/contract.md` v3.111.
+
 ## Messages to a board's manager (0.59.0, contract v3.109)
 
 `sendBoardMessage(id, text)` is the owner's message to the project manager of a managed project or a standing board;
