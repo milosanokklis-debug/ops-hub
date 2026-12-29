@@ -10,7 +10,7 @@ import { iso } from "../time";
 import { badBody, int, oneOf, onlyKeys, reqStr, str } from "../validate";
 import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
-import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES, SCHED_COL } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { goalBody } from "./projects";
 import { wrongLane } from "./tasks";
@@ -36,7 +36,7 @@ const MEMORY_KINDS = ["decision", "preference", "open"] as const;
 const MEMORY_COLS = "id, kind, text, message_seq, actor, created_at";
 const MAX_MEMORY = 30;
 const MAX_MEMORY_TEXT = 300;
-const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_since, pr_urls, project_role`;
+const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_since, pr_urls, project_role, ${SCHED_COL}`;
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
 
@@ -55,7 +55,7 @@ async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise
   return { board, workspace: workspace === 1, approvesItself: approves === 1 };
 }
 
-interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
+interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null; scheduled: string | null }
 
 /** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages; v3.115: and its fast fixes. */
 async function getBoard(c: Ctx): Promise<Response> {
@@ -74,7 +74,7 @@ async function getBoard(c: Ctx): Promise<Response> {
   ]);
   const jobs: Record<string, unknown[]> = {};
   for (const r of read.flatMap((x) => x.results as BoardJobRow[])) {
-    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
+    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]"), scheduled: parsedOrNull(r.scheduled) });
   }
   return json({ board, jobs, log: log.results, fast_fixes: fastFixes.results });
 }
