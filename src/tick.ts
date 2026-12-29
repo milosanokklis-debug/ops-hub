@@ -18,6 +18,7 @@ import { d1Today, meter } from "./d1-budget";
 import { deliver, enqueue } from "./notify";
 import { loadSettings } from "./settings";
 import { projectsLoop } from "./projects";
+import { raiseWaiting } from "./queue-level";
 import { bumpChanges } from "./changes";
 import { iso } from "./time";
 import { pruneUsage, rollupUsage } from "./usage";
@@ -67,6 +68,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
     ["scheduled", async (env) => { if (fiveMin) note(await scheduledLoop(env.DB, nowMs)); }],
     ["afterfix", async (env) => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
     ["checks", async (env) => { if (fiveMin) note(await checksLoop(env.DB, nowMs)); }],
+    ["queue", async (env) => { if (new Date(nowMs).getUTCMinutes() === 0) note(await raiseWaiting(env.DB, nowMs)); }],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", (env) => deliver(env, nowMs)],
     ["changes", async (env) => { if (changed) await bumpChanges(env.DB); }],

@@ -136,6 +136,12 @@
       "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows. v3.116: one projects row by primary key per newly finished job, to leave out managed projects; measured 28, as before. Bound 42 -> 37 (1.3 times) to make room for the read of a project's mode."
     },
     {
+      "name": "loop:queue",
+      "runs_per_day": 24,
+      "max_rows_read": 100,
+      "note": "1c5cda64: hourly at minute 0: one read per unclaimed waiting job (ready, qualifying, approved) through the partial index jobs_waiting, plus the few that rise (measured 2 on the seed; the bound allows about 100 waiting jobs over all lanes). Writes only jobs that rise."
+    },
+    {
       "name": "loop:deliver",
       "runs_per_day": 1440,
       "max_rows_read": 9,
