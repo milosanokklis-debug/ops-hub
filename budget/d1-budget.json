@@ -1,6 +1,6 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.71,
+  "ci_headroom": 0.72,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
@@ -862,7 +862,7 @@
       "name": "POST /d/v1/questions/{id}/answer",
       "runs_per_day": 200,
       "max_rows_read": 130,
-      "note": "v3.117: the project's manager answers a Job-planner's question on a PLAN job: at most 20 manager runs a board a day on about 10 project boards, one answer each. The new check reads one project row by primary key (200 a day); the rest is the answer write every answer does (measured 103 on the job's last open question). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "note": "v3.117: the project's manager answers a Job-planner's question on a PLAN job: at most 20 manager runs a board a day, one answer each, on about 10 project boards (an assumption). The new check reads one project row by primary key (200 a day); the rest is the answer write every answer does (measured 103 on the job's last open question). ci_headroom 0.71 -> 0.72 approved by BigBossSteven (hub job 6f312a72, question 170b0624); projection ~3.57M of the 5M D1 limit. allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"
       ]

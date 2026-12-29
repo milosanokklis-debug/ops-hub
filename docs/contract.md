@@ -3349,5 +3349,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **For the device.** The hub cannot tell the project manager from another agent on the device: opsctl lets only the
   project manager use this. A hub before v3.117 answers 403, and the question stays the owner's.
 - **D1 reads per day.** No migration, loop or poll. One project row by primary key, read only for such an answer: at most
-  200 rows a day (at most 20 project manager runs per board and day, about 10 project boards, one answer each). The whole
-  answer reads at most 130 rows (measured 103), 26,000 a day. The bound is in `budget/d1-budget.json`.
+  200 rows a day (at most 20 project manager runs per board and day, one answer each, on about 10 project boards, which is
+  an assumption). The whole answer reads at most 130 rows (measured 103), 26,000 a day; almost all of it is the answer
+  write, which had no entry before. The bound is in `budget/d1-budget.json`; its `ci_headroom` goes from 0.71 to 0.72 for
+  it (projection about 3.57M of the 5M D1 limit).
