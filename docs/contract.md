@@ -3348,4 +3348,6 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   and v3.13 open none of them. Approval of a PLAN job is unchanged.
 - **For the device.** The hub cannot tell the project manager from another agent on the device: opsctl lets only the
   project manager use this. A hub before v3.117 answers 403, and the question stays the owner's.
-- **D1.** No migration and no loop. One project row by primary key, read only for such an answer.
+- **D1 reads per day.** No migration, loop or poll. One project row by primary key, read only for such an answer: at most
+  200 rows a day (at most 20 project manager runs per board and day, about 10 project boards, one answer each). The whole
+  answer reads at most 130 rows (measured 103), 26,000 a day. The bound is in `budget/d1-budget.json`.

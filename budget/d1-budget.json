@@ -857,6 +857,15 @@
       "runs_per_day": 40,
       "max_rows_read": 35,
       "note": "v3.115: about 4 steps per fast fix (merged, permanent PR, closed, or an undo): the row and its project by primary key, one update and the project change it logs."
+    },
+    {
+      "name": "POST /d/v1/questions/{id}/answer",
+      "runs_per_day": 200,
+      "max_rows_read": 130,
+      "note": "v3.117: the project's manager answers a Job-planner's question on a PLAN job: at most 20 manager runs a board a day on about 10 project boards, one answer each. The new check reads one project row by primary key (200 a day); the rest is the answer write every answer does (measured 103 on the job's last open question). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     }
   ]
 }
