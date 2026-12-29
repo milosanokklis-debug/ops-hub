@@ -124,6 +124,18 @@
       "note": "v3.57 every 5 minutes: held jobs due by time through jobs_held_at, held jobs waiting on another job through jobs_held_after (each trigger by primary key), and due project schedules through project_schedules_due; normally 0-2 rows a run, about 580 rows a day"
     },
     {
+      "name": "loop:report",
+      "runs_per_day": 288,
+      "max_rows_read": 4,
+      "note": "v3.120 every 5 minutes: the settings row; while a console's report time is due (3 hours a day, 36 runs) also the once-a-day claims and the consoles not reported yet. The average over the day; the reports themselves are the entry status reports (4 due)."
+    },
+    {
+      "name": "status reports (4 due)",
+      "runs_per_day": 1,
+      "max_rows_read": 3200,
+      "note": "v3.120: the run of loop:report that sends the daily report of all four consoles, six reads of a lane, each lane at its worst: over 50 jobs finished, 5 stuck jobs on 5 boards with the newest 50 entries of each board's manager (measured 3107, about 520 a lane)."
+    },
+    {
       "name": "loop:afterfix",
       "runs_per_day": 288,
       "max_rows_read": 2,
@@ -889,6 +901,30 @@
       "allow_scan": [
         "correlated:jobs"
       ]
+    },
+    {
+      "name": "GET /d/v1/console/report",
+      "runs_per_day": 6,
+      "max_rows_read": 620,
+      "note": "v3.120: about 6 requested reports a day in the lane consoles, each lane at its worst (measured 600; see status reports)."
+    },
+    {
+      "name": "GET /d/v1/concierge/lanes/work/report",
+      "runs_per_day": 6,
+      "max_rows_read": 620,
+      "note": "v3.120: about 6 lanes a day read by the Concierge, two reports of all three."
+    },
+    {
+      "name": "POST /d/v1/console/report-time",
+      "runs_per_day": 1,
+      "max_rows_read": 30,
+      "note": "v3.120: a console's owner moves or stops its daily report."
+    },
+    {
+      "name": "POST /d/v1/concierge/report-time",
+      "runs_per_day": 1,
+      "max_rows_read": 30,
+      "note": "v3.120: the owner moves or stops the Concierge's daily report."
     }
   ]
 }

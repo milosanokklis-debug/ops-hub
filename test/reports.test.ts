@@ -130,6 +130,15 @@ describe("a lane's status report", () => {
     expect(f.running.map((x) => x.id).sort()).toEqual(["fixed"]);
   });
 
+  it("a cancelled job asks for nothing, though its HELPMEE stays set; one of a job that ended does", async () => {
+    await job("gone", NOW, { title: "Gone", state: "failed", note: "cancelled: not needed", closed: NOW - HOUR });
+    await flag("gone", "helpmee", "x", NOW);
+    await question("gone", "Which?", NOW);
+    await job("ended", NOW, { title: "Ended", state: "done", closed: NOW - 60 * HOUR });
+    await flag("ended", "helpmee", "Sign in", NOW);
+    expect((await facts()).needs.map((n) => n.id)).toEqual(["ended"]);
+  });
+
   it("finished counts from `since` up to now", async () => {
     await job("before", NOW, { state: "done", closed: NOW - DAY - 1 });
     await job("first", NOW, { state: "done", closed: NOW - DAY });

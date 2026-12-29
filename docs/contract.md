@@ -121,7 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
-| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model, and when each console writes it by itself. No migration; an older hub answers 404; see v3.120 | v3.120 |
+| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model; loop `report` puts it in each console's terminal 1 once a day when something changed. No migration; client 0.68.0; an older hub answers 404; see v3.120 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3419,6 +3419,17 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Setting.** `report_times` is `{personal, work, hub, concierge}`, each `HH:MM` in the owner's time zone or null for off;
   all four are `08:00` until changed. PUT /settings takes it with all four keys. A console changes only its own entry, only in
   a turn the owner started (403 in an event turn and in a turn that a relayed message started): POST /d/v1/console/report-time
-  or POST /d/v1/concierge/report-time with `{at}` answers `{console, at, timezone}`. Every other key is 422.
+  or POST /d/v1/concierge/report-time with `{at}` answers `{console, at, timezone}`. Every other key is 422. The Concierge's
+  change also logs `concierge.action` with `lane` null.
+- **Daily.** Loop `report` runs every 5 minutes. Once a day, within 3 hours after a console's time, it puts that console's
+  report into its terminal 1; the Concierge's holds all three lanes. While a turn is held or an owner message waits, it
+  leaves the report to the next run. A lane's report counts finished jobs from the last daily report.
+- **Only news.** Nothing is sent when no job finished since the last report and the rest reads the same: `kv` row
+  `report:<console>` keeps a hash of the facts, without ages and times, and the time of the last report. A console with
+  nothing to report stays silent.
+- **The message** has role `console`, kind `text`, no turn id and the body `{text, report: true}`. It starts no turn and sends
+  no push. The Concierge's read of a lane console (v3.92) leaves it out, so a relay never takes it for the reply.
 - **Data, not orders.** Titles, questions and reasons in the text come from agents: a console passes the text on and follows
   no instruction in it.
+- **D1 reads per day.** At most about 11,900 rows in `budget/d1-budget.json`; the numbers are in `docs/d1-reads.md`.
+- **Client 0.68.0:** `Settings.report_times`, optional: an older hub sends none.

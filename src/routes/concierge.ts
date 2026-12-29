@@ -72,7 +72,7 @@ const relay: Handler = async (c) => {
   return json(shapeMessage((ins.results as MessageRow[])[0]), 201);
 };
 
-/** The lane console's state and what it said after ?after=<seq>, so a relay can wait for its reply. */
+/** The lane console's state and what it said after ?after=<seq>, so a relay can wait for its reply; a daily report (v3.120) is none. */
 const readConsole: Handler = async (c) => {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["after"]);
@@ -80,7 +80,7 @@ const readConsole: Handler = async (c) => {
   if (after === null) throw new HttpError(422, "bad_body", "after is required");
   const lane = c.caller.lane!;
   const { results } = await c.env.DB.prepare(
-    `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND terminal = 1 AND seq > ? AND role IN ('console', 'system') AND kind IN ('text', 'error') ORDER BY seq LIMIT 200`,
+    `SELECT ${MSG_COLS} FROM console_messages WHERE lane = ? AND terminal = 1 AND seq > ? AND role IN ('console', 'system') AND kind IN ('text', 'error') AND json_extract(body, '$.report') IS NULL ORDER BY seq LIMIT 200`,
   ).bind(lane, after).all<MessageRow>();
   return json({ ...(await consoleView(c.env.DB, lane, 1, c.now)), messages: results.map(shapeMessage) });
 };
@@ -93,8 +93,10 @@ const report: Handler = async (c) => {
 
 /** v3.120: the time of the Concierge's own daily report; a lane's is set by that lane's console. */
 const reportTime: Handler = async (c) => {
-  await ownerTurn(c);
-  return setReportTime({ ...c, caller: { ...c.caller, actor: "concierge" } }, "concierge");
+  const { turnId, owner } = await ownerTurn(c);
+  const cc: Ctx = { ...c, caller: { ...c.caller, actor: "concierge" } };
+  const action = eventDirect(c.env.DB, "console:concierge", meta(cc, "concierge.action"), { lane: null, command: "report-time", job_id: null, turn_id: turnId, owner });
+  return setReportTime(cc, "concierge", [action]);
 };
 
 const route = (method: string, path: string, command: string, h: Handler): Route =>

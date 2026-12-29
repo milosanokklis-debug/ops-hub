@@ -88,7 +88,9 @@ const b = budget as Budget;
 const loops = b.entries.filter((e) => e.name.startsWith("loop:"));
 const PRUNE = loops.find((e) => e.name === "loop:prune")!;
 const HOUR = 3_600_000;
-const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
+/** v3.120: the reports of all four consoles in one run of loop:report; that loop's own entry is a run with none due. */
+const DUE = b.entries.find((e) => e.name === "status reports (4 due)")!;
+const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:") && e !== DUE);
 let work: TestDevice;
 let hub: TestDevice;
 
@@ -183,6 +185,22 @@ async function efficiencyRequest(method: string, path: string): Promise<Request>
 }
 
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
+/** v3.120: every lane at its worst for a status report: 100 jobs finished today, and 5 stuck jobs on as many boards as the lane has, each with 60 entries of its manager on other jobs. */
+async function seedReports(): Promise<void> {
+  const at = new Date(NOW - HOUR).toISOString();
+  const n = (k: number) => JSON.stringify(Array.from({ length: k }, (_, i) => i));
+  const columns = "INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, project_id, project_role, standing_board)";
+  await env.DB.batch(["personal", "work", "hub"].flatMap((lane) => [
+    env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+      SELECT 'report-' || ?1 || value, ?1, 'P', 'p', 'auto', 'active', 'managed', 'g', '[]', 'report-' || ?1 || value, 'seed', ?2, ?2 FROM json_each(?3)`).bind(lane, at, n(4)),
+    env.DB.prepare(`${columns} SELECT 'report-done-' || ?1 || value, ?1, 'o/r', '.', 'Done', 'p', 'report-done-' || ?1 || value, 'done', ?2, ?2, ?2, 'v3', NULL, NULL, 'general-' || ?1 FROM json_each(?3)`).bind(lane, at, n(101)),
+    env.DB.prepare(`${columns} SELECT 'report-dead-' || ?1 || value, ?1, 'o/r', '.', 'Dead', 'p', 'report-dead-' || ?1 || value, 'dead', ?2, ?2, ?2, 'v3',
+      CASE WHEN value < 4 THEN 'report-' || ?1 || value END, CASE WHEN value < 4 THEN 'change' END, CASE WHEN value = 4 THEN 'general-' || ?1 END FROM json_each(?3)`).bind(lane, at, n(5)),
+    env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'report-' || ?1 || p.value, 'note', 'manager: note: x', 'x', ?2 FROM json_each(?3) p, json_each(?4)").bind(lane, at, n(4), n(60)),
+    env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT 'general-' || ?1, 'log', 'manager: note: x', 'x', ?2 FROM json_each(?3)").bind(lane, at, n(60)),
+  ]));
+}
+
 /** v3.98: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
 async function seedHalfDone(): Promise<string> {
   const id = crypto.randomUUID();
@@ -206,9 +224,9 @@ async function seedHalfDone(): Promise<string> {
 async function requestFor(name: string): Promise<Request> {
   const [method, path] = name.split(" ");
   if (path.startsWith("/d/v1/admin/")) return deviceReq(hub, method, path.slice(5));
-  if (path === "/d/v1/console/connections") {
+  if (path === "/d/v1/console/connections" || path.startsWith("/d/v1/console/report")) {
     const token = await consoleTurn(work);
-    const req = await deviceReq(work, method, path.slice(5));
+    const req = await deviceReq(work, method, path.slice(5), method === "POST" ? { at: "08:00" } : undefined);
     req.headers.set("X-Console-Token", token);
     return req;
   }
@@ -219,7 +237,7 @@ async function requestFor(name: string): Promise<Request> {
     const claim = await consoleCall(hub, "POST", "/console/claim", { console: "concierge" });
     if (claim.status !== 200) throw new Error(`concierge claim: ${claim.status}`);
     const { token } = (await claim.json()) as { token: string };
-    const req = await deviceReq(hub, method, path.slice(5), method === "POST" ? { text: "status?" } : undefined);
+    const req = await deviceReq(hub, method, path.slice(5), method === "GET" ? undefined : path.endsWith("/report-time") ? { at: "08:00" } : { text: "status?" });
     req.headers.set("X-Console-Token", token);
     return req;
   }
@@ -556,6 +574,32 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     const e = loops.find((l) => l.name === "loop:projects")!;
     await check({ ...e, max_rows_read: e.one_off_max_rows_read! }, (cenv) => hubLoops(cenv, NOW, () => {}).find(([n]) => n === "projects")![1]());
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
+  });
+
+  it("v3.120: a requested report and a change of its time have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/console/report", "GET /d/v1/concierge/lanes/work/report", "POST /d/v1/console/report-time", "POST /d/v1/concierge/report-time"]));
+  });
+
+  // Near the end: its seed adds jobs, projects and entries to every lane.
+  it("v3.120: the reports of all four consoles stay within their bound, each lane at its worst, and so do the runs after them", async () => {
+    await seedReports();
+    await resetConsoles();
+    await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1")
+      .bind(JSON.stringify({ timezone: "UTC", report_times: { personal: "00:00", work: "00:00", hub: "00:00", concierge: "00:00" } })).run();
+    const run = (cenv: Env) => hubLoops(cenv, NOW, () => {}).find(([n]) => n === "report")![1]();
+    await check(DUE, run);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM console_messages WHERE json_extract(body, '$.report')").first("n")).toBe(4);
+    const { rows } = await measure(run);
+    const e = loops.find((l) => l.name === "loop:report")!;
+    // A console's time is due for 3 hours, 36 runs a day; every other run reads the settings only.
+    console.log(`d1-budget loop:report: ${rows} rows in a run with four reports sent before`);
+    expect(36 * rows + (288 - 36)).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
+    const lane = endpoints.find((x) => x.name === "GET /d/v1/console/report")!;
+    await check(lane, async (cenv) => {
+      const ctx = createExecutionContext();
+      expect((await worker.fetch(await requestFor(lane.name), cenv, ctx)).status).toBe(200);
+      await waitOnExecutionContext(ctx);
+    });
   });
 
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {

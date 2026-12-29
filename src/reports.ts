@@ -14,7 +14,7 @@ export const DAY_MS = 86_400_000;
 /** A part shows this many items, then how many more there are. */
 const SHOWN = 5;
 /** A report counts at most this many finished jobs. */
-const FINISHED_MAX = 100;
+const FINISHED_MAX = 50;
 /** A failed job that no section waits for is open work this long; nothing marks it as settled later. */
 const FAILED_DAYS = 7;
 /** A manager's entry on a stuck job is looked up in this many of its board's newest ones. */
@@ -35,17 +35,23 @@ const TROUBLE = { failed: "It failed", dead: "It stopped after several tries", s
 const byAge = (a: Item, b: Item) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id);
 const JOB = `j.id, COALESCE(j.project_id, j.standing_board) AS board_id, j.title`;
 
+/** SQL on jobs j: a cancelled job is stored as failed with this note, and keeps its flags. */
+const NOT_CANCELLED = "(j.state != 'failed' OR COALESCE(j.note, '') NOT LIKE 'cancelled%')";
+
 /** What the report of `lane` says at `now`; finished jobs count from `since`. Every query names the lane. */
 export async function gatherFacts(db: D1Database, lane: Lane, since: number, now: number): Promise<LaneFacts> {
   type Row = { id: string; board_id: string; title: string; since: string };
   const [boards, asks, open, flags, failed, done] = await db.batch([
     db.prepare("SELECT id, title AS name, state FROM projects WHERE lane = ?1 UNION ALL SELECT id, name, NULL FROM standing_boards WHERE lane = ?1").bind(lane),
+    // CROSS JOIN: read from the few open ones, not from every job of the lane.
     db.prepare(
-      `SELECT 'question' AS kind, ${JOB}, substr(q.text, 1, 1000) AS text, q.asked_at AS since FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.answer IS NULL AND q.audience = 'owner' AND j.lane = ?1
-       UNION ALL SELECT 'helpmee', ${JOB}, substr(f.reason, 1, 1000), f.set_at FROM job_flags f JOIN jobs j ON j.id = f.job_id WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.lane = ?1`,
+      `SELECT 'question' AS kind, ${JOB}, substr(q.text, 1, 1000) AS text, q.asked_at AS since FROM questions q CROSS JOIN jobs j
+         WHERE q.answer IS NULL AND q.audience = 'owner' AND j.id = q.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}
+       UNION ALL SELECT 'helpmee', ${JOB}, substr(f.reason, 1, 1000), f.set_at FROM job_flags f CROSS JOIN jobs j
+         WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.id = f.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}`,
     ).bind(lane),
     db.prepare(`SELECT id, ${BOARD} AS board_id, title, state, ${STATE_SINCE} AS since FROM jobs WHERE lane = ? AND ${OPEN}`).bind(lane),
-    // CROSS JOIN: only the open jobs' flags are read, not every flag a closed job kept.
+    // Only the open jobs' flags are read, not every flag a closed job kept.
     db.prepare(
       `SELECT f.job_id, f.kind, substr(f.reason, 1, 1000) AS reason, f.set_at FROM (SELECT id FROM jobs WHERE lane = ? AND ${OPEN}) j CROSS JOIN job_flags f
        WHERE f.job_id = j.id AND f.cleared_at IS NULL AND f.kind IN ('stalled', 'devops') ORDER BY f.set_at`,
@@ -53,13 +59,13 @@ export async function gatherFacts(db: D1Database, lane: Lane, since: number, now
     // A failed section job is open work while its section still names it; any other one for FAILED_DAYS.
     db.prepare(
       `SELECT ${JOB}, j.state, substr(j.note, 1, 1000) AS text, COALESCE(j.closed_at, j.updated_at) AS since FROM projects p JOIN project_sections s ON s.project_id = p.id JOIN jobs j ON j.id = s.job_id
-       WHERE p.lane = ?1 AND p.state IN ('planning', 'active') AND s.skipped_at IS NULL AND j.state IN ('failed', 'dead') AND COALESCE(j.note, '') NOT LIKE 'cancelled%'
+       WHERE p.lane = ?1 AND p.state IN ('planning', 'active') AND s.skipped_at IS NULL AND j.state IN ('failed', 'dead') AND ${NOT_CANCELLED}
        UNION ALL
        SELECT ${JOB}, j.state, substr(j.note, 1, 1000), COALESCE(j.closed_at, j.updated_at)
        FROM (SELECT id FROM projects WHERE lane = ?1 AND state IN ('planning', 'active') UNION ALL SELECT id FROM standing_boards WHERE lane = ?1) b
        CROSS JOIN jobs j INDEXED BY jobs_board_closed
        WHERE COALESCE(j.project_id, j.standing_board) = +b.id AND (j.state = 'done') = 0 AND j.${CLOSED} AND COALESCE(j.closed_at, '') >= ?2
-         AND j.project_role IS NOT 'section' AND COALESCE(j.note, '') NOT LIKE 'cancelled%'`,
+         AND j.project_role IS NOT 'section' AND ${NOT_CANCELLED}`,
     ).bind(lane, iso(now - FAILED_DAYS * DAY_MS)),
     db.prepare(
       `SELECT id, ${BOARD} AS board_id, title, closed_at AS since FROM jobs WHERE lane = ? AND state IN ('done', 'failed') AND state = 'done' AND ${CLOSED_AT} >= ? AND ${CLOSED_AT} < ?

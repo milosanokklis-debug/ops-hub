@@ -223,3 +223,9 @@ METHOD \n PATH \n TIMESTAMP \n lowercase-hex-sha256(body)
 PATH is the full path as sent, **including the `/d/v1` base and the query string**, e.g.
 `/d/v1/tasks?status=open`. An empty body hashes the empty string. `signRequest` and `canonicalString` do this;
 the hub uses the same `canonicalString`. The public key sent to `POST /v1/devices` is base64 of the raw 32 bytes.
+
+## Daily status report (0.68.0, contract v3.120)
+
+`Settings.report_times` is `{personal, work, hub, concierge}`: when each console writes its status report, `HH:MM` in the
+owner's time zone, or null for off. A change with `putSettings` names all four. The report is a console message with
+`report: true` in its body and no turn id. An older hub sends no `report_times`. Rules: `docs/contract.md` v3.120.

@@ -42,7 +42,16 @@ describe("report_times", () => {
     expect(await times()).toEqual({ ...DEFAULT, work: "09:30", concierge: null });
     expect(await (await personCall("GET", "/settings")).json()).toMatchObject({ warn_due_within_hours: 5 });
     const logged = await env.DB.prepare("SELECT actor, data FROM events WHERE type = 'settings.changed' ORDER BY id DESC LIMIT 2").all<{ actor: string; data: string }>();
+    const action = await env.DB.prepare("SELECT actor, data FROM events WHERE type = 'concierge.action' AND subject_id = 'console:concierge' ORDER BY id DESC").first<{ actor: string; data: string }>();
+    expect([action!.actor, JSON.parse(action!.data)]).toEqual(["concierge", { lane: null, command: "report-time", job_id: null, turn_id: expect.any(String), owner: "owner@example.edu" }]);
     expect(logged.results.map((e) => [e.actor, JSON.parse(e.data)])).toEqual([["concierge", { keys: ["report_times"] }], ["console:work", { keys: ["report_times"] }]]);
+  });
+
+  it("works on settings stored before report_times, and off is stored as off", async () => {
+    await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('settings', '{\"timezone\":\"Europe/Athens\"}')").run();
+    const r = await set(work, LANE, { at: null }, await consoleTurn(work));
+    expect(await r.json()).toEqual({ console: "work", at: null, timezone: "Europe/Athens" });
+    expect(await times()).toEqual({ ...DEFAULT, work: null });
   });
 
   it("refuses another console's entry, a bad time and every turn the owner did not start", async () => {

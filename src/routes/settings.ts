@@ -4,7 +4,7 @@ import { eventDirect } from "../events";
 import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { laneView, loadSettings, parseSettingsPatch, reportTime, type Settings } from "../settings";
+import { DEFAULT_SETTINGS, laneView, loadSettings, parseSettingsPatch, reportTime } from "../settings";
 import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
 import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
 import { AGENTS } from "./jobs/shared";
@@ -23,32 +23,36 @@ export async function usagePaused(db: D1Database, lane: string, nowMs: number): 
   return !!r;
 }
 
-/** Stores `patch` over the settings `cur` and logs which keys changed; answers the new settings. */
-async function saveSettings(c: Ctx, cur: Settings, patch: Partial<Settings>): Promise<Settings> {
-  const db = c.env.DB;
-  const next = { ...cur, ...patch };
-  await db.batch([
-    db.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(next)),
-    eventDirect(db, "settings", { at: iso(c.now), actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
-  ]);
-  return next;
-}
-
 async function putSettings(c: Ctx): Promise<Response> {
   const patch = parseSettingsPatch(jsonBody(c));
-  const cur = await loadSettings(c.env.DB);
+  const db = c.env.DB;
+  const cur = await loadSettings(db);
   if (Object.keys(patch).length === 0) return json(cur);
-  return json(await saveSettings(c, cur, patch));
+  const next = { ...cur, ...patch };
+  const at = iso(c.now);
+  await db.batch([
+    db.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(next)),
+    eventDirect(db, "settings", { at, actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
+  ]);
+  return json(next);
 }
 
-/** v3.120: `{at}` is the new daily report time of the console `key`, in the owner's time zone; null turns the report off. */
-export async function setReportTime(c: Ctx, key: ConsoleKey): Promise<Response> {
+/** v3.120: `{at}` is the new daily report time of the console `key`, in the owner's time zone; null turns the report off. `audit` is written with it. */
+export async function setReportTime(c: Ctx, key: ConsoleKey, audit: D1PreparedStatement[] = []): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["at"]);
   const at = reportTime(b.at, "at");
-  const cur = await loadSettings(c.env.DB);
-  await saveSettings(c, cur, { report_times: { ...cur.report_times, [key]: at } });
-  return json({ console: key, at, timezone: cur.timezone });
+  const db = c.env.DB;
+  // One statement on this entry alone, so a change of another setting at the same moment stays.
+  await db.batch([
+    db.prepare(
+      `INSERT INTO kv (key, value) VALUES ('settings', json_object('report_times', json_set(?1, '$.${key}', ?2)))
+       ON CONFLICT (key) DO UPDATE SET value = json_set(value, '$.report_times', json_set(COALESCE(json_extract(value, '$.report_times'), ?1), '$.${key}', ?2))`,
+    ).bind(JSON.stringify(DEFAULT_SETTINGS.report_times), at),
+    eventDirect(db, "settings", { at: iso(c.now), actor: c.caller.actor, type: "settings.changed" }, { keys: ["report_times"] }),
+    ...audit,
+  ]);
+  return json({ console: key, at, timezone: (await loadSettings(db)).timezone });
 }
 
 /** v3.38: PATCH /settings/hub-repos replaces the whole list: 1..50 owner/name entries, deduped case-insensitively. */

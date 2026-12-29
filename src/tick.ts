@@ -12,6 +12,7 @@ import { scheduledLoop } from "./loops/scheduled";
 import { eveningCheckin } from "./loops/checkin";
 import { opsAlerts } from "./loops/ops";
 import { progressCheck } from "./loops/progress";
+import { statusReports } from "./loops/report";
 import { morningSummary } from "./loops/summary";
 import { deadlineWarnings, WARN_EVERY_MIN } from "./loops/warn";
 import { d1Today, meter } from "./d1-budget";
@@ -66,6 +67,7 @@ export function hubLoops(env: Env, nowMs: number, waitUntil: (p: Promise<unknown
     ["auditors", async (env) => { if (fiveMin) note(await auditorsLoop(env.DB, nowMs)); }],
     ["scheduled", async (env) => { if (fiveMin) note(await scheduledLoop(env.DB, nowMs)); }],
     ["afterfix", async (env) => { if (fiveMin) await afterFixLoop(env.DB, nowMs); }],
+    ["report", async (env) => { if (fiveMin) await statusReports(env.DB, nowMs); }],
     ["checks", async (env) => { if (fiveMin) note(await checksLoop(env.DB, nowMs)); }],
     // Delivery last, so this minute's notifications go out this minute.
     ["deliver", (env) => deliver(env, nowMs)],
