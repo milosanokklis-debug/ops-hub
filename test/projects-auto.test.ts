@@ -68,6 +68,16 @@ describe("a job of a project that has not started waits for the owner", () => {
   });
 });
 
+describe("the jobs of a project", () => {
+  it("each job of GET /projects/:id carries its drive, so a dead PLAN job, which the hub never retries, can be told", async () => {
+    const id = await planned();
+    expect((await setState(id, "active")).status).toBe(200);
+    await projectsLoop(db, Date.now());
+    const jobs = (await read(id)).jobs as unknown as { project_role: string; drive: string }[];
+    expect(jobs.map((j) => [j.project_role, j.drive]).sort()).toEqual([["plan", "plan"], ["section", "auto"]]);
+  });
+});
+
 describe("the end of a project", () => {
   it("a project left in PLAN after its end is not done directly and gets no second check", async () => {
     const id = await planned({ mode: "managed", goal: "g" });
