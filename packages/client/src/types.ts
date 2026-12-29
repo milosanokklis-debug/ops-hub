@@ -622,6 +622,32 @@ export interface BoardChatEntry extends BoardEntry { reply_to: number | null; pr
 export interface BoardMemoryItem { id: number; kind: "decision" | "preference" | "open"; text: string; message_seq: number | null; actor: string; created_at: string }
 /** v3.113: messages: the newest 30, oldest first; memory: at most 30; results: the manager's newest 20 log entries, newest first. */
 export interface BoardChat { board: BoardInfo; messages: BoardChatEntry[]; memory: BoardMemoryItem[]; results: Pick<BoardEntry, "seq" | "job_id" | "text" | "actor" | "created_at">[] }
+/** v3.121: `before` is a log's `older`, `after` its `newest`; at most one of them. */
+export type PmLogCursor = { before?: string; after?: never } | { after?: string; before?: never };
+/** v3.121: one line of a manager's log. A step (source event) has step, event and kind; the other sources have an actor. */
+export interface PmLogEntry {
+  seq: number; board_id: string; /** Only in the lane log */ board_name?: string; at: string;
+  source: "event" | "action" | "message" | "reply"; job_id: string | null; text: string; actor: string | null;
+  step: "queued" | "started" | "ended" | "dropped" | null; event: string | null; kind: string | null; run_key: string | null;
+  /** Of an ended run: done, failed, stopped (it is tried again) or unknown. Of a dropped event: why no run took it. */
+  outcome: "done" | "failed" | "stopped" | "unknown" | "gone" | "returned" | "capped" | "not_started" | null;
+  started_at: string | null; /** Of an ended run: whether the manager logged an action or a reply while it ran */ acted: boolean | null;
+  read_at: string | null; reply_to: number | null; proposal: BoardChatEntry["proposal"];
+}
+/** v3.121: facts only, null when not recorded; the reader works out the health from them. */
+export interface PmHealth {
+  state: {
+    running: { event: string; kind: string; line: string; job_id: string | null; since: string } | null;
+    waiting: { count: number; /** The oldest event */ kind: string; line: string; since: string | null } | null;
+    /** Runs on runs_day (UTC); on a later day the count is 0. */ runs: number; runs_day: string | null; limit: number;
+    hold: "login" | "usage" | "blocked" | "retry" | null;
+  } | null;
+  reported_at: string | null; /** The last contact of the PC that reported */ device_seen_at: string | null;
+  last_run: { started_at: string | null; ended_at: string | null; outcome: PmLogEntry["outcome"] } | null;
+}
+interface PmLogPage { /** Newest first */ entries: PmLogEntry[]; older: string | null; newest: string }
+export interface BoardPmLog extends PmLogPage { board: BoardInfo; health: PmHealth }
+export interface LanePmLog extends PmLogPage { lane: Lane; boards: { id: string; name: string; kind: "project" | "standing"; health: PmHealth }[] }
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */

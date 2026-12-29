@@ -146,6 +146,13 @@ branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
 schedule has null. An older hub sends no `scheduled`. Rules: `docs/contract.md` v3.119.
 
+## The PM log (0.69.0, contract v3.121)
+
+`getBoardPmLog(id, { before | after }?)` returns what a board's manager was woken for, did and said, newest first, with the
+facts of its health (`health.state` null: not recorded yet). `getLanePmLog({ lane, before | after })` returns the logs of all
+boards of a lane together. `before` is the last answer's `older`, `after` its `newest`. An older hub answers 404 to both.
+Rules: `docs/contract.md` v3.121.
+
 ## Fast fixes (0.64.0, contract v3.115)
 
 `getProject(id)` and `getBoard(id)` carry `fast_fixes`: the fast fixes of a managed project that have not ended, then the

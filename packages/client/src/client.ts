@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  Board, BoardChat, BoardEntry, BoardOverview, Priority,
+  Board, BoardChat, BoardEntry, BoardOverview, BoardPmLog, LanePmLog, PmLogCursor, Priority,
   Agent, AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
@@ -146,6 +146,10 @@ function taskCalls(send: Send) {
     sendBoardMessage: (id: string, text: string) => send<BoardEntry>("POST", `/boards/${seg(id)}/messages`, { text }),
     /** v3.113: the owner's conversation with the board's manager, the board's memory and what the manager did lately. */
     getBoardChat: (id: string) => send<BoardChat>("GET", `/boards/${seg(id)}/chat`),
+    /** v3.121: what the board's manager was woken for, did and said, newest first, and its health. An older hub answers 404. */
+    getBoardPmLog: (id: string, q?: PmLogCursor) => send<BoardPmLog>("GET", withQuery(`/boards/${seg(id)}/pm-log`, q)),
+    /** v3.121: the logs of every board of one lane together. */
+    getLanePmLog: (q: { lane: Lane } & PmLogCursor) => send<LanePmLog>("GET", withQuery("/pm-log", q)),
     /** A device only on a standing board or in a managed project (403 otherwise). */
     setJobPriority: (id: string, priority: Priority) => send<Job>("POST", `/jobs/${seg(id)}/priority`, { priority }),
     /** Moves an open job to another board of its lane; a plan or section job stays (409). A device as setJobPriority. */

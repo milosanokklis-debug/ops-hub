@@ -2,6 +2,7 @@ import type { Route } from "../router";
 import { adminRoutes } from "./admin";
 import { auditorRoutes } from "./auditors";
 import { boardRoutes } from "./boards";
+import { pmLogRoutes } from "./pm-log";
 import { branchRepairRoutes } from "./branch-repairs";
 import { changeRoutes } from "./changes";
 import { checkRoutes } from "./checks";
@@ -38,5 +39,5 @@ import { usageWindowRoutes } from "./usage-windows";
 /** Every route under /v1 and /d/v1. */
 export const routes: Route[] = [
   ...taskRoutes, ...jobRoutes, ...jobChatRoutes, ...flagRoutes, ...deviceRoutes, ...eventRoutes, ...settingsRoutes, ...scheduleRoutes, ...proposalRoutes, ...notificationRoutes, ...conversationRoutes, ...commandRoutes, ...connectionRoutes, ...claudeLoginRoutes, ...credentialRoutes, ...branchRepairRoutes, ...consoleRoutes, ...consoleTurnRoutes, ...consoleJobRoutes, ...conciergeRoutes,
-  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...checkRoutes, ...pcAgentRoutes, ...boardRoutes, ...efficiencyRoutes, ...fastFixRoutes, ...managedModeRoutes,
+  ...usageWindowRoutes, ...runRoutes, ...prRoutes, ...projectRoutes, ...feedRoutes, ...adminRoutes, ...auditorRoutes, ...changeRoutes, ...kitFaultRoutes, ...checkRoutes, ...pcAgentRoutes, ...boardRoutes, ...pmLogRoutes, ...efficiencyRoutes, ...fastFixRoutes, ...managedModeRoutes,
 ];

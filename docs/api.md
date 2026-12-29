@@ -29,7 +29,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 
 - admin: `GET PATCH /admin/auditors`, `PATCH /admin/auditors/:id`, `POST /admin/auditors/:id/selftest`, `POST /admin/auditors/:id/test`, `GET POST /admin/findings`, `POST /admin/findings/:id/fix`, `POST /admin/findings/:id/notes`, `GET /admin/health`, `GET POST /admin/sweeps`, `POST /admin/target-notes`, `GET /admin/usage`
 - agents: `GET /agents`
-- boards: `GET /boards`, `GET /boards/:id`, `GET /boards/:id/chat`, `POST[d] /boards/:id/log`, `POST[d] /boards/:id/memory`, `POST[d] /boards/:id/memory/:n/remove`, `POST /boards/:id/messages`, `POST[d] /boards/:id/replies`, `GET[d] /boards/messages`, `POST[d] /boards/messages/:n/read`
+- boards: `GET /boards`, `GET /boards/:id`, `GET /boards/:id/chat`, `POST[d] /boards/:id/log`, `POST[d] /boards/:id/memory`, `POST[d] /boards/:id/memory/:n/remove`, `POST /boards/:id/messages`, `GET POST[d] /boards/:id/pm-log`, `POST[d] /boards/:id/replies`, `GET[d] /boards/messages`, `POST[d] /boards/messages/:n/read`
 - branch-repairs: `GET /branch-repairs/:id`, `POST[p] /branch-repairs/:id/approve`, `POST[p] /branch-repairs/:id/decline`, `POST[d] /branch-repairs/:id/result`
 - changes: `GET /changes`
 - checks: `GET /checks`, `POST[d] /checks/:id/fix`, `POST[d] /checks/:id/release`, `POST[d] /checks/:id/result`, `POST[d] /checks/claim`
@@ -55,6 +55,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - notifications: `GET /notifications`, `GET /notifications/:id`
 - owner-todos: `GET /owner-todos`, `POST[p] /owner-todos/:id/dismiss`, `POST[p] /owner-todos/:id/done`
 - pc-agents: `GET /pc-agents`, `PUT /pc-agents/:id/:id`, `GET /pc-agents/:id/:id/history`, `POST /pc-agents/:id/:id/revert`, `POST /pc-agents/:id/:id/run`, `POST /pc-agents/:id/canvas/login`, `GET /pc-agents/requests/:id`, `POST[d] /pc-agents/runs/:id/result`, `POST[d] /pc-agents/seed`, `POST[d] /pc-agents/status`, `GET[d] /pc-agents/sync`
+- pm-log: `GET /pm-log`
 - projects: `GET POST /projects`, `GET PATCH /projects/:id`, `POST /projects/:id/changes`, `GET[p] POST[p] /projects/:id/console`, `PUT /projects/:id/doc`, `POST /projects/:id/drive`, `POST /projects/:id/finish`, `POST /projects/:id/jobs`, `GET POST /projects/:id/schedules`, `DELETE PATCH /projects/:id/schedules/:id`, `PUT /projects/:id/sections`, `POST /projects/:id/sections/:id/retry`, `POST /projects/:id/sections/:id/skip`, `POST /projects/:id/sections/start`, `POST /projects/:id/state`
 - proposals: `GET POST /proposals`, `POST[p] /proposals/:id/decide`
 - prs: `GET /prs`

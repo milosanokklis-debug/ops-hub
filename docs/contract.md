@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| New POST and GET /boards/:id/pm-log, GET /pm-log?lane= | One log per board of what woke its manager, what it did and said, and the facts of its health; one read gives a lane's logs together. No existing shape changes. Migration 0085; client 0.69.0; an older hub answers 404, an older opsctl reports nothing; see v3.121 | v3.121 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3400,3 +3401,38 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.121: the PM log
+
+One append-only log per board (a project or a standing board) of what its project manager (PM) was woken for, did and said,
+and the facts that show whether it works. The hub records; it judges nothing.
+
+- **POST /d/v1/boards/:id/pm-log** (device of the board's lane), `{ steps?, state? }`, at least one of them, answers `{ stored }`.
+  - `steps`, at most 20: `{ step, event, kind, line, at, job_id?, run_key?, outcome?, started_at? }`. `step` is `queued`,
+    `started`, `ended` or `dropped`. `event` is the listener's key of the event, `line` its one line (300 characters).
+    `ended` needs an `outcome` of `done`, `failed`, `stopped` (stopped by a login or usage limit, the event goes back to
+    waiting) or `unknown`; `dropped` one of `gone` (no longer true), `returned`, `capped`, `not_started`. Only `ended` has
+    `started_at`.
+  - A step is stored once: the same `event`, `step` and `run_key` (without a run: `at`) again stores nothing, so a report may
+    be sent again.
+  - `state`: `{ at, running, waiting, runs, runs_day, limit, hold }`. `running` is null or `{ event, kind, line, job_id, since }`;
+    `waiting` is null or `{ count, kind, line, since }` of the oldest event (`since` null: not known); `runs` counts on the UTC
+    day `runs_day`; `hold` is null, `login`, `usage`, `blocked` or `retry`. An older `at` than the stored one changes nothing.
+  - Another key in the body, or a time more than 10 minutes ahead, is 422 `bad_body`. The full text of an event, log paths,
+    session ids and transcripts are never sent.
+- **GET /boards/:id/pm-log** (device, person) answers `{ board, health, entries, older, newest }`.
+  - `entries`, newest first, 30 a page: `{ seq, board_id, at, source, job_id, text, actor, step, event, kind, run_key, outcome,
+    started_at, acted, read_at, reply_to, proposal }`. `source` is `event` (a step), `action` (a log entry that starts with
+    `manager:`; one the manager raised to the owner starts with `manager: escalate:`), `message` (the owner's) or `reply`.
+    `acted` on an ended run tells whether the board got an action or a reply between `started_at` and `at`.
+  - `?before=<older>` gives the next page; `older` is null on the last one. `?after=<newest>` gives what was stored since, up to
+    100 entries; `newest` is then the cursor for the next read. Both together are 422.
+  - `health`: `{ state, reported_at, device_seen_at, last_run }`; `state` as last reported (null: not recorded yet),
+    `device_seen_at` the last contact of the PC that reported it, `last_run` `{ started_at, ended_at, outcome }` or null.
+- **GET /pm-log?lane=** answers `{ lane, boards, entries, older, newest }` for one lane, and `lane` is required. `boards`
+  holds `{ id, name, kind, health }` of its standing boards and its managed projects that are not archived; an entry adds
+  `board_name`. A device reads only its own lane.
+- **Storage.** Migration 0085: `pm_log` and `pm_state`. Messages, replies and `manager:` entries get their row from a trigger,
+  and those written before the migration are copied; events and runs before it are not known.
+- **D1 reads per day.** `docs/d1-reads.md`, "The PM log". The website polls this log and no longer GET /boards/:id/chat.
+- **Client 0.69.0:** `getBoardPmLog`, `getLanePmLog`; types `BoardPmLog`, `LanePmLog`, `PmLogEntry`, `PmHealth`, `PmLogCursor`.

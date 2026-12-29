@@ -266,3 +266,20 @@ before.
 
 `ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
 (question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.
+
+## The PM log (hub job acf4b434, v3.121)
+
+Seed numbers, measured as above, with 30 ended runs on the page and 21 managed projects in the lane.
+
+| Key | Runs/day | Rows/run | Rows/day |
+|---|---:|---:|---:|
+| `POST /d/v1/boards/{id}/pm-log` | 800 | 5 (bound 8) | 4,000 (bound 6,400) |
+| `GET /v1/boards/{id}/pm-log` | 60 | 67 (bound 90) | 4,020 (bound 5,400) |
+| `GET /v1/boards/{id}/pm-log?after=` | 400 | 12 (bound 16) | 4,800 (bound 6,400) |
+| `GET /v1/pm-log?lane=` | 20 | 188 (bound 245) | 3,760 (bound 4,900) |
+| `GET /v1/pm-log?lane=&after=` | 60 | 104 (bound 136) | 6,240 (bound 8,160) |
+
+Runs are assumptions: about 200 manager runs a day with four changes each; a log is open and visible for a few hours a day.
+The website polls the log and no longer the chat, so `GET /v1/boards/{id}/chat` goes from 300 to 60 a day: 21,600 rows of
+bound less. An owner message and a manager's log entry read 4 rows more for their row in the log (bounds 15 -> 20, 1,250
+rows). The rest, 10,910, comes from the free part of the budget. `ci_headroom` and `daily_limit` did not change.

@@ -44,7 +44,7 @@ interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: st
 interface LoadedBoard { board: Board; workspace: boolean; approvesItself: boolean }
 
 /** 404 when unknown, 403 wrong_lane when it is not in `lane` (null: any). */
-async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<LoadedBoard> {
+export async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise<LoadedBoard> {
   const row = await db.prepare(
     `SELECT id, lane, 'project' AS kind, title AS name, mode, goal, state, kind = 'workspace' AS workspace, drive = 'auto' OR (mode = 'managed' AND (state <> 'planning' OR limits IS NOT NULL)) AS approves FROM projects WHERE id = ?1
      UNION ALL SELECT id, lane, 'standing', name, NULL, NULL, NULL, 0, 0 FROM standing_boards WHERE id = ?1`,
