@@ -295,17 +295,18 @@ async function requestFor(name: string): Promise<Request> {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
     return deviceReq(work, method, `/boards/messages/${message.seq}/read`, {});
   }
-  if (path === "/d/v1/boards/seed-p1/chat") {
+  if (path.endsWith("/v1/boards/seed-p1/chat")) {
     // The bound holds for a chat, a memory and a log past their limits, with other changes between the manager's.
     const n = JSON.stringify(Array.from({ length: 60 }, (_, i) => i));
     const at = "2026-12-01T10:00:00.000Z";
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM board_memory WHERE board_id = 'seed-p1'"),
       env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at, read_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1, ?1 FROM json_each(?2)").bind(at, n),
       env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'open', 't', 'x', ?1 FROM json_each(?2) WHERE value < 30").bind(at, n),
       env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'manager: note: x', 'x', ?1 FROM json_each(?2)").bind(at, n),
       env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'other', 'x', ?1 FROM json_each(?2)").bind(at, n),
     ]);
-    return deviceReq(work, method, path.slice(5));
+    return path.startsWith("/v1/") ? personReq(method, path.slice(3)) : deviceReq(work, method, path.slice(5));
   }
   if (path === "/d/v1/boards/general-work/replies" || path.startsWith("/d/v1/boards/general-work/memory")) {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
@@ -420,6 +421,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.109: a manager's job and a read message have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
+  });
+
+  it("the website's read of a board's chat has its own budget entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /v1/boards/seed-p1/chat")).toMatchObject({ runs_per_day: 300 });
   });
 
   it("v3.113: the board chat, a reply and a memory item have budget entries", () => {
