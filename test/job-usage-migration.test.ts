@@ -28,10 +28,11 @@ beforeAll(async () => {
   await db.batch([
     db.prepare("INSERT INTO devices (id, name, lane, public_key, created_at) VALUES ('d1', 'pc', 'work', 'k', ?)").bind(ago(0)),
     ...["claimed", "daily", "new"].map(project),
-    job("j-claimed", "claimed"), job("j-daily", "daily"), job("j-new", "new"), job("j-board", null),
-    claim("j-claimed", 40 * DAY), claim("j-claimed", DAY), claim("j-new", 29 * DAY), claim("j-board", 40 * DAY),
+    job("j-claimed", "claimed"), job("j-daily", "daily"), job("j-new", "new"), job("j-board", null), job("j-both", "claimed"),
+    claim("j-claimed", 40 * DAY), claim("j-claimed", DAY), claim("j-new", 29 * DAY), claim("j-board", 40 * DAY), claim("j-both", 40 * DAY),
     db.prepare("INSERT INTO usage_daily (day, role, lane, project, runs) VALUES (?, 'scribe', 'work', 'daily', 1), (?, 'builder', 'work', 'new', 1)").bind(ago(40 * DAY).slice(0, 10), ago(28 * DAY).slice(0, 10)),
     run("near-1", "j-new", 30 * DAY - HOUR, 1.5), run("near-2", "j-new", 30 * DAY - HOUR, null, "qa"), run("live", "j-new", 30 * DAY - 3 * HOUR, 4),
+    run("both", "j-both", 30 * DAY - HOUR, 2),
     run("console", null, 30 * DAY - HOUR, 1),
   ]);
   await applyD1Migrations(db, all);
@@ -47,6 +48,10 @@ describe("migration 0083 (kept usage per job)", () => {
     expect(await kept("j-claimed")).toEqual(none);
     expect(await kept("j-board")).toEqual(none);
     expect(await kept("j-daily")).toBeNull();
+  });
+
+  it("a job with an old claim and runs that are still there keeps their numbers and the mark", async () => {
+    expect(await kept("j-both")).toMatchObject({ runs: 1, cost_usd: 2, incomplete: 1 });
   });
 
   it("moves the runs that reach the cutoff within 2 hours into the kept table, once, and leaves the newer ones", async () => {
