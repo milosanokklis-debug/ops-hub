@@ -21,9 +21,9 @@ interface Asked {
   project_id: string | null; project_role: string | null;
 }
 
-/** v3.117: on a PLAN job of a managed project a lane device may answer these two for its project manager. */
+/** v3.117: on a PLAN job of a managed project a lane device may answer these two for its project manager. MCP has no device id. */
 async function forManager(c: Ctx, q: Asked): Promise<boolean> {
-  if (!isDevice(c) || q.drive !== "plan" || q.audience !== "owner" || q.state !== "needs_answers") return false;
+  if (!c.caller.deviceId || !isDevice(c) || q.drive !== "plan" || q.audience !== "owner" || q.state !== "needs_answers") return false;
   if (q.project_role !== "section" && q.project_role !== "change") return false;
   if (!MANAGER_PREFIXES.some((p) => q.text.startsWith(p))) return false;
   const project = await c.env.DB.prepare("SELECT mode FROM projects WHERE id = ?").bind(q.project_id).first<{ mode: string | null }>();

@@ -141,6 +141,18 @@ describe("v3.117 a Job-planner's two questions on a PLAN job of a managed projec
     });
   }
 
+  it("an answer through MCP is not logged as the project manager's", async () => {
+    const { id, q } = await asked();
+    const r = await call(new Request("https://hub.test/p/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: "Bearer test-mcp-work" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "answer_question", arguments: { question_id: q, answer: "x" } } }),
+    }));
+    expect(r.status).toBe(200);
+    expect(await answerRow(q)).toEqual({ answer: "x", answered_by: "mcp:work" });
+    const logged = await env.DB.prepare("SELECT text FROM job_progress WHERE job_id = ? AND text LIKE '%project manager%'").bind(id).first();
+    expect(logged).toBeNull();
+  });
+
   it("a console event turn and a device of another lane are 403", async () => {
     const { id, q } = await asked();
     const ev = await consoleTurn(w, "event");
