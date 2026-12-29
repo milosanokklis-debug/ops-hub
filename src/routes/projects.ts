@@ -52,7 +52,7 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 async function full(db: D1Database, p: ProjectRow) {
   const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }, { results: fast_fixes }] = await db.batch([
     sectionsQuery(db, [p.id]),
-    db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
+    db.prepare(`SELECT ${SUMMARY_COLS}, drive, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
     db.prepare(
       "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
     ).bind(p.id),

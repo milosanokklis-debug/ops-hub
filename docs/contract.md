@@ -3431,7 +3431,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **The end.** A project whose sections are all done or skipped always gets `verify_requested_at` (v3.77) and waits for
   POST /projects/:id/finish; the loop never sets it `done`.
 - **Retry.** A manual retry or a reopen of a PLAN section or change job makes it AUTO, except a job in the PLAN list above.
-  The automatic retry takes only AUTO jobs.
+  The automatic retry takes only AUTO jobs, so each job of GET /projects/:id now carries `drive`.
 - **Migration 0083.** Active and paused projects in PLAN become AUTO, and so do the open section and change jobs of
   projects in `planning`, `active` or `paused`, except the PLAN list above. The owner's unread chat messages on such a job
   are added to its `decision_note`, and a claim of its Qualifier is dropped so that a fresh one reads them. Closed jobs and

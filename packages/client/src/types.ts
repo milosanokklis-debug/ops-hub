@@ -580,7 +580,7 @@ export interface Project {
   /** v3.32: the planning job's estimate, which stands for the whole project. */
   estimate?: Estimate | null;
   /** Every job of the project, oldest first. */
-  jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
+  jobs: (JobSummary & { project_role: ProjectRole; /** v3.120 */ drive?: Drive; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
   /** v3.115: the ones not ended, then the newest 20 ended; [] in a classic project. Absent from an older hub. */
