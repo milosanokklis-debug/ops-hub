@@ -70,7 +70,7 @@ describe("the listener's report (POST /boards/:id/pm-log)", () => {
     const bad: unknown[] = [
       {}, { steps: [] }, { steps: "x" }, { steps: Array.from({ length: 21 }, (_, i) => queued(i)) }, { steps: [queued(1)], more: 1 },
       { steps: [queued(1), queued(2, { text: "the job's own text" })] }, { steps: [queued(1, { line: "x".repeat(301) })] }, { steps: [queued(1, { event: "x".repeat(201) })] },
-      { steps: [step("begun", 1)] }, { steps: [queued(1, { outcome: "done" })] }, { steps: [ended(2, 1, { outcome: "gone" })] }, { steps: [ended(2, 1, { outcome: undefined })] },
+      { steps: [step("begun", 1)] }, { steps: [queued(1, { outcome: "done" })] }, { steps: [ended(2, 1, { outcome: "gone" })] }, { steps: [ended(2, 1, { outcome: undefined })] }, { steps: [ended(2, 3)] },
       { steps: [started(1, { run_key: "/home/x/run.log" })] }, { steps: [queued(1, { at: "yesterday" })] }, { steps: [queued(2 * 3600)] },
       { state: state(2 * 3600) }, { state: state(1, { hold: "x" }) }, { state: state(1, { runs: -1 }) }, { state: state(1, { runs_day: "today" }) }, { state: state(1, { log: "/x" }) },
       { state: state(1, { running: { line: "x" } }) }, { state: state(1, { waiting: { count: 0, kind: "failed", line: "x", since: at(1) } }) },
@@ -151,6 +151,21 @@ describe("one board's log (GET /boards/:id/pm-log)", () => {
     expect(empty.entries).toEqual([]);
     expect(empty.newest).toMatch(/^\d+$/);
     for (const q of ["?before=x", "?after=-1", "?after=1&before=1-1", "?limit=9"]) expect((await personCall("GET", `/boards/${id}/pm-log${q}`)).status, q).toBe(422);
+  });
+
+  it("AC-2.3: more new entries than one read gives come with the next reads, none lost", async () => {
+    const id = await standing();
+    let after = (await log(id)).newest;
+    await env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT ?, 'message', 'm' || value, 'x', ? FROM json_each(?)")
+      .bind(id, at(1), JSON.stringify(Array.from({ length: 130 }, (_, i) => i))).run();
+    const got: number[] = [];
+    for (const size of [100, 30, 0]) {
+      const next = await log(id, `?after=${after}`);
+      expect(next.entries).toHaveLength(size);
+      got.push(...next.entries.map((e) => e.seq));
+      after = next.newest;
+    }
+    expect(new Set(got).size).toBe(130);
   });
 
   it("AC-2.4: an ended run says whether the manager acted in it; a failed run is marked", async () => {
