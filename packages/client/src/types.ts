@@ -48,7 +48,7 @@ export interface ProgressEntry { id: string; job_id: string; at: string; actor: 
 /** v3.57: a scheduled job's time or trigger (UTC ISO times). due_at is null while the after-job is not done. */
 export interface JobSchedule { start_at: string | null; after_job_id: string | null; after_delay_min: number | null; trigger_failed: boolean; released_at: string | null; due_at: string | null }
 
-export interface Job {
+export interface Job extends QueuePlace {
   id: string;
   lane: Lane;
   /** v3.51: null until the Qualifier picks it */
@@ -96,7 +96,7 @@ export interface Job {
   after_merge?: string[];
   /** v3.106: the after-merge items the owner ended the job without, never proven; null for any other job. Absent from an older hub. */
   not_met?: NotMet | null;
-  /** v3.103: 0 (most urgent) to 3; a waiting job with a lower number is claimed first. Absent from an older hub. */
+  /** v3.103: 0 (most urgent) to 3, as set; the claim goes by `queue_priority` (v3.120). Absent from an older hub. */
   priority?: Priority;
   /** v3.103: the board the job is on: its project's id, else a standing board's. Absent from an older hub. */
   board_id?: string;
@@ -177,14 +177,25 @@ export type ClaimProofItem =
 export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
 export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
 /** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
-/** v3.103: 0 devops and fast fixes, 1 fixes, 2 planned work (the default), 3 improvements. */
+/** 0 critical (hub or a lane down, security hole, data loss, wrong live data), 1 important fix or something that blocks other work, 2 normal, 3 nice to have. The default is 2. */
 export type Priority = 0 | 1 | 2 | 3;
+/** v3.120: a job's place in its lane's queue. Order: `queue_priority`, then `queue_restarted` 1 first, then `created_at`, then `id`. Absent from an older hub: use `priority`. */
+export interface QueuePlace {
+  /** `priority` less one level per full 24 hours the job waited, at best 1; only a set 0 is 0. */ queue_priority?: Priority;
+  /** 1: the job ran or was answered before and waits again. */ queue_restarted?: 0 | 1;
+  /** Start of the current wait; null while the job does not wait in the queue. */ waiting_since?: string | null;
+}
+/** v3.120: a claim's stage; an approved audit waits in its own. */
+export type QueueStage = "ready" | "qualifying" | "approved" | "audit";
+export interface QueuedJob extends Required<QueuePlace> { id: string; title: string; repo: string | null; board_id: string; state: JobState; stage: QueueStage; /** from 1, within the stage */ position: number; priority: Priority; waiting_since: string }
+/** v3.120: the lane's 100 most urgent waiting jobs in claim order; `total` counts all of them. */
+export interface LaneQueue { lane: Lane; total: number; jobs: QueuedJob[] }
 export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent; /** v3.103, default 2 */ priority?: Priority }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }
 export interface JobFilter { flag?: FlagKind; state?: JobState; /** v3.46: only jobs whose row, questions, flags or progress changed at or after this ISO time */ updated_since?: string; /** v3.19: leave out done, failed and dead jobs */ open?: "1"; /** v3.33: only the progress after this cursor, with progress_cursor */ progress_since?: number }
 /** v3.15 compact list item: only the fields below. */
-export interface JobSummary { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null; /** v3.103: absent from an older hub */ priority?: Priority; /** v3.103: absent from an older hub */ board_id?: string }
+export interface JobSummary extends QueuePlace { id: string; lane: Lane; /** v3.51: null until the Qualifier picks it */ repo: string | null; title: string; state: JobState; pr_url: string | null; lease_expires_at: string | null; /** active flag kinds */ flags: FlagKind[]; open_questions: number; /** v3.32 */ estimate?: Estimate | null; /** v3.103: absent from an older hub */ priority?: Priority; /** v3.103: absent from an older hub */ board_id?: string }
 export interface JobPageFilter extends JobFilter { /** 1 to 1000, default 100 */ limit?: number; /** next_cursor of the previous page */ cursor?: string; fields?: "summary" }
 export interface JobPage<T> { jobs: T[]; next_cursor: string | null }
 /** v3.95: one lane's closed jobs; a person must name the lane, a device reads its own. */
@@ -546,7 +557,7 @@ export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?
 export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103; without it the owner's default mode (v3.118), classic until the owner changes it; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane" | "mode" | "goal">;
-export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
+export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[]; /** v3.120: of the section's job; default 2, or the one the section has */ priority?: Priority }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
 export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
@@ -556,6 +567,8 @@ export interface ProjectSection {
   tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
   /** v3.39: set while the section is marked to start together with others; cleared when its job is made. Absent from an older hub. */
   start_requested_at?: string | null;
+  /** v3.120: absent from an older hub. */
+  priority?: Priority;
   job: { id: string; state: JobState; title: string; pr_url: string | null; pr_urls: string[] } | null;
 }
 export interface ProjectChange { seq: number; kind: ProjectChangeKind; section_key: string | null; job_id: string | null; text: string; actor: string; created_at: string }

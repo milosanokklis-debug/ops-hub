@@ -1,11 +1,14 @@
+import type { Lane } from "../../auth";
+import { QUEUE_COLS, QUEUE_ORDER, QUEUED } from "../../boards";
 import { json } from "../../http";
 import type { Ctx } from "../../router";
 import { badBody, isoTime, onlyKeys, oneOf } from "../../validate";
 import { seqParam } from "../console-shared";
+import { wrongLane } from "../tasks";
 import { HELD } from "./schedule";
 import { BOARD_COL, parsedOrNull, FLAG_KINDS, JOB_COLS, progressSince, READ_STATE, REPO_COL, STATES, withQuestions, type JobRow } from "./shared";
 
-export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate, priority, ${BOARD_COL},
+export const SUMMARY_COLS = `id, lane, ${REPO_COL}, title, ${READ_STATE} AS state, pr_url, lease_expires_at, estimate, priority, ${QUEUE_COLS}, ${BOARD_COL},
   (SELECT COUNT(*) FROM questions q WHERE q.job_id = jobs.id AND q.answer IS NULL) AS open_questions,
   (SELECT json_group_array(kind) FROM (SELECT kind FROM job_flags f WHERE f.job_id = jobs.id AND f.cleared_at IS NULL ORDER BY set_at, rowid)) AS flags`;
 
@@ -74,4 +77,27 @@ export async function list(c: Ctx): Promise<Response> {
     ? (page as unknown as { created_at: string; flags: string; estimate: unknown }[]).map(({ created_at: _c, ...r }) => ({ ...r, flags: JSON.parse(r.flags) as string[], estimate: parsedOrNull(r.estimate) }))
     : await withQuestions(c.env.DB, page, since, true);
   return json(paging ? { jobs: items, next_cursor: more ? encodeCursor(last.created_at, last.id) : null } : items);
+}
+
+const QUEUE_LIMIT = 100;
+
+/**
+ * GET /lanes/:lane/queue: the lane's waiting jobs in the order the lane claims them, the most urgent 100 and the total.
+ * `position` counts within the job's `stage`, the one a claim names; an approved audit has its own.
+ */
+export async function laneQueue(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const lane = c.params[0] as Lane;
+  if (c.caller.lane && c.caller.lane !== lane) throw wrongLane();
+  const waiting = `FROM jobs WHERE lane = ? AND ${QUEUED}`;
+  const [rows, count] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT id, title, ${REPO_COL}, ${BOARD_COL}, state, CASE WHEN state = 'approved' AND auditor IS NOT NULL THEN 'audit' ELSE state END AS stage,
+         priority, ${QUEUE_COLS} ${waiting} ORDER BY ${QUEUE_ORDER} LIMIT ${QUEUE_LIMIT}`,
+    ).bind(lane),
+    c.env.DB.prepare(`SELECT COUNT(*) AS total ${waiting}`).bind(lane),
+  ]) as [D1Result<{ stage: string }>, D1Result<{ total: number }>];
+  const last: Record<string, number> = {};
+  const jobs = rows.results.map((j) => ({ ...j, position: (last[j.stage] = (last[j.stage] ?? 0) + 1) }));
+  return json({ lane, total: count.results[0].total, jobs });
 }

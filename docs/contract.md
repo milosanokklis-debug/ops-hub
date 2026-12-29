@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| New GET /lanes/:lane/queue; jobs carry `queue_priority`, `queue_restarted`, `waiting_since`; plan sections and project schedules take `priority` | A lane works its waiting jobs by queue level: the set priority, less one level per full 24 hours of waiting, at best 1. Restarted jobs go first within their level. No agent changes a priority the owner set. Migration 0083; client 0.68.0; see v3.120 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2934,7 +2935,7 @@ The data model of AI-managed projects. Board reads, moving a job or changing its
 
 - **Storage.** Migration 0069. `jobs.standing_board` is null exactly when `project_id` is set. The migration places every
   existing job by the same rule and leaves `updated_at` alone.
-- **POST /queue/claim** offers the waiting job with the lowest `priority` number, then the oldest, for every stage. The
+- **POST /queue/claim** offers the waiting job with the lowest `priority` number, then the oldest, for every stage. v3.120: by queue level. The
   filters are unchanged. `GET /jobs` keeps its `created_at` order.
 - **Client 0.53.0:** `patchProject`, `mode` and `goal` on `ProjectInput`, `Project` and `ProjectSummary`, `priority` on
   `JobInput` and `ProjectJobInput`, `priority` and `board_id` on `Job` and `JobSummary`.
@@ -3400,3 +3401,36 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.120: one queue per lane, in which waiting jobs rise
+
+- **Priority.** 0 critical (hub or a lane down, security hole, data loss, wrong live data), 1 important fix or something that blocks other work, 2 normal, 3 nice to have. `priority` stays as set; waiting never changes it.
+- **Order.** POST /queue/claim offers, for every stage, the waiting job with the lowest queue level, then a restarted job
+  before one that never ran, then the oldest `created_at`, then the lowest `id`. The filters are unchanged. GET /boards/:id
+  lists its open jobs in the same order.
+- **Level.** A job waits while it is `ready`, `approved`, or `qualifying` without a holder. Once an hour a waiting job goes
+  one level up per full 24 hours of its current wait, at best to 1: a job set to 0 is the only 0, a job set to 1 stays 1.
+  Time in any other state does not count. A new wait starts at the set priority; only a job whose lease ran out keeps the
+  levels it rose, and its 24 hours start again. A changed priority starts a new wait. The rise leaves `updated_at` alone.
+- **Restarted.** Set when a job comes back to the queue: a lost lease, a failed run, a retry, a reopen, a reject, an answered
+  question, or a chat message that sends a PLAN job back. Submit, release and approval do not set it. A Qualifier's first
+  handoff clears it, so its restarts do not move the build forward.
+- **Read.** v3 jobs, `fields=summary` and board jobs add `queue_priority`, `queue_restarted` (0 or 1) and `waiting_since`
+  (null unless the job waits).
+- **GET /lanes/:lane/queue**, for a person, and for a device or console turn of that lane (403 `wrong_lane` otherwise):
+  `{lane, total, jobs}`, the 100 most urgent waiting jobs in claim order. Each job has `id`, `title`, `repo`, `board_id`,
+  `state`, `stage` (`ready`, `qualifying`, `approved`, or `audit` for an approved audit), `position` from 1 within its
+  stage, `priority`, `queue_priority`, `queue_restarted` and `waiting_since`. A claim can still pass over a job whose repo,
+  branch or usage limit keeps it waiting.
+- **The owner's priority.** One that a person gives at creation or with POST /jobs/:id/priority is the owner's: a device or
+  a console turn that changes it gets 403 `forbidden`. A job made without a priority, or with an agent's, stays changeable.
+- **Creation.** A section of PUT /projects/:id/sections and a project schedule (POST, PATCH) take an optional `priority`,
+  which their jobs get. Without it: 2, or the one the section or schedule has. A schedule's priority set by a person is
+  the owner's too. POST /concierge/lanes/:lane/jobs takes `priority`.
+- **Storage.** Migration 0083: `jobs.queue_rise`, `queue_restarted`, `waiting_since`, `priority_by_owner`, and `priority` on
+  `project_sections` and `project_schedules`. The trigger `jobs_queue_enter` starts each wait. `jobs_waiting` and
+  `jobs_board_open` hold the new order. A hub Worker from before v3.120 works on the new tables and claims by `priority`.
+- **D1 reads per day.** `loop:queue` runs 24 times, at most 100 rows each: 2,400. GET /lanes/:lane/queue about 100 times, at
+  most 200 rows each: 20,000. The claim and the board read stay within their bounds.
+- **Client 0.68.0:** `getLaneQueue`; types `LaneQueue`, `QueuedJob`, `QueueStage`, `QueuePlace`; `priority` on
+  `ProjectSectionInput` and `ProjectSection`.

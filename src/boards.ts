@@ -16,6 +16,15 @@ export const MANAGER_JOBS_PER_DAY = 3;
 export const QUEUE_LEVEL = "MAX(MIN(priority, 1), priority - queue_rise)";
 /** SQL on `jobs`: the order in which a lane works its waiting jobs of one stage. */
 export const QUEUE_ORDER = `${QUEUE_LEVEL}, queue_restarted DESC, created_at, id`;
+/** SQL on `jobs`: the job waits in its lane's queue. The state list is spelled like the index jobs_waiting. */
+export const QUEUED = "state IN ('ready', 'qualifying', 'approved') AND claimed_by IS NULL";
+/** SQL on `jobs`: the read columns of a job's place in the queue; `waiting_since` is null unless it waits there. */
+export const QUEUE_READ = {
+  queue_priority: `${QUEUE_LEVEL} AS queue_priority`,
+  queue_restarted: "queue_restarted",
+  waiting_since: `CASE WHEN ${QUEUED} THEN COALESCE(waiting_since, created_at) END AS waiting_since`,
+};
+export const QUEUE_COLS = Object.values(QUEUE_READ).join(", ");
 
 /** The optional `priority` of a request body. */
 export function priorityBody(v: unknown): number | undefined {

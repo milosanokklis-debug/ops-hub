@@ -3,7 +3,7 @@ import { closed } from "./jobs/closed";
 import { create, get } from "./jobs/create";
 import { history } from "./jobs/history";
 import { approveInfra, grafanaUsage, putInfraReview } from "./jobs/infra";
-import { list } from "./jobs/list";
+import { laneQueue, list } from "./jobs/list";
 import { addProof, listProofs } from "./jobs/proofs";
 import { allowMerge, approve, cancel, closeUnmet, reject, reopen, retry, setAfterMerge, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
@@ -13,6 +13,7 @@ import { reschedule } from "./jobs/schedule";
 export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/jobs$/, bases: ["device", "person"], handler: create },
   { method: "GET", pattern: /^\/jobs$/, bases: ["device", "person"], handler: list },
+  { method: "GET", pattern: /^\/lanes\/(personal|work|hub)\/queue$/, bases: ["device", "person"], handler: laneQueue },
   { method: "GET", pattern: /^\/jobs\/history$/, bases: ["device", "person"], handler: history },
   { method: "GET", pattern: /^\/jobs\/closed$/, bases: ["device", "person"], handler: closed },
   { method: "GET", pattern: /^\/jobs\/([^/]+)$/, bases: ["device", "person"], handler: get },

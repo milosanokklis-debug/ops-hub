@@ -1,6 +1,6 @@
 /** Contract v3.104: the Kanban boards, a project's or one of the standing ones (migration 0069). */
 import { isOwner, type Lane } from "../auth";
-import { priorityBody } from "../boards";
+import { priorityBody, QUEUE_ORDER } from "../boards";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { limitsBody } from "../limits";
@@ -57,7 +57,7 @@ async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise
 
 interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null; scheduled: string | null }
 
-/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages; v3.115: and its fast fixes. */
+/** GET /boards/:id: the board with its open jobs, in queue order, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages; v3.115: and its fast fixes. */
 async function getBoard(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const db = c.env.DB;
@@ -68,7 +68,7 @@ async function getBoard(c: Ctx): Promise<Response> {
   const [log, fastFixes, ...read] = await db.batch([
     db.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE board_id = ? AND reply_to IS NULL ORDER BY seq DESC LIMIT ${LOG_LIMIT}`).bind(board.id),
     fastFixesQuery(db, board.id),
-    db.prepare(`SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND ${OPEN} ORDER BY priority, created_at, id`).bind(board.id),
+    db.prepare(`SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND ${OPEN} ORDER BY ${QUEUE_ORDER}`).bind(board.id),
     closed(1),
     closed(0),
   ]);

@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  Board, BoardChat, BoardEntry, BoardOverview, Priority,
+  Board, BoardChat, BoardEntry, BoardOverview, LaneQueue, Priority,
   Agent, AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
@@ -142,6 +142,8 @@ function taskCalls(send: Send) {
     listBoards: (q?: { lane?: Lane }) => send<BoardOverview[]>("GET", withQuery("/boards", q)),
     /** One board by project id or standing board id: its open jobs and its newest closed ones, by state. */
     getBoard: (id: string) => send<Board>("GET", `/boards/${seg(id)}`),
+    /** v3.120: the lane's waiting jobs in claim order; a device reads only its own lane. An older hub answers 404. */
+    getLaneQueue: (lane: Lane) => send<LaneQueue>("GET", `/lanes/${lane}/queue`),
     /** v3.109: the owner's message to the manager of a managed project or a standing board (anyone else is 403). */
     sendBoardMessage: (id: string, text: string) => send<BoardEntry>("POST", `/boards/${seg(id)}/messages`, { text }),
     /** v3.113: the owner's conversation with the board's manager, the board's memory and what the manager did lately. */

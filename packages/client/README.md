@@ -202,6 +202,12 @@ is the sign-in page; send the code that page shows with `sendClaudeLoginCode(id,
 met; `Job.not_met` keeps them. For a person, or a console turn of the owner. An older hub answers 404. Rules:
 `docs/contract.md` v3.106.
 
+## Lane queue (0.68.0, contract v3.120)
+
+`getLaneQueue(lane)` returns the lane's waiting jobs in claim order: `{ lane, total, jobs }`, at most 100 jobs, each with its
+`stage`, `position` in that stage, `priority` as set, `queue_priority`, `queue_restarted` and `waiting_since`. `Job`,
+`JobSummary` and `BoardJob` carry the last three as well. An older hub answers 404 and sends none of them.
+
 ## Queue notes
 
 - Every queue call (claim, renew, ask, report, complete, answerQuestion) returns the Job with its questions; claim

@@ -60,7 +60,7 @@ describe("GET /boards/:id (v3.104)", () => {
     expect(ids(b)).toEqual({ building: ["a-urgent", "a-late"], review: ["a-early"], awaiting_approval: ["a-wait"], done: ["a-done"], cancelled: ["a-cancelled"], dead: ["a-dead"] });
     expect(b.jobs.review[0]).toEqual({
       id: "a-early", lane: "work", repo: "o/r", title: "T a-early", state: "review", pr_url: "https://github.com/o/r/pull/1", pr_urls: ["https://github.com/o/r/pull/1"],
-      lease_expires_at: null, estimate: null, priority: 1, board_id: p.id, open_questions: 2, flags: ["helpmee"], created_at: at(1), state_since: at(7), project_role: "section", scheduled: null,
+      lease_expires_at: null, estimate: null, priority: 1, queue_priority: 1, queue_restarted: 0, waiting_since: null, board_id: p.id, open_questions: 2, flags: ["helpmee"], created_at: at(1), state_since: at(7), project_role: "section", scheduled: null,
     });
     expect(b.jobs.building[1].state_since).toBe(at(3));
     expect(await read(await deviceCall(work, "GET", `/boards/${p.id}`))).toEqual(b);

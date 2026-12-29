@@ -13,6 +13,9 @@ UPDATE jobs SET priority_by_owner = 1 WHERE state NOT IN ('done', 'failed')
 DROP INDEX jobs_waiting;
 CREATE INDEX jobs_waiting ON jobs (lane, state, MAX(MIN(priority, 1), priority - queue_rise), queue_restarted DESC, created_at, id) WHERE state IN ('ready', 'qualifying', 'approved');
 
+DROP INDEX jobs_board_open;
+CREATE INDEX jobs_board_open ON jobs (COALESCE(project_id, standing_board), MAX(MIN(priority, 1), priority - queue_rise), queue_restarted DESC, created_at, id) WHERE state NOT IN ('done', 'failed', 'dead');
+
 -- Every way into a waiting state, and a Qualifier's job that lost its holder. A job whose lease ran out keeps its rise.
 -- A later rebuild of jobs must create this trigger again.
 CREATE TRIGGER jobs_queue_enter AFTER UPDATE OF state, claimed_by ON jobs
