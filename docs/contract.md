@@ -1117,7 +1117,8 @@ Drive and merge permission:
 
 PLAN rules the hub enforces (403 `forbidden`, nothing changes):
 - a lane device answering an owner question of a PLAN job: the v3.17 Steven path and the v3.11/v3.13 answer switches.
-  A device still answers a `steven` question (a Builder's) as before;
+  A device still answers a `steven` question (a Builder's) as before, and since v3.117 a Job-planner's two questions
+  to the project manager;
 - a device approving a PLAN job through the v3.11/v3.13 self-approve switch;
 - the lane console approving or answering for a PLAN job in an `event` turn, and changing any job's drive or allowing
   a merge in an `event` turn. In an `owner` turn the console acts as before.
@@ -3337,6 +3338,23 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   only on the tick a project ends. opsctl reads a project's mode from GET /boards/:id, about 90 times a
   day (`opsctl job`, a job of a project that is not active waiting in review, a check), and a managed project in full
   for its check, about 8 times, with one GET /jobs/:id for each other finished job, about 40. Bounds are in `budget/d1-budget.json`.
+
+## Contract v3.117: a Job-planner's two questions on a PLAN job
+
+- **Answer.** POST /questions/:id/answer takes a lane device's answer to an owner question of a PLAN job when all of this
+  holds: the job is `needs_answers`, its `project_role` is `section` or `change`, its project has `mode: managed`, and the
+  question starts with exactly `Does not fit:` or `More jobs:`. It works as on an AUTO job (v3.17): `answered_by` is the
+  device, and the last answer puts the job back in `qualifying`. The audit row ends in `(project manager, v3.117)`.
+- **Still the owner's** (403 `forbidden`, nothing changes): every other owner question of a PLAN job, the plan job's, a
+  classic project's, a job's without a project, and every answer of a console `event` turn. The answer switches of v3.11
+  and v3.13 open none of them. Approval of a PLAN job is unchanged.
+- **For the device.** The hub cannot tell the project manager from another agent on the device: opsctl lets only the
+  project manager use this. A hub before v3.117 answers 403, and the question stays the owner's.
+- **D1 reads per day.** No migration, loop or poll. One project row by primary key, read only for such an answer: at most
+  200 rows a day (at most 20 project manager runs per board and day, one answer each, on about 10 project boards, which is
+  an assumption). The whole answer reads at most 130 rows (measured 103), 26,000 a day; almost all of it is the answer
+  write, which had no entry before. The bound is in `budget/d1-budget.json`; its `ci_headroom` goes from 0.71 to 0.72 for
+  it (projection about 3.57M of the 5M D1 limit).
 
 ## Contract v3.118: readiness of AI-managed mode and the default mode
 
