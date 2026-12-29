@@ -227,6 +227,14 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect((await byAgent(((await plain.json()) as { id: string }).id)).status).toBe(200);
   });
 
+  it("the owner picking the level a job already has makes it the owner's, and keeps its rise", async () => {
+    const id = await job();
+    await env.DB.prepare("UPDATE jobs SET priority = 3, queue_rise = 1 WHERE id = ?").bind(id).run();
+    expect((await priority(id, 3)).status).toBe(200);
+    expect(await env.DB.prepare("SELECT priority, queue_rise, priority_by_owner FROM jobs WHERE id = ?").bind(id).first()).toEqual({ priority: 3, queue_rise: 1, priority_by_owner: 1 });
+    expect(await refusal(await deviceCall(work, "POST", `/jobs/${id}/priority`, { priority: 1 }))).toEqual([403, "forbidden"]);
+  });
+
   it("a project console sets the priority of its own project's jobs and moves none", async () => {
     const p = await managed();
     const [own, loose] = [await job({ project: p.id }), await job()];

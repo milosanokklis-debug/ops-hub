@@ -17,7 +17,14 @@ describe("migration queue_level", () => {
     await applyD1Migrations(db, all.filter((m) => m.name < NAME));
     for (const p of [0, 1, 2, 3]) await job(`approved-${p}`, "approved", p);
     await job("closed", "done", 2);
+    for (const [id, actor] of [["approved-1", "person:owner@example.edu"], ["approved-2", "device:d1"], ["closed", "person:owner@example.edu"]])
+      await db.prepare("INSERT INTO events (at, actor, type, subject_id, data) VALUES (?, ?, 'job.priority', ?, '{}')").bind(SINCE, actor, id).run();
     await applyD1Migrations(db, all);
+  });
+
+  it("a priority the owner changed on an open job is the owner's", async () => {
+    const { results } = await db.prepare("SELECT id FROM jobs WHERE priority_by_owner = 1").all();
+    expect(results).toEqual([{ id: "approved-1" }]);
   });
 
   it("existing jobs keep their priority, start with no rise and no mark, and a waiting one counts from its state's start", async () => {
