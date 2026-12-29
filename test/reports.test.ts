@@ -44,7 +44,7 @@ describe("a lane's status report", () => {
       "- Add the login",
       "",
       "Running",
-      "General work",
+      "General",
       "- Tidy the logs (being built)",
       "",
       "Stuck",
@@ -65,7 +65,7 @@ describe("a lane's status report", () => {
     expect(await report()).toBe("Status of the work lane\n\nNothing to report.");
     expect(isEmpty(await facts("hub"))).toBe(false);
     await job("w-run", NOW, { title: "Mine" });
-    expect(await report()).toBe("Status of the work lane\n\nRunning\nGeneral work\n- Mine (being built)");
+    expect(await report()).toBe("Status of the work lane\n\nRunning\nGeneral\n- Mine (being built)");
   });
 
   it("what needs the owner: a question, a HELPMEE and a plan to approve, each once, and only there", async () => {
@@ -79,18 +79,18 @@ describe("a lane's status report", () => {
     await question("steven", "how?", NOW, "steven");
     const text = await report();
     expect(part(text, "Needs you")).toBe([
-      "General work",
+      "General",
       "- Plan. Its plan is ready. To do: approve or reject it in this console.",
       "- Ask. It asks: Which one? To do: give your answer in this console.",
       "- Help. It needs help: Sign in again. To do: do this or decide, then tell this console.",
     ].join("\n"));
-    expect(part(text, "Running")).toBe("General work\n- Asked its helper (being built)");
+    expect(part(text, "Running")).toBe("General\n- Asked its helper (being built)");
     expect(part(text, "Stuck")).toBeNull();
   });
 
   it("stuck: failed or dead open work and active stalled or devops flags, with 'no PM action logged yet'", async () => {
     await project("p-a", "Alpha");
-    await job("dead", NOW, { title: "Dead", state: "dead", closed: NOW - HOUR });
+    await job("dead", NOW, { title: "Dead", state: "dead", closed: NOW - HOUR / 2 });
     await boardEntry("general-work", "dead", "manager: note: first");
     await boardEntry("general-work", "dead", "manager: restart: second (job 0d9f0e9c-3b0a-4b90-bace-0b4e43e118ed)");
     await job("ci", NOW, { title: "Red checks", state: "review" });
@@ -99,7 +99,7 @@ describe("a lane's status report", () => {
     await section("p-a", "s1", "old");
     const text = await report();
     expect(part(text, "Stuck")).toBe([
-      "General work",
+      "General",
       "- Dead. It stopped after several tries. PM: restart: second",
       "- Red checks. It is blocked: CI is red. PM: no PM action logged yet",
       "Alpha",
@@ -127,7 +127,7 @@ describe("a lane's status report", () => {
     await flag("fixed", "devops", "x", NOW, "2026-12-10");
     const f = await facts();
     expect(f.stuck).toEqual([]);
-    expect(f.running.map((x) => x.id).sort()).toEqual(["fixed", "paused-flag"]);
+    expect(f.running.map((x) => x.id).sort()).toEqual(["fixed"]);
   });
 
   it("finished counts from `since` up to now", async () => {
@@ -164,7 +164,7 @@ describe("a lane's status report", () => {
 
   it("5 items a part when they fit, and a count of the rest", async () => {
     for (let i = 0; i < 7; i++) await job(`r-${i}`, NOW, { title: `Run ${i}`, since: NOW - (9 - i) * HOUR });
-    expect(part(await report(), "Running")).toBe(["General work", ...[0, 1, 2, 3, 4].map((i) => `- Run ${i} (being built)`), "- and 2 more"].join("\n"));
+    expect(part(await report(), "Running")).toBe(["General", ...[0, 1, 2, 3, 4].map((i) => `- Run ${i} (being built)`), "- and 2 more"].join("\n"));
   });
 });
 

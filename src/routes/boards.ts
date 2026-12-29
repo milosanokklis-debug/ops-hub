@@ -16,13 +16,15 @@ import { goalBody } from "./projects";
 import { wrongLane } from "./tasks";
 
 /** These spell the expressions and predicates of the jobs_board_* indexes (migration 0070), which SQLite uses only for a literal match: https://www.sqlite.org/expridx.html */
-const BOARD = "COALESCE(project_id, standing_board)";
-const OPEN = "state NOT IN ('done', 'failed', 'dead')";
-const CLOSED = "state IN ('done', 'failed', 'dead')";
-const CLOSED_AT = "COALESCE(closed_at, '')";
+export const BOARD = "COALESCE(project_id, standing_board)";
+export const OPEN = "state NOT IN ('done', 'failed', 'dead')";
+export const CLOSED = "state IN ('done', 'failed', 'dead')";
+export const CLOSED_AT = "COALESCE(closed_at, '')";
 /** A board shows this many of its done jobs, and as many of its failed, dead and cancelled ones. */
 const CLOSED_LIMIT = 20;
-const STATE_SINCE = "COALESCE(state_since, created_at)";
+/** SQL on a board's log or a project's changes: an entry of its manager; the literal WHERE of the index project_changes_manager (migration 0070). */
+export const BY_MANAGER = "text GLOB 'manager:*'";
+export const STATE_SINCE = "COALESCE(state_since, created_at)";
 const LOG_LIMIT = 20;
 const ENTRY_COLS = "seq, board_id, kind, job_id, text, actor, created_at, read_at";
 const MAX_LOG = 4000;
@@ -97,10 +99,10 @@ async function listBoards(c: Ctx): Promise<Response> {
   const [boards, projects, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
       `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state,
-         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND reply_to IS NULL AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1) AS pm
+         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND reply_to IS NULL AND ${BY_MANAGER} ORDER BY seq DESC LIMIT 1) AS pm
        FROM standing_boards WHERE ?1 IS NULL OR lane = ?1
        UNION ALL SELECT id, lane, 'project', title, mode, goal, state,
-         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM project_changes WHERE project_id = projects.id AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1)
+         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM project_changes WHERE project_id = projects.id AND ${BY_MANAGER} ORDER BY seq DESC LIMIT 1)
        FROM projects WHERE state <> 'archived' AND (?1 IS NULL OR lane = ?1)
        ORDER BY lane, kind DESC, name, id`,
     ).bind(lane),
@@ -368,7 +370,7 @@ async function getChat(c: Ctx): Promise<Response> {
   const [messages, memory, results] = await db.batch([
     db.prepare(`SELECT ${CHAT_COLS} FROM board_entries WHERE board_id = ? AND ${CHAT} ORDER BY seq DESC LIMIT ${CHAT_LIMIT}`).bind(board.id),
     db.prepare(`SELECT ${MEMORY_COLS} FROM board_memory WHERE board_id = ? ORDER BY id`).bind(board.id),
-    db.prepare(`SELECT seq, job_id, text, actor, created_at FROM ${from} AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT ${RESULT_LIMIT}`).bind(board.id),
+    db.prepare(`SELECT seq, job_id, text, actor, created_at FROM ${from} AND ${BY_MANAGER} ORDER BY seq DESC LIMIT ${RESULT_LIMIT}`).bind(board.id),
   ]);
   return json({ board, messages: (messages.results as ChatRow[]).reverse().map(said), memory: memory.results, results: results.results });
 }
