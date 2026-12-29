@@ -17,21 +17,28 @@ import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { approve, cancel, reject, retry, submit } from "./jobs/lifecycle";
 import { jobHead, meta } from "./jobs/shared";
+import { setReportTime } from "./settings";
 
 type Handler = (c: Ctx) => Promise<Response>;
 
-/** The request as the Concierge in the path's lane; the remaining path params are the job route's. */
-async function asConcierge(c: Ctx, command: string): Promise<Ctx> {
+/** The live concierge turn and the verified owner whose message started it; 403 not_owner for any other turn. */
+async function ownerTurn(c: Ctx): Promise<{ turnId: string; owner: string }> {
   const t = await conciergeTurn(c);
   if (t.state === "stopping") throw new HttpError(409, "bad_state", "the concierge turn is stopping");
   const m = await c.env.DB.prepare(
     "SELECT json_extract(body, '$.owner') AS owner FROM console_messages WHERE lane = 'concierge' AND terminal = ? AND seq <= ? AND role = 'owner' ORDER BY seq DESC LIMIT 1",
   ).bind(t.terminal, t.consumed_seq).first<{ owner: string | null }>();
   if (t.turn_kind !== "owner" || !m?.owner) throw new HttpError(403, "not_owner", "the Concierge acts only in a turn a verified owner started");
+  return { turnId: t.turn_id!, owner: m.owner };
+}
+
+/** The request as the Concierge in the path's lane; the remaining path params are the job route's. */
+async function asConcierge(c: Ctx, command: string): Promise<Ctx> {
+  const turn = await ownerTurn(c);
   const [lane, ...params] = c.params;
   return {
     ...c, params,
-    caller: { kind: "device", actor: "concierge", lane: lane as Lane, console: true, turnKind: "owner", concierge: { command, turnId: t.turn_id!, owner: m.owner } },
+    caller: { kind: "device", actor: "concierge", lane: lane as Lane, console: true, turnKind: "owner", concierge: { command, ...turn } },
   };
 }
 
@@ -84,6 +91,12 @@ const report: Handler = async (c) => {
   return json(await requestedReport(c.env.DB, c.caller.lane!, "concierge", c.now));
 };
 
+/** v3.120: the time of the Concierge's own daily report; a lane's is set by that lane's console. */
+const reportTime: Handler = async (c) => {
+  await ownerTurn(c);
+  return setReportTime({ ...c, caller: { ...c.caller, actor: "concierge" } }, "concierge");
+};
+
 const route = (method: string, path: string, command: string, h: Handler): Route =>
   ({ method, pattern: new RegExp(`^/concierge/lanes/(${LANES.join("|")})${path}$`), bases: ["device"], handler: as(command, h) });
 
@@ -100,4 +113,5 @@ export const conciergeRoutes: Route[] = [
   route("POST", "/console/messages", "relay", relay),
   route("GET", "/console", "read", readConsole),
   route("GET", "/report", "report", report),
+  { method: "POST", pattern: /^\/concierge\/report-time$/, bases: ["device"], handler: reportTime },
 ];

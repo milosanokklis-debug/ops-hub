@@ -17,7 +17,8 @@ import { allowMerge, approve, cancel, closeUnmet, reject, retry, setAfterMerge, 
 import { answer } from "./jobs/questions";
 import { approveInfra } from "./jobs/infra";
 import { reschedule } from "./jobs/schedule";
-import { jobHead } from "./jobs/shared";
+import { jobHead, ownerTurnOnly } from "./jobs/shared";
+import { setReportTime } from "./settings";
 import { clear as clearFlag, set as setFlag } from "./flags";
 import { liveTurn } from "./console-turn";
 
@@ -77,8 +78,14 @@ const report: Handler = async (c) => {
   return json(await requestedReport(c.env.DB, lane, lane, c.now));
 };
 
+const reportTime: Handler = (c) => {
+  ownerTurnOnly(c, "sets the time of the daily report");
+  return setReportTime(c, c.caller.lane!);
+};
+
 export const consoleJobRoutes: Route[] = [
   { method: "GET", pattern: /^\/console\/report$/, bases: ["device"], handler: laneOnly(report) },
+  { method: "POST", pattern: /^\/console\/report-time$/, bases: ["device"], handler: laneOnly(reportTime) },
   { method: "GET", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(list) },
   { method: "POST", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(create) },
   { method: "GET", pattern: /^\/console\/jobs\/([^/]+)$/, bases: ["device"], handler: onJob(get) },

@@ -1,9 +1,10 @@
+import type { ConsoleKey } from "../auth";
 import { iso } from "../time";
 import { eventDirect } from "../events";
 import { sendEmail } from "../email";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
-import { laneView, loadSettings, parseSettingsPatch } from "../settings";
+import { laneView, loadSettings, parseSettingsPatch, reportTime, type Settings } from "../settings";
 import { loadHubRepos, MAX_HUB_REPOS } from "../hub-repos";
 import { badBody, bool, int, LANES, oneOf, onlyKeys, repoList, reqStr, str } from "../validate";
 import { AGENTS } from "./jobs/shared";
@@ -22,18 +23,32 @@ export async function usagePaused(db: D1Database, lane: string, nowMs: number): 
   return !!r;
 }
 
-async function putSettings(c: Ctx): Promise<Response> {
-  const patch = parseSettingsPatch(jsonBody(c));
+/** Stores `patch` over the settings `cur` and logs which keys changed; answers the new settings. */
+async function saveSettings(c: Ctx, cur: Settings, patch: Partial<Settings>): Promise<Settings> {
   const db = c.env.DB;
-  const cur = await loadSettings(db);
-  if (Object.keys(patch).length === 0) return json(cur);
   const next = { ...cur, ...patch };
-  const at = iso(c.now);
   await db.batch([
     db.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(next)),
-    eventDirect(db, "settings", { at, actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
+    eventDirect(db, "settings", { at: iso(c.now), actor: c.caller.actor, type: "settings.changed" }, { keys: Object.keys(patch) }),
   ]);
-  return json(next);
+  return next;
+}
+
+async function putSettings(c: Ctx): Promise<Response> {
+  const patch = parseSettingsPatch(jsonBody(c));
+  const cur = await loadSettings(c.env.DB);
+  if (Object.keys(patch).length === 0) return json(cur);
+  return json(await saveSettings(c, cur, patch));
+}
+
+/** v3.120: `{at}` is the new daily report time of the console `key`, in the owner's time zone; null turns the report off. */
+export async function setReportTime(c: Ctx, key: ConsoleKey): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["at"]);
+  const at = reportTime(b.at, "at");
+  const cur = await loadSettings(c.env.DB);
+  await saveSettings(c, cur, { report_times: { ...cur.report_times, [key]: at } });
+  return json({ console: key, at, timezone: cur.timezone });
 }
 
 /** v3.38: PATCH /settings/hub-repos replaces the whole list: 1..50 owner/name entries, deduped case-insensitively. */

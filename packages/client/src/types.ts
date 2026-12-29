@@ -300,6 +300,8 @@ export interface Settings {
   d1_guard_pct?: number;
   /** v3.97: Taskmaster runs per lane and UTC day (0..200, default 24); 0 turns it off. */
   taskmaster_daily?: number;
+  /** v3.120: when each console writes its daily status report, HH:MM in `timezone` (default 08:00); null is off. A change names all four. */
+  report_times?: Record<Lane | "concierge", string | null>;
 }
 
 /** v3.38: GET and PATCH /settings/hub-repos (person only): the repos hub-lane work may use. */

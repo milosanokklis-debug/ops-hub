@@ -24,6 +24,7 @@ const DEFAULTS = {
   d1_daily_read_limit: 500_000_000,
   d1_guard_pct: 80,
   taskmaster_daily: 24,
+  report_times: { personal: "08:00", work: "08:00", hub: "08:00", concierge: "08:00" },
 };
 
 let seq = 0;

@@ -1,4 +1,4 @@
-import type { Lane } from "./auth";
+import type { ConsoleKey, Lane } from "./auth";
 import { badBody, int, onlyKeys } from "./validate";
 
 /** Shared contract v2 Settings. Local times are HH:MM in `timezone`. */
@@ -36,6 +36,8 @@ export interface Settings {
   d1_guard_pct: number;
   /** v3.97: Taskmaster runs per lane and UTC day; 0 turns it off. */
   taskmaster_daily: number;
+  /** v3.120: when each console writes its daily status report; null turns it off. */
+  report_times: Record<ConsoleKey, string | null>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   d1_daily_read_limit: 500_000_000,
   d1_guard_pct: 80,
   taskmaster_daily: 24,
+  report_times: { personal: "08:00", work: "08:00", hub: "08:00", concierge: "08:00" },
 };
 
 /** v3.13: the device permission setting names of each lane (the v3.11 names stay the personal ones). */
@@ -87,6 +90,9 @@ function hhmm(v: unknown, name: string): string {
   if (typeof v !== "string" || !HHMM.test(v)) throw badBody(`${name} must be HH:MM (24 h)`);
   return v;
 }
+
+/** A console's daily report time: HH:MM, or null for off. */
+export const reportTime = (v: unknown, name: string): string | null => (v === null ? null : hhmm(v, name));
 
 function timezone(v: unknown): string {
   if (typeof v !== "string" || !v) throw badBody("timezone must be an IANA time zone");
@@ -158,6 +164,14 @@ export function parseSettingsPatch(b: Record<string, unknown>): Partial<Settings
     const n = int(b.taskmaster_daily, "taskmaster_daily");
     if (n > 200) throw badBody("taskmaster_daily must be at most 200");
     out.taskmaster_daily = n;
+  }
+  if ("report_times" in b) {
+    const t = b.report_times;
+    if (!t || typeof t !== "object" || Array.isArray(t)) throw badBody("report_times must be {personal, work, hub, concierge}");
+    const o = t as Record<string, unknown>;
+    onlyKeys(o, Object.keys(DEFAULT_SETTINGS.report_times));
+    const at = (k: ConsoleKey) => reportTime(o[k], `report_times.${k}`);
+    out.report_times = { personal: at("personal"), work: at("work"), hub: at("hub"), concierge: at("concierge") };
   }
   return out;
 }
