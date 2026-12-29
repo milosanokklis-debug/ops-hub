@@ -1,3 +1,4 @@
+import { isOwner } from "../../auth";
 import { MANAGER_JOBS_PER_DAY, placeJob, priorityBody } from "../../boards";
 import { iso } from "../../time";
 import { eventFor, newToken } from "../../events";
@@ -54,10 +55,10 @@ export async function create(c: Ctx): Promise<Response> {
   const capBinds = capped ? [place.standing_board, iso(c.now - 86_400_000), MANAGER_JOBS_PER_DAY] : [];
   const [, , sel] = await db.batch([
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role, priority, standing_board)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cap} ON CONFLICT (idempotency_key) DO NOTHING`,
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, last_activity_at, related_repos, created_by, drive, start_at, after_job_id, after_delay_min, requested_agent, project_id, project_role, priority, standing_board, priority_by_owner)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cap} ON CONFLICT (idempotency_key) DO NOTHING`,
     ).bind(crypto.randomUUID(), j.lane, j.repo, j.path, j.title, j.prompt, j.idempotency_key, flow === "v3" ? "draft" : "ready", at, at, token, flow, activity(c), related, c.caller.actor, drive, sched?.start_at ?? null, sched?.after_job_id ?? null, sched?.after_delay_min ?? null, requested,
-      projectId, projectId ? "change" : null, place.priority, place.standing_board, ...capBinds),
+      projectId, projectId ? "change" : null, place.priority, place.standing_board, isOwner(c.caller) && priority !== undefined ? 1 : 0, ...capBinds),
     eventFor(db, "jobs", token, meta(c, "job.created"), JOB_DATA),
     db.prepare(`SELECT ${JOB_COLS}, wtoken FROM jobs WHERE idempotency_key = ?`).bind(j.idempotency_key),
     ...conciergeLog(db, c, "jobs", token),

@@ -155,11 +155,11 @@ async function listBoards(c: Ctx): Promise<Response> {
   })));
 }
 
-interface Placed { lane: Lane; state: string; drive: string; priority: number; project_id: string | null; project_role: string | null; board_id: string }
+interface Placed { lane: Lane; state: string; drive: string; priority: number; project_id: string | null; project_role: string | null; board_id: string; priority_by_owner: number }
 
 /** The job to change; 404 when unknown, 403 wrong_lane for a caller of another lane. */
 async function placedJob(c: Ctx, id: string): Promise<Placed> {
-  const job = await c.env.DB.prepare(`SELECT lane, state, drive, priority, project_id, project_role, ${BOARD} AS board_id FROM jobs WHERE id = ?`).bind(id).first<Placed>();
+  const job = await c.env.DB.prepare(`SELECT lane, state, drive, priority, project_id, project_role, ${BOARD} AS board_id, priority_by_owner FROM jobs WHERE id = ?`).bind(id).first<Placed>();
   if (!job) throw notFound("no such job");
   if (c.caller.lane && job.lane !== c.caller.lane) throw wrongLane();
   return job;
@@ -198,10 +198,12 @@ export async function setPriority(c: Ctx): Promise<Response> {
   const id = c.params[0];
   const job = await placedJob(c, id);
   deviceMayChange(c, (await loadBoard(c.env.DB, job.board_id, job.lane)).board);
+  if (isDevice(c) && job.priority_by_owner) throw forbidden("the owner set this job's priority; no agent changes it");
   if (job.priority === priority) return json(await oneJob(c.env.DB, id));
   if (["done", "failed"].includes(job.state)) throw badState("the priority of a closed job cannot change");
   const change = `priority ${job.priority} -> ${priority}`;
-  return changeJob(c, id, "priority = ?", [priority], `state NOT IN ('done', 'failed') AND priority = ? AND ${BOARD} = ?`, [job.priority, job.board_id],
+  return changeJob(c, id, "priority = ?, priority_by_owner = ?, queue_rise = 0, waiting_since = ?", [priority, isDevice(c) ? 0 : 1, iso(c.now)],
+    `state NOT IN ('done', 'failed') AND priority = ? AND priority_by_owner = ? AND ${BOARD} = ?`, [job.priority, job.priority_by_owner, job.board_id],
     { type: "job.priority", audit: change, log: `job ${id} ${change}`, projects: [job.project_id] });
 }
 

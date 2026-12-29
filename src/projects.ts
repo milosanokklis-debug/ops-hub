@@ -72,7 +72,7 @@ export function findCycle(deps: Map<string, string[]>): string | null {
 export interface NewJob {
   id: string; lane: string; repo: string; related: string[]; title: string; prompt: string; key: string; drive: string;
   projectId: string | null; role: ProjectRole | null; sectionKey: string | null; actor: string; at: string; token: string;
-  purpose?: Purpose; priority?: number;
+  purpose?: Purpose; priority?: number; byOwner?: boolean;
 }
 
 /**
@@ -83,9 +83,9 @@ export function jobInsert(db: D1Database, j: NewJob, guard: string, gb: unknown[
   const { priority, standing_board } = placeJob(j);
   return [
     db.prepare(
-      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive, project_id, section_key, project_role, priority, standing_board)
-       SELECT ?, ?, ?, '.', ?, ?, ?, 'qualifying', 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
-    ).bind(j.id, j.lane, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.drive, j.projectId, j.sectionKey, j.role, priority, standing_board, ...gb),
+      `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, wtoken, flow, related_repos, created_by, drive, project_id, section_key, project_role, priority, standing_board, priority_by_owner)
+       SELECT ?, ?, ?, '.', ?, ?, ?, 'qualifying', 0, ?, ?, ?, 'v3', ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard} ON CONFLICT (idempotency_key) DO NOTHING`,
+    ).bind(j.id, j.lane, j.repo, j.title, j.prompt, j.key, j.at, j.at, j.token, JSON.stringify(j.related), j.actor, j.drive, j.projectId, j.sectionKey, j.role, priority, standing_board, j.byOwner ? 1 : 0, ...gb),
     eventFor(db, "jobs", j.token, { at: j.at, actor: j.actor, type: "job.created" }, JOB_DATA),
   ];
 }
