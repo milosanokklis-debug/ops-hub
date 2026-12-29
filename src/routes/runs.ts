@@ -63,11 +63,12 @@ async function postRun(c: Ctx): Promise<Response> {
     repo = job.repo || null;
   }
   const own = { deviceId: c.caller.deviceId!, runKey: key };
-  const before = pastRollup(started, c.now) ? (await listRuns(c, own))[0] : null;
+  const numbers = { agent, role, job_id: jobId, repo, model, outcome, ...Object.fromEntries(COUNTS.map((k, i) => [k, counts[i]])), cost_usd: cost };
+  const late = pastRollup(started, c.now) && addsTo((await listRuns(c, own))[0], started, numbers);
   // One row per device and run_key: a later post fills in what it carries and never clears what is there,
   // so a late start post cannot reopen an ended run. v3.120: a run past RUN_POST_MS is only updated, never added:
   // it may be in its job's kept usage already.
-  const { meta } = await db.prepare(
+  const upsert = db.prepare(
     `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, repo, started_at, ended_at, outcome, model,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at, agent)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, COALESCE(?19, ?20)
@@ -80,17 +81,18 @@ async function postRun(c: Ctx): Promise<Response> {
        cache_read_tokens = COALESCE(excluded.cache_read_tokens, cache_read_tokens), cache_write_tokens = COALESCE(excluded.cache_write_tokens, cache_write_tokens),
        num_turns = COALESCE(excluded.num_turns, num_turns), duration_ms = COALESCE(excluded.duration_ms, duration_ms),
        cost_usd = COALESCE(excluded.cost_usd, cost_usd), updated_at = excluded.updated_at`,
-  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent, DEFAULT_AGENT[role], iso(c.now - RUN_POST_MS)).run();
+  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent, DEFAULT_AGENT[role], iso(c.now - RUN_POST_MS));
+  const [{ meta }] = await db.batch([upsert, ...(late ? rollupLateRun(db, started, c.now) : [])]);
   if (meta.changes === 0) throw new HttpError(410, "run_too_old", "the run started about 30 days ago or more and is not stored: its numbers cannot be added any more");
   const [row] = await listRuns(c, own);
-  if (before !== null && usageOf(row) !== usageOf(before)) await rollupLateRun(db, row.started_at, c.now);
   return json(row);
 }
 
-interface RunRow { started_at: string; ended_at: string | null; outcome: string | null; running: number }
+interface RunRow { ended_at: string | null; outcome: string | null; running: number }
 
-/** The fields of a run that count in usage_daily, to tell a changed run from a repeated post. */
-const usageOf = (row: object | undefined): string => JSON.stringify(row, ["started_at", "agent", "role", "job_id", "repo", "model", "outcome", ...COUNTS, "cost_usd"]);
+/** True when a post changes what usage_daily counts of the stored run; false for a repeated post. */
+const addsTo = (stored: Record<string, unknown> | undefined, started: string, numbers: Record<string, unknown>): boolean =>
+  !stored || started < (stored.started_at as string) || Object.entries(numbers).some(([k, v]) => v !== null && v !== stored[k]);
 
 async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null; running?: boolean; limit?: number; deviceId?: string; runKey?: string; agent?: string | null }) {
   const stale = iso(c.now - RUN_STALE_MS);

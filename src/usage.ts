@@ -47,9 +47,9 @@ export async function rollupUsage(db: D1Database, nowMs: number): Promise<void> 
 export const pastRollup = (startedAt: string, nowMs: number): boolean => Date.parse(startedAt) < dayStart(nowMs + ROLLUP_GAP_MS) - DAY_MS;
 
 /** v3.120: rolls up the one frozen day of a run that a post changed, only while none of that day's runs can be cleaned up yet. */
-export async function rollupLateRun(db: D1Database, startedAt: string, nowMs: number): Promise<void> {
+export function rollupLateRun(db: D1Database, startedAt: string, nowMs: number): D1PreparedStatement[] {
   const day = dayStart(Date.parse(startedAt));
-  if (day >= nowMs - RUN_POST_MS) await db.batch(rollup(db, day, true));
+  return day >= nowMs - RUN_POST_MS ? rollup(db, day, true) : [];
 }
 
 /** The numbers of a job's runs, live and kept (job_usage). A sum is null when no run reported it. */

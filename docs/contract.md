@@ -3421,7 +3421,8 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **POST /runs.** A run that started more than 30 days less 2 hours ago is only updated while its row is there. If it is not, the
   answer is 410 `run_too_old` and nothing is stored. A device that was offline that long cannot report those runs any more.
 - **usage_daily.** A post that changes a run whose day the timer no longer rolls up recomputes that one day, unless some of
-  its runs may be deleted already. A post that changes nothing does not. `usage_daily` still shows 0 for a run without a cost.
+  its runs may be deleted already. A post that changes nothing does not. The run and the day are stored together. A job that
+  moved since then counts under its project of now. `usage_daily` still shows 0 for a run without a cost.
 - **D1 reads per day.** The hourly cleanup reads at most 155 rows (was 8, without the runs it deletes). A late post reads at most
   2,500 rows, about 5 a day. GET /projects/:id reads less than before. The limits in `budget/d1-budget.json` do not change.
 - **Client 0.68.0:** `ProjectUsage.runs_without_cost`, `Project.usage_incomplete`, `JobHistoryItem.runs_without_cost`, all optional:
