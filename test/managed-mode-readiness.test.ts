@@ -141,10 +141,10 @@ describe("settled by the PM alone", () => {
     expect(await settledOf()).toEqual([5, 7, 0]);
   });
 
-  it("an entry that only writes something down is not the PM's action on the job", async () => {
+  it("only a known action on the job is the PM's, not an entry that writes something down", async () => {
     const { projects: [p], jobs } = await readyHub();
     await addFlag(jobs[10], "devops");
-    for (const a of ["note: waiting for the owner (job x)", "remember: slow runner (point, item 3: x)", "forget: old (item 3: x)", "propose: slow (proposal 4 on hub-fixes, filed)"]) await addLog(p, jobs[10], `manager: ${a}`);
+    for (const a of ["note: waiting for the owner (job x)", "remember: slow runner (point, item 3: x)", "forget: old (item 3: x)", "propose: slow (proposal 4 on hub-fixes, filed)", "reply: told the owner (message:7)", "priority: first (job x to 0)", "someday: an action of a later opsctl (job x)"]) await addLog(p, jobs[10], `manager: ${a}`);
     expect(await settledOf()).toEqual([5, 6, 0]);
   });
 
