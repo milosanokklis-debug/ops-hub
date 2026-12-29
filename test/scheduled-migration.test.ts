@@ -10,7 +10,7 @@ describe("migration 0038 (scheduled jobs)", () => {
   });
 
   it("adds project_schedules with a due index on next_run_at", async () => {
-    expect(await cols("project_schedules")).toEqual(["id", "project_id", "cadence", "at_hhmm", "weekday", "title", "prompt", "next_run_at", "ended_at", "created_by", "created_at", "updated_at"]);
+    expect(await cols("project_schedules")).toEqual(["id", "project_id", "cadence", "at_hhmm", "weekday", "title", "prompt", "next_run_at", "ended_at", "created_by", "created_at", "updated_at", "priority", "priority_by_owner"]);
     const idx = (await db.prepare("SELECT name, partial FROM pragma_index_list('project_schedules')").all<{ name: string; partial: number }>()).results;
     const on = async (name: string) => (await db.prepare(`SELECT name FROM pragma_index_info('${name}')`).all<{ name: string }>()).results.map((r) => r.name);
     const partial = await Promise.all(idx.filter((i) => i.partial).map((i) => on(i.name)));
