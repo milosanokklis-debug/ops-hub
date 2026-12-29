@@ -1,5 +1,6 @@
 /** Contract v3.120: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
 import type { ConsoleKey, Lane } from "./auth";
+import { sha256Hex } from "./links";
 import { BOARD, BY_MANAGER, CLOSED, CLOSED_AT, OPEN, STATE_SINCE } from "./routes/boards";
 import { loadSettings } from "./settings";
 import { iso, when } from "./time";
@@ -27,12 +28,12 @@ interface StuckItem extends Item { kind: "failed" | "dead" | "stalled" | "devops
 export interface LaneFacts { lane: Lane; since: number; needs: NeedItem[]; finished: Item[]; running: RunningItem[]; stuck: StuckItem[] }
 
 const DOING: Record<string, string> = {
-  claimed: "being built", running: "being built", building: "being built", qualifying: "being planned", needs_answers: "being planned",
+  approved: "approved, waiting to be built", claimed: "being built", running: "being built", building: "being built", qualifying: "being planned", needs_answers: "being planned",
   questions: "waiting for an answer from its helper", review: "in review",
 };
 const TROUBLE = { failed: "It failed", dead: "It stopped after several tries", stalled: "It stalled", devops: "It is blocked" };
 
-const byAge = (a: Item, b: Item) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id);
+const byAge = (a: { id: string; since: string }, b: { id: string; since: string }) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id);
 const JOB = `j.id, COALESCE(j.project_id, j.standing_board) AS board_id, j.title`;
 
 /** SQL on jobs j: a cancelled job is stored as failed with this note, and keeps its flags. */
@@ -51,7 +52,6 @@ export async function gatherFacts(db: D1Database, lane: Lane, since: number, now
          WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.id = f.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}`,
     ).bind(lane),
     db.prepare(`SELECT id, ${BOARD} AS board_id, title, state, ${STATE_SINCE} AS since FROM jobs WHERE lane = ? AND ${OPEN}`).bind(lane),
-    // Only the open jobs' flags are read, not every flag a closed job kept.
     db.prepare(
       `SELECT f.job_id, f.kind, substr(f.reason, 1, 1000) AS reason, f.set_at FROM (SELECT id FROM jobs WHERE lane = ? AND ${OPEN}) j CROSS JOIN job_flags f
        WHERE f.job_id = j.id AND f.cleared_at IS NULL AND f.kind IN ('stalled', 'devops') ORDER BY f.set_at`,
@@ -80,7 +80,6 @@ export async function gatherFacts(db: D1Database, lane: Lane, since: number, now
     ...(asks.results as (Row & { kind: NeedItem["kind"]; text: string })[]).map((r): NeedItem => ({ ...item(r), kind: r.kind, text: r.text })),
     ...openJobs.filter((j) => j.state === "awaiting_approval").map((j): NeedItem => ({ ...item(j), kind: "approval", text: "" })),
   ].sort(byAge);
-  // An owner question raises a HELPMEE too: one line a job, its question first.
   const needs = [...new Map([...waits.filter((n) => n.kind !== "question"), ...waits.filter((n) => n.kind === "question").reverse()].map((n) => [n.id, n])).values()].sort(byAge);
   const waiting = new Set(needs.map((n) => n.id));
 
@@ -92,7 +91,7 @@ export async function gatherFacts(db: D1Database, lane: Lane, since: number, now
       return f && board.get(j.board_id)?.state !== "paused" ? [{ ...j, kind: f.kind, text: f.reason, since: f.set_at }] : [];
     }),
     ...(failed.results as (Row & { state: "failed" | "dead"; text: string | null })[]).filter((j) => !waiting.has(j.id)).map((j) => ({ ...j, kind: j.state, text: j.text ?? "" })),
-  ].sort((a, b) => byAge({ ...b, board: "" }, { ...a, board: "" }));
+  ].sort((a, b) => byAge(b, a));
   const pm = await managerEntries(db, troubled.slice(0, SHOWN), (id) => board.get(id)?.state != null);
   return {
     lane, since, needs,
@@ -128,16 +127,15 @@ export async function fingerprint(all: LaneFacts[]): Promise<string> {
   const facts = all.map((f) => [
     f.lane,
     f.needs.map((n) => [n.id, n.kind, n.text]),
-    f.running.map((r) => [r.id, r.state]),
+    f.running.map((r) => [r.id, DOING[r.state]]),
     f.stuck.map((s) => [s.id, s.kind, s.text, s.pm]),
   ].map((x) => (Array.isArray(x) ? x.map((y) => JSON.stringify(y)).sort() : x)));
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(facts)));
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(JSON.stringify(facts));
 }
 
 /** Text of an agent or the owner as one line without job ids, at most `max` characters. */
 function line(text: string, max: number): string {
-  const t = text.replace(/\s*\(?(\bjob )?\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b\)?/gi, "").replace(/\s+/g, " ").trim();
+  const t = text.replace(/\s*\(?\b((job )?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|job [0-9a-f]{8})\b\)?/gi, "").replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 const sentence = (t: string) => (/[.!?…]$/.test(t) ? t : `${t}.`);

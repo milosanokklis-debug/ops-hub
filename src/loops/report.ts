@@ -28,11 +28,11 @@ export async function statusReports(db: D1Database, now: number): Promise<void> 
   for (const { key, run } of ready) {
     try {
       if (!(await claimRun(db, run, iso(now)))) continue;
+      let settled = false;
       try {
-        if (!(await send(db, key, settings, now))) await releaseRun(db, run);
-      } catch (e) {
-        await releaseRun(db, run);
-        throw e;
+        settled = await send(db, key, settings, now);
+      } finally {
+        if (!settled) await releaseRun(db, run);
       }
     } catch (e) {
       console.error(`status report of ${key} failed`, e);
