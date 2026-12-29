@@ -92,6 +92,24 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
+/** v3.121: a full page of ended runs, each with one action, on seed-p1, 200 more entries on it and other boards' newer ones; its lane has 20 more boards with a PM. */
+async function seedPmLog(): Promise<void> {
+  const n = (k: number) => JSON.stringify(Array.from({ length: k }, (_, i) => i));
+  const at = (min: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', '2026-12-01T10:00:00Z', '+' || (${min}) || ' minutes')`;
+  const old = "2026-11-01T10:00:00.000Z";
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+      SELECT 'pm-log-' || value, 'work', 'P', 'p', 'auto', 'active', 'managed', 'g', '[]', 'pm-log-' || value, 'seed', ?1, ?1 FROM json_each(?2)`).bind(old, n(20)),
+    env.DB.prepare(`INSERT OR REPLACE INTO pm_state (board_id, device_id, at, body) SELECT id, ?1, ?2, '{"running":null,"waiting":null,"runs":0,"runs_day":null,"limit":20,"hold":null}' FROM projects WHERE lane = 'work'`).bind(work.id, old),
+    env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1 FROM json_each(?2)").bind(old, n(200)),
+    env.DB.prepare(`INSERT OR IGNORE INTO pm_log (lane, board_id, at, source, step, event, kind, line, run_key, outcome, started_at)
+      SELECT p.lane, p.id, ${at("value * 10 + 5")}, 'event', 'ended', 'failed:' || value, 'failed', 'l', 'r-' || value, 'done', ${at("value * 10")} FROM json_each(?1) JOIN projects p ON p.id = 'seed-p1'`).bind(n(40)),
+    env.DB.prepare(`INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'manager: note: x', 'x', ${at("value * 10 + 1")} FROM json_each(?1)`).bind(n(40)),
+    env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT 'general-hub', 'message', 'm', 'x', '2026-12-20T10:00:00.000Z' FROM json_each(?1)").bind(n(200)),
+    env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1 FROM json_each(?2)").bind(old, n(3)),
+  ]);
+}
+
 /** v3.77: an AUTO work project at the done gate (a plan job, three sections with done jobs), seeded uncounted just
  * before its finish request; its entry comes last so no earlier entry reads it. */
 async function seedAutoProject(id: string): Promise<void> {
@@ -325,6 +343,19 @@ async function requestFor(name: string): Promise<Request> {
     ]);
     return path.startsWith("/v1/") ? personReq(method, path.slice(3)) : deviceReq(work, method, path.slice(5));
   }
+  if (path === "/d/v1/boards/general-work/pm-log") {
+    // The usual report: one step and the new state.
+    const at = new Date(NOW - 60_000).toISOString();
+    return deviceReq(work, method, path.slice(5), {
+      steps: [{ step: "started", event: `failed:${crypto.randomUUID()}`, kind: "failed", line: "Job x failed.", job_id: "x", run_key: "run-1", at }],
+      state: { at, running: { event: "failed:x", kind: "failed", line: "Job x failed.", job_id: "x", since: at }, waiting: null, runs: 1, runs_day: at.slice(0, 10), limit: 20, hold: null },
+    });
+  }
+  if (path.startsWith("/v1/boards/seed-p1/pm-log") || path.startsWith("/v1/pm-log")) {
+    await seedPmLog();
+    const newest = await env.DB.prepare("SELECT MAX(seq) AS seq FROM pm_log").first<number>("seq");
+    return personReq(method, path.slice(3).replace("{two-back}", String(newest! - 2)));
+  }
   if (path === "/d/v1/boards/general-work/replies" || path.startsWith("/d/v1/boards/general-work/memory")) {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
     if (path.endsWith("/replies")) return deviceReq(work, method, path.slice(5), { reply_to: message.seq, text: "budget" });
@@ -444,8 +475,11 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
-  it("the website's read of a board's chat has its own budget entry", () => {
-    expect(endpoints.find((e) => e.name === "GET /v1/boards/seed-p1/chat")).toMatchObject({ runs_per_day: 300 });
+  it("v3.121: the website reads a board's chat only on open and after a change; its polling is on the PM log", () => {
+    const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
+    expect(runs["GET /v1/boards/seed-p1/chat"]).toBe(60);
+    expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/boards/general-work/pm-log", "GET /v1/boards/seed-p1/pm-log", "GET /v1/boards/seed-p1/pm-log?after={two-back}"]));
+    expect(runs["GET /v1/pm-log?lane=work"] + runs["GET /v1/pm-log?lane=work&after={two-back}"], "the lane log").toBeLessThanOrEqual(100);
   });
 
   it("v3.113: the board chat, a reply and a memory item have budget entries", () => {

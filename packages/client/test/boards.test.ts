@@ -76,3 +76,20 @@ it("v3.113 getBoardChat reads the conversation with a board's manager, its memor
   expect(seen).toEqual(["GET /v1/boards/p%201/chat"]);
   expect(got).toEqual(chat);
 });
+
+it("v3.121 the PM log calls build the path with an encoded id, the lane and the cursor", async () => {
+  const { f, seen } = fakeFetch();
+  const c = personClient({ baseUrl, fetch: f });
+  await c.getBoardPmLog("p 1");
+  await c.getBoardPmLog("p1", { before: "1767000000000-12" });
+  await c.getBoardPmLog("p1", { after: "12" });
+  await c.getLanePmLog({ lane: "hub" });
+  await c.getLanePmLog({ lane: "hub", after: "12" });
+  expect(seen.map(([call]) => call)).toEqual([
+    "GET /v1/boards/p%201/pm-log",
+    "GET /v1/boards/p1/pm-log?before=1767000000000-12",
+    "GET /v1/boards/p1/pm-log?after=12",
+    "GET /v1/pm-log?lane=hub",
+    "GET /v1/pm-log?lane=hub&after=12",
+  ]);
+});
