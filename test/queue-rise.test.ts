@@ -61,6 +61,7 @@ describe("the hourly pass raises waiting jobs", () => {
     await seed("approved", { priority: 2 });
     expect(await raiseWaiting(db, T0 + 25 * HOUR)).toBe(true);
     expect(await raiseWaiting(db, T0 + 25 * HOUR)).toBe(false);
+    expect(await raiseWaiting(db, T0 + 72 * HOUR), "a P2 at level 1 has no level left").toBe(false);
   });
 
   it("never lowers a rise", async () => {
