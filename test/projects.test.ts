@@ -719,7 +719,7 @@ describe("GET /projects/:id reads in one round trip", () => {
     const batches = batch.mock.calls.map((c) => c[0].length);
     batch.mockRestore();
     spyPrepare.mockRestore();
-    expect(batches).toEqual([5]);
+    expect(batches).toEqual([4]);
     expect(all).not.toHaveBeenCalled();
     expect(got.sections.map((s) => [s.key, s.state])).toEqual([["a", "done"], ["b", "ready"]]);
     expect(got.jobs.map((j) => [j.id, j.project_role, (j as unknown as { section_key: string | null }).section_key]).sort()).toEqual(
@@ -728,8 +728,8 @@ describe("GET /projects/:id reads in one round trip", () => {
     for (const j of got.jobs) expect(j).toMatchObject({ flags: expect.any(Array) });
     expect(got.changes.filter((c) => c.kind === "note").map((c) => c.text)).toEqual(["first", "second"]);
     expect((got as unknown as { estimate: unknown }).estimate).toBeNull();
-    expect(got.usage).toEqual({ runs: 1, cost_usd: 1.5, input_tokens: 10, output_tokens: 20 });
-    expect(got.usage_manual).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
+    expect(got.usage).toEqual({ runs: 1, runs_without_cost: 0, cost_usd: 1.5, input_tokens: 10, output_tokens: 20 });
+    expect(got.usage_manual).toEqual({ runs: 0, runs_without_cost: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
   });
 });
 
