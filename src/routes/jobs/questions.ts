@@ -6,12 +6,29 @@ import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
 import { nextAsk } from "../branch-repairs";
 import { wrongLane } from "../tasks";
-import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbidden, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
+import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbidden, isDevice, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
 
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
 
 const OWNER_ONLY_PREFIXES = ["ART DIRECTION (", "HELPMEE (art direction"];
+
+/** v3.117: how a Job-planner's two questions to the project manager start (opsctl/agents.py has the same two). */
+const MANAGER_PREFIXES = ["Does not fit:", "More jobs:"];
+
+interface Asked {
+  job_id: string; text: string; audience: string; answered: number; lane: string; flow: string; state: string; drive: string;
+  project_id: string | null; project_role: string | null;
+}
+
+/** v3.117: on a PLAN job of a managed project a lane device may answer these two for its project manager. */
+async function forManager(c: Ctx, q: Asked): Promise<boolean> {
+  if (!isDevice(c) || q.drive !== "plan" || q.audience !== "owner" || q.state !== "needs_answers") return false;
+  if (q.project_role !== "section" && q.project_role !== "change") return false;
+  if (!MANAGER_PREFIXES.some((p) => q.text.startsWith(p))) return false;
+  const project = await c.env.DB.prepare("SELECT mode FROM projects WHERE id = ?").bind(q.project_id).first<{ mode: string | null }>();
+  return project?.mode === "managed";
+}
 
 export async function ask(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -81,8 +98,8 @@ export async function answer(c: Ctx): Promise<Response> {
   onlyKeys(b, ["answer"]);
   const text = reqStr(b.answer, "answer", 10_000);
   const db = c.env.DB;
-  const q = await db.prepare("SELECT q.job_id, q.text, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
-    .bind(qid).first<{ job_id: string; text: string; audience: string; answered: number; lane: string; flow: string; state: string; drive: string }>();
+  const q = await db.prepare("SELECT q.job_id, q.text, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive, j.project_id, j.project_role FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<Asked>();
   if (!q) throw notFound("no such question");
   // v3.5: a device (Steven) answers only steven questions of its own lane. For a v1 job the route stays person-only (404).
   // MCP answer_question runs as a person route under its lane (src/mcp.ts checks the lane); it has no device id.
@@ -105,8 +122,10 @@ export async function answer(c: Ctx): Promise<Response> {
   }
   // v3.16: any other caller with a lane (MCP, the lane console) answers only questions of its own lane.
   if (c.caller.lane && q.lane !== c.caller.lane) throw wrongLane();
-  // v3.25: a Builder's steven question stays a device's to answer; anything else on a PLAN job is the owner's.
-  if (q.audience !== "steven" || c.caller.console) ownerOnPlan(c, q.drive, "answers for");
+  // v3.25: a Builder's steven question stays a device's to answer; anything else on a PLAN job is the owner's,
+  // except a Job-planner's two questions to the project manager (v3.117).
+  if (await forManager(c, q)) audit = `answered qualifier question ${qid} as ${c.caller.actor} (project manager, v3.117)`;
+  else if (q.audience !== "steven" || c.caller.console) ownerOnPlan(c, q.drive, "answers for");
   const qtoken = newToken();
   const jtoken = newToken();
   const v3token = newToken();
