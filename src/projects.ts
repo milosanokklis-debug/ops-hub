@@ -3,6 +3,7 @@ import { placeJob, type Purpose } from "./boards";
 import { eventFor, newToken } from "./events";
 import { APPROVES_ITSELF } from "./limits";
 import { CAN_END, queueProjectEnd } from "./loops/checks";
+import { MANAGED_JOB } from "./owner-path";
 import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
@@ -186,7 +187,8 @@ function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStateme
     return [
       db.prepare(`UPDATE jobs SET auto_retries = auto_retries + 1, wtoken = ? WHERE id = ? AND ${guard}`).bind(token, j.id),
       ...setFlag(db, j.id, "helpmee", `auto-retry gave up after ${AUTO_RETRY_MAX} retries; last error: ${last}`, { at, actor: HUB, type: "flag.set" },
-        "EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?)", [j.id, token]),
+        // v3.121: in a managed project the job is the manager's fault to settle; it raises what it cannot.
+        `EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?) AND NOT ${MANAGED_JOB}`, [j.id, token, j.id]),
     ];
   }
   if (Date.parse(j.updated_at) + 15 * 60_000 * 2 ** j.auto_retries > nowMs) return [];

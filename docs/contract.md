@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| New POST /questions/:id/raise (device); POST /queue/:id/ask of a qualifying job; `loop:projects`, `loop:opsAlerts`, POST /branch-repairs/:id/result | A question marked for the project manager waits for it without calling the owner; the manager raises it with a note. No HELPMEE for a give-up of auto-retry in a managed project, no `Job dead` push and no HELPMEE of a failed branch move on a board with a manager. No migration; client 0.68.0 | v3.121 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3400,3 +3401,36 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.121: only the project manager raises something to the owner
+
+On a board with a project manager (a managed project, or a standing board whose lane device runs one) an agent's item goes
+to the manager first, and only the manager hands it to the owner.
+
+- **The mark.** A `steven` question whose first line is `FOR THE PM (<kind>)`, optionally followed on that line by one JSON
+  object, waits for the project manager; the text after that line is the item as it was. A qualifying job may ask one too
+  (without the mark it is still 422): the job is `needs_answers`, and an open one holds it there as an open owner question
+  does. It sets no `helpmee`, queues no push and is not in `needs_owner` of GET /boards.
+- **Raise.** `POST /d/v1/questions/:id/raise` with `{note}` (at most 4,000 characters), from a device of the job's lane. The
+  same row becomes an `owner` question: its text without the mark, then the note as `PM: <note>`. A text that a device
+  compares word for word (kinds `direction`, `new-repo`, `sign-in`, `confirm`, or an art-direction text) stays exact. In the
+  same batch the question flag clears when it was the last one, `helpmee` is set (not while the job is planned) with the
+  note first, and the job's log says who raised what. 409 when it is not an open marked question, or when another `helpmee`
+  is active: raise it again when that one is cleared.
+- **Owner-only stays owner-only.** A device cannot answer a marked question of those kinds (403); it can only raise it.
+  After that the rules of owner questions hold (v3.5, v3.11, v3.13, v3.17). Approvals, the art-direction rule, branch
+  repair and deletion approvals, and who clears a HELPMEE are unchanged.
+- **What the hub itself sends.** For a managed project: no `helpmee` when auto-retry gives up (`auto_retries` still goes past
+  the cap, which the listener sees as a new fault). On a board with a manager: no `Job dead` push, and a branch move that
+  failed sets a `devops` flag instead of `helpmee`; the owner can still approve the move again.
+- **Which standing board has a manager.** The hub holds no setting for it. A lane device says so in its heartbeat:
+  `units` has `"standing-board-pm": "active"`. Without a live device that says it, the hub keeps the old path and pushes.
+- **Unchanged.** Classic projects, workspaces, plan jobs, v1 jobs, and any caller that never sends the mark. An older opsctl
+  sends neither the mark nor the unit. An older hub answers the raise route with 404 and a qualifying job's marked question
+  with 422; opsctl then asks the owner as before.
+- **Where it is enforced, and what that leaves open.** The hub cannot tell the manager from another agent on the same device
+  (v3.113). So the rule is enforced in opsctl's commands and its listener, plus the points above. An agent that calls the hub API
+  itself with the device's key can still ask with audience `owner`, set `helpmee` or raise a marked question.
+- **D1 reads.** The raise route reads the question and its job by primary key; a few calls a day. `Job dead` reads the lane's
+  devices and their latest heartbeats per dead standing job of the last 24 hours, every 5 minutes. No migration.
+- **Client 0.68.0:** `raiseQuestion`.

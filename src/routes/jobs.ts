@@ -7,7 +7,7 @@ import { list } from "./jobs/list";
 import { addProof, listProofs } from "./jobs/proofs";
 import { allowMerge, approve, cancel, closeUnmet, reject, reopen, retry, setAfterMerge, setDrive, submit } from "./jobs/lifecycle";
 import { claim, complete, progress, qualify, raiseMode, renew, report } from "./jobs/queue";
-import { ask, answer } from "./jobs/questions";
+import { ask, answer, raise } from "./jobs/questions";
 import { reschedule } from "./jobs/schedule";
 
 export const jobRoutes: Route[] = [
@@ -41,4 +41,5 @@ export const jobRoutes: Route[] = [
   { method: "POST", pattern: /^\/queue\/([^/]+)\/progress$/, bases: ["device"], handler: progress },
   { method: "POST", pattern: /^\/queue\/([^/]+)\/mode$/, bases: ["device"], handler: raiseMode },
   { method: "POST", pattern: /^\/questions\/([^/]+)\/answer$/, bases: ["device", "person"], handler: answer },
+  { method: "POST", pattern: /^\/questions\/([^/]+)\/raise$/, bases: ["device"], handler: raise },
 ];

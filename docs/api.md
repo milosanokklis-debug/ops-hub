@@ -59,7 +59,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - proposals: `GET POST /proposals`, `POST[p] /proposals/:id/decide`
 - prs: `GET /prs`
 - push: `POST /push/register`, `POST /push/unregister`
-- questions: `POST /questions/:id/answer`
+- questions: `POST /questions/:id/answer`, `POST[d] /questions/:id/raise`
 - queue: `POST[d] /queue/:id/ask`, `POST[d] /queue/:id/chat`, `POST[d] /queue/:id/chat/read`, `POST[d] /queue/:id/complete`, `POST[d] /queue/:id/mode`, `POST[d] /queue/:id/progress`, `POST /queue/:id/project`, `POST[d] /queue/:id/qualify`, `POST[d] /queue/:id/renew`, `POST[d] /queue/:id/report`, `POST[d] /queue/claim`
 - quick: `GET /quick/due`, `GET /quick/next`, `GET /quick/today`
 - runs: `GET POST[d] /runs`, `GET /runs/summary`

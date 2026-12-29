@@ -266,3 +266,10 @@ before.
 
 `ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
 (question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.
+
+## The project manager raises a question (hub job aa34a934, v3.121)
+
+`POST /d/v1/questions/{id}/raise` runs a few times a day, never polled: the question and its job by primary key, the job's
+active flag through its index and the read-back, as an answer does (about 100 rows). No budget entry: at 20 runs a day that
+is 2,000 rows. `loop:opsAlerts` reads more only while a job died in the last 24 hours: its project by primary key, or for a
+standing job the lane's devices and their latest heartbeats (about 10 rows).

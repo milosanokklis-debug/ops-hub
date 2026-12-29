@@ -4,14 +4,13 @@ import { HttpError, json, notFound } from "../../http";
 import { jsonBody, type Ctx } from "../../router";
 import { oneOf, onlyKeys, reqStr } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
+import { FOR_PM, marked, OWNER_ONLY_PREFIXES } from "../../owner-path";
 import { nextAsk } from "../branch-repairs";
 import { wrongLane } from "../tasks";
 import { activity, auditRow, badState, clearFlag, conciergeLog, deviceId, forbidden, isDevice, JOB_DATA, LEASE_MS, leaseOp, meta, noUnreadChat, oneJob, ownerOnPlan, PLAN_UNREAD, setFlag } from "./shared";
 
 /** v3.23: states in which a lane device that does not hold the job may still ask (not the Qualifier's). */
 const QUALIFIER_STATES = ["draft", "qualifying", "needs_answers"];
-
-const OWNER_ONLY_PREFIXES = ["ART DIRECTION (", "HELPMEE (art direction"];
 
 /** v3.117: how a Job-planner's two questions to the project manager start (opsctl/agents.py has the same two). */
 const MANAGER_PREFIXES = ["Does not fit:", "More jobs:"];
@@ -75,9 +74,10 @@ export async function ask(c: Ctx): Promise<Response> {
       return { set: "state = 'questions', lease_expires_at = ?", binds: [fresh], extra: insert("owner") };
     }
     if (cur.state === "qualifying") {
-      if (audience === "steven") throw new HttpError(422, "bad_body", "a qualifying job asks the owner only");
+      // v3.121: on a board with a project manager its questions go to the manager, marked, and wait like the owner's.
+      if (audience === "steven" && !marked(text)) throw new HttpError(422, "bad_body", "a qualifying job asks the owner only");
       // v3.5: the Qualifier's run ends here; the last answer puts the job back in the queue.
-      return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], guard: `NOT ${PLAN_UNREAD}`, extra: insert("owner") };
+      return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], guard: `NOT ${PLAN_UNREAD}`, extra: insert(audience ?? "owner") };
     }
     if (cur.state === "building" || cur.state === "review") {
       // v3.5: a steven question raises the question flag; an owner question here is a HELPMEE.
@@ -118,6 +118,9 @@ export async function answer(c: Ctx): Promise<Response> {
       if (perm?.on) audit = `answered owner question ${qid} as ${c.caller.actor} (setting ${perm.key})`;
       else if (q.state === "needs_answers" || q.answered) audit = `answered qualifier question ${qid} as ${c.caller.actor} (BigBossSteven, v3.17)`;
       else throw forbidden("only a person answers this owner question (a HELPMEE)");
+    } else {
+      const m = marked(q.text);
+      if (m?.exact && !q.answered) throw forbidden("only the owner answers this: the project manager raises it (POST /questions/:id/raise)");
     }
   }
   // v3.16: any other caller with a lane (MCP, the lane console) answers only questions of its own lane.
@@ -146,7 +149,7 @@ export async function answer(c: Ctx): Promise<Response> {
     db.prepare(
       `UPDATE jobs SET state = 'qualifying', claimed_by = NULL, lease_expires_at = NULL, updated_at = ?, wtoken = ?
        WHERE id = ? AND flow = 'v3' AND state = 'needs_answers' AND ${answered}
-         AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'owner')`,
+         AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND (audience = 'owner' OR ${FOR_PM}))`,
     ).bind(at, v3token, q.job_id, qid, qtoken, q.job_id),
     eventFor(db, "jobs", v3token, meta(c, "job.qualifying"), JOB_DATA),
     // v3.5: the last open steven question clears the question flag; the last owner question of a build clears helpmee.
@@ -165,5 +168,42 @@ export async function answer(c: Ctx): Promise<Response> {
     ...conciergeLog(db, c, "questions", qtoken),
   ]);
   if (upd.results.length === 0) throw new HttpError(422, "bad_body", "the question is already answered");
+  return json(await oneJob(db, q.job_id));
+}
+
+/**
+ * v3.121: the project manager hands a question marked for it to the owner, with its note. The same row becomes an owner
+ * question, so the asking agent gets the owner's own answer; from then on the rules of owner questions hold.
+ */
+export async function raise(c: Ctx): Promise<Response> {
+  const [qid] = c.params;
+  const b = jsonBody(c);
+  onlyKeys(b, ["note"]);
+  const note = reqStr(b.note, "note", 4000);
+  const db = c.env.DB;
+  const q = await db.prepare("SELECT q.job_id, q.text, q.audience, q.answer IS NOT NULL AS answered, j.lane, j.flow, j.state, j.drive, j.project_id, j.project_role FROM questions q JOIN jobs j ON j.id = q.job_id WHERE q.id = ?")
+    .bind(qid).first<Asked>();
+  if (!q || q.flow !== "v3") throw notFound("no such question");
+  if (q.lane !== c.caller.lane) throw wrongLane();
+  const m = marked(q.text);
+  if (q.audience !== "steven" || q.answered || !m) throw badState("not an open question for the project manager");
+  // A system notice keeps its own first words: the device and the site know a limit by them.
+  const said = note.startsWith("PM limit:") ? note : `PM: ${note}`;
+  const token = newToken();
+  const mine = "EXISTS (SELECT 1 FROM questions WHERE id = ? AND wtoken = ?)";
+  const planning = `state IN ('${QUALIFIER_STATES.join("', '")}')`;
+  const [upd] = await db.batch([
+    db.prepare(
+      `UPDATE questions SET audience = 'owner', text = ?, wtoken = ? WHERE id = ? AND answer IS NULL AND audience = 'steven'
+         AND (EXISTS (SELECT 1 FROM jobs WHERE id = ? AND ${planning}) OR NOT EXISTS (SELECT 1 FROM job_flags WHERE job_id = ? AND kind = 'helpmee' AND cleared_at IS NULL)) RETURNING id`,
+    ).bind(m.exact ? m.text : `${m.text}\n\n${said}`, token, qid, q.job_id, q.job_id),
+    eventFor(db, "questions", token, meta(c, "question.raised"), "json_object('job_id', job_id)"),
+    ...clearFlag(db, q.job_id, "question", meta(c, "flag.cleared"),
+      `${mine} AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [qid, token, q.job_id]),
+    ...setFlag(db, q.job_id, "helpmee", `${said}\n\n${m.text}`, meta(c, "flag.set"),
+      `${mine} AND NOT EXISTS (SELECT 1 FROM jobs WHERE id = ? AND ${planning})`, [qid, token, q.job_id]),
+    auditRow(db, c, `raised to the owner: ${said}`, "questions", token),
+  ]);
+  if (!upd.results.length) throw badState("another HELPMEE of this job waits for the owner, or the question was just answered");
   return json(await oneJob(db, q.job_id));
 }

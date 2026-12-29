@@ -9,6 +9,7 @@ import { isOwner } from "../auth";
 import { scrub } from "../connections";
 import type { EventMeta } from "../events";
 import { HttpError, json, notFound } from "../http";
+import { hasPm } from "../owner-path";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, int, isoTime, oneOf, onlyKeys, repoName, reqStr } from "../validate";
@@ -66,9 +67,11 @@ export async function claimedRepair(db: D1Database, commandId: string) {
  * request's helpmee, for the batch that clears the one with reason `over` (null: another kind of ask); they do nothing while a helpmee is active.
  */
 export async function nextAsk(db: D1Database, jobId: string, m: EventMeta, over: string | null): Promise<D1PreparedStatement[]> {
-  const { results } = await db.prepare(`SELECT id, repo, why, ref FROM branch_repairs WHERE job_id = ?1 AND ${WAITS} AND EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND state != 'done') ORDER BY created_at, id`)
-    .bind(jobId).all<{ id: string; repo: string; why: string; ref: string | null }>();
-  const next = results.find((r) => reasonOf(r) !== over);
+  const { results } = await db.prepare(`SELECT id, repo, why, ref, state FROM branch_repairs WHERE job_id = ?1 AND ${WAITS} AND EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND state != 'done') ORDER BY created_at, id`)
+    .bind(jobId).all<{ id: string; repo: string; why: string; ref: string | null; state: string }>();
+  // v3.121: a move that failed on a board with a project manager waits for the manager (settled), not for the owner.
+  const failedToo = !results.some((r) => r.state === "failed") || !(await hasPm(db, jobId, Date.parse(m.at)));
+  const next = results.find((r) => reasonOf(r) !== over && (failedToo || r.state === "open"));
   return next ? setFlag(db, jobId, "helpmee", reasonOf(next), m, `EXISTS (SELECT 1 FROM branch_repairs WHERE id = ? AND ${WAITS})`, [next.id]) : [];
 }
 
@@ -187,7 +190,8 @@ const followUp = (r: Row, backup: Backup | null) =>
 
 /**
  * The statements that follow a request's move to `state` (written in the same batch with updated_at `at`). A failed
- * branch repair can be tried again: its helpmee is set again when it is gone. Else the helpmee clears, the job's log
+ * branch repair can be tried again: its helpmee is set again when it is gone (v3.121: on a board with a project manager
+ * it is the manager's devops flag instead). Else the helpmee clears, the job's log
  * says what happened (with a devops flag when nothing came of it), and the next request's helpmee is set.
  */
 async function settled(c: Ctx, r: Row, state: "done" | "failed" | "outdated" | "declined", note: string, at: string, backup: Backup | null = null): Promise<D1PreparedStatement[]> {
@@ -195,7 +199,13 @@ async function settled(c: Ctx, r: Row, state: "done" | "failed" | "outdated" | "
   const m: EventMeta = { at, actor: c.caller.actor, type: "flag.set" };
   const now = "EXISTS (SELECT 1 FROM branch_repairs WHERE id = ? AND state = ? AND updated_at = ?)";
   const nb = [r.id, state, at];
-  if (state === "failed" && r.kind === "move") return setFlag(db, r.job_id, "helpmee", reasonOf(r), m, now, nb);
+  if (state === "failed" && r.kind === "move") {
+    if (!(await hasPm(db, r.job_id, c.now))) return setFlag(db, r.job_id, "helpmee", reasonOf(r), m, now, nb);
+    return [
+      ...clearFlag(db, r.job_id, "helpmee", m, `reason = ? AND ${now}`, [reasonOf(r), ...nb]),
+      ...setFlag(db, r.job_id, "devops", `${reasonOf({ ...r, why: state })}: ${note}. The owner can approve it again on the job page`, m, now, nb),
+    ];
+  }
   const text = `${reasonOf({ ...r, why: state })}: ${note}`;
   const follow = state === "done" ? followUp(r, backup) : "";
   return [

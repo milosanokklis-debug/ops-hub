@@ -11,7 +11,7 @@ const TIP = "a".repeat(40);
 const TARGET = "b".repeat(40);
 type Kind = "managed" | "standing" | "classic";
 interface Q { id: string; text: string; audience: string; answer: string | null }
-interface Job { id: string; state: string; board_id: string; questions: Q[]; flags: { kind: string; reason: string }[] }
+interface Job { id: string; state: string; board_id: string; questions: Q[]; flags: { kind: string; reason: string; cleared_at: string | null }[] }
 
 let dev: TestDevice;
 beforeEach(async () => {
@@ -41,8 +41,8 @@ const needs = async (id: string) => {
   const boards = (await (await personCall("GET", "/boards")).json()) as { id: string; needs_owner: { items: { job_id: string }[] } }[];
   return boards.find((b) => b.id === job.board_id)!.needs_owner.items.filter((n) => n.job_id === id).length;
 };
-const flag = (j: Job, kind: string) => j.flags.find((f) => f.kind === kind)?.reason;
-const ask = async (id: string, text: string, audience = "steven") => deviceCall(dev, "POST", `/jobs/${id}/questions`, { text, audience });
+const flag = (j: Job, kind: string) => j.flags.find((f) => f.kind === kind && !f.cleared_at)?.reason;
+const ask = async (id: string, text: string, audience = "steven") => deviceCall(dev, "POST", `/queue/${id}/ask`, { text, audience });
 const answer = async (q: string, text = "do this") => (await deviceCall(dev, "POST", `/questions/${q}/answer`, { answer: text })).status;
 const raise = (q: string, note: string) => deviceCall(dev, "POST", `/questions/${q}/raise`, { note });
 
@@ -145,9 +145,10 @@ async function failedMove(id: string) {
 }
 
 const gaveUp = async (mode: string) => {
-  const p = await newProject({ drive: "auto", mode, goal: "G" });
+  const p = await newProject({ mode, goal: "G" });
   await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] });
   expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+  expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
   const now = Date.now();
   await projectsLoop(env.DB, now);
   const { id } = (await env.DB.prepare("SELECT id FROM jobs WHERE project_id = ? AND project_role = 'section'").bind(p.id).first<{ id: string }>())!;
@@ -184,7 +185,7 @@ describe("a board without a project manager keeps its path", () => {
     const id = await newJob("standing", "dead");
     await env.DB.prepare("UPDATE jobs SET updated_at = ? WHERE id = ?").bind(new Date().toISOString(), id).run();
     await deviceCall(dev, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 5, units: { "standing-board-pm": "active" } });
-    await env.DB.prepare("UPDATE heartbeats SET at = ? WHERE device_id = ?").bind(new Date(Date.now() - 3_600_000).toISOString(), dev.id).run();
+    await env.DB.prepare("UPDATE heartbeats SET at = ?").bind(new Date(Date.now() - 3_600_000).toISOString()).run();
     await opsAlerts(env, Date.now());
     expect(await deadPush(id)).not.toBeNull();
   });
