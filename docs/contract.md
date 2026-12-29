@@ -3410,7 +3410,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   numbers as `sections` on GET /projects.
 - **Why.** The website's Overview polls this list and shows when each project should finish, without a read of GET /projects.
 - **Unchanged.** Which boards are listed, `done` and `total`, and GET /boards/:id.
-- **D1 reads.** No new query: the sections query returns its rows instead of two sums (measured 418, bound 520). The
-  website's GET /jobs/history?limit=100, 12 a day, has its own budget entry (measured 1,211, bound 1,575).
+- **D1 reads.** No new query: the sections query returns its rows instead of two sums (measured 472 before and after, bound 520). The
+  website's GET /jobs/history?limit=100, 12 a day, has its own budget entry (measured 730 to 1,211, bound 1,575).
 - **Client 0.68.0:** `BoardOverview.drive`, `updated_at`, `verify_requested_at` and the states in `progress.sections`, all
   optional: an older hub sends none.

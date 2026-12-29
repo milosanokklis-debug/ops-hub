@@ -7,7 +7,7 @@ import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
-export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
+const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
 export type ProjectRole = "plan" | "section" | "change";
 /** Event data for a project change. */
 export const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_version', doc_version)";
