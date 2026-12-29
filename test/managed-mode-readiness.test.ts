@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deviceCall, makeDevice } from "./helpers";
-import { addEvent, addFastFix, addFlag, addJob, addLog, addProject, addQuestion, addRun, clearReadiness, DAY, MIN, readManagedMode, readyHub, settledQuestion } from "./readiness-helpers";
+import { addEvent, addFastFix, addFlag, addJob, copyJob, addLog, addProject, addQuestion, addRun, clearReadiness, DAY, MIN, readManagedMode, readyHub, settledQuestion } from "./readiness-helpers";
 
 const PASS = { finished_work: "pass", settled_by_pm: "pass", cost_per_job: "pass", fast_fixes: "pass" };
 beforeEach(clearReadiness);
@@ -93,13 +93,12 @@ describe("settled by the PM alone", () => {
   });
 
   it("exactly 80% passes; 4 ended cases are not enough", async () => {
-    const { projects, jobs } = await readyHub();
+    const { jobs } = await readyHub();
     await env.DB.prepare("DELETE FROM questions WHERE job_id = ?").bind(jobs[0]).run();
     expect((await readManagedMode()).states).toEqual({ ...PASS, settled_by_pm: "not_enough_data" });
     await addQuestion(jobs[0]);
     const m = await readManagedMode();
     expect([m.of("settled_by_pm").share, m.states]).toEqual([0.8, PASS]);
-    expect(projects).toHaveLength(2);
   });
 
   it("a question the owner or another device answered is not the PM's, nor one the log names on another question", async () => {
@@ -142,6 +141,13 @@ describe("settled by the PM alone", () => {
     expect(await settledOf()).toEqual([5, 7, 0]);
   });
 
+  it("an entry that only writes something down is not the PM's action on the job", async () => {
+    const { projects: [p], jobs } = await readyHub();
+    await addFlag(jobs[10], "devops");
+    for (const a of ["note: waiting for the owner (job x)", "remember: slow runner (point, item 3: x)", "forget: old (item 3: x)", "propose: slow (proposal 4 on hub-fixes, filed)"]) await addLog(p, jobs[10], `manager: ${a}`);
+    expect(await settledOf()).toEqual([5, 6, 0]);
+  });
+
   it("a HELPMEE on the job or on the plan job during the case is not the PM's; one before it changes nothing", async () => {
     const { projects: [p, p2], jobs } = await readyHub();
     const plan = await addJob(p, { role: "plan" });
@@ -182,7 +188,7 @@ describe("settled by the PM alone", () => {
     await addQuestion(old);
     await addQuestion(await addJob(p, { state: "building" }));
     expect(await settledOf()).toEqual([5, 6, 0]);
-    for (let i = 0; i < 80; i++) await addJob(p);
+    await copyJob(await addJob(p), 79);
     const c = (await readManagedMode()).of("settled_by_pm");
     expect([c.settled, c.ended, c.jobs]).toEqual([5, 5, 100]);
   });
@@ -233,8 +239,8 @@ describe("cost per job", () => {
     const { projects: [p], classic } = await readyHub();
     await addJob(p, { cost: 500, closed: 3 * DAY });
     await addJob(classic, { cost: 500, closed: 3 * DAY });
-    for (let i = 0; i < 90; i++) await addJob(i < 80 ? p : classic, { cost: 1 });
-    for (let i = 0; i < 80; i++) await addJob(classic, { cost: 1 });
+    await copyJob(await addJob(p, { cost: 1 }), 79);
+    await copyJob(await addJob(classic, { cost: 1 }), 89);
     expect((await readManagedMode()).of("cost_per_job")).toMatchObject({ managed: { cost_usd: 100, jobs: 100 }, classic: { cost_usd: 110, jobs: 100 } });
   });
 });

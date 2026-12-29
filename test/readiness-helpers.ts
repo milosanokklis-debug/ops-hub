@@ -45,6 +45,17 @@ export async function addRun(job: string, cost: number | null): Promise<void> {
   await run("INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, updated_at, cost_usd) VALUES ('seed', 'work', ?1, 'builder', ?2, ?3, ?3, ?4)", next("run"), job, ago(2 * DAY), cost);
 }
 
+/** `n` more jobs like `job`, each with its run, in two statements: row by row, a hundred take seconds on a busy machine. */
+export async function copyJob(job: string, n: number): Promise<void> {
+  const numbers = JSON.stringify(Array.from({ length: n }, (_, i) => i));
+  await env.DB.batch([
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, project_id, project_role, standing_board)
+     SELECT j.id || '-' || value, lane, repo, path, title, prompt, j.id || '-' || value, state, created_at, updated_at, closed_at, flow, project_id, project_role, standing_board FROM jobs j, (SELECT value FROM json_each(?2)) WHERE j.id = ?1`,
+    `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, updated_at, cost_usd)
+     SELECT device_id, lane, run_key || '-' || value, role, job_id || '-' || value, started_at, updated_at, cost_usd FROM agent_runs, (SELECT value FROM json_each(?2)) WHERE job_id = ?1`,
+  ].map((sql) => env.DB.prepare(sql).bind(job, numbers)));
+}
+
 /** `at` and `ended` are ms ago. */
 export async function addQuestion(job: string, o: { at?: number; ended?: number | null } = {}): Promise<string> {
   const id = next("q");
