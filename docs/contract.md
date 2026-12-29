@@ -119,6 +119,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
 | New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
+| New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
@@ -3354,6 +3355,42 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   an assumption). The whole answer reads at most 130 rows (measured 103), 26,000 a day; almost all of it is the answer
   write, which had no entry before. The bound is in `budget/d1-budget.json`; its `ci_headroom` goes from 0.71 to 0.72 for
   it (projection about 3.57M of the 5M D1 limit).
+
+## Contract v3.118: readiness of AI-managed mode and the default mode
+
+- **Read.** GET /managed-mode, for a person: `{default_mode, ready, done_jobs, targets, conditions}`. `conditions` holds the
+  four below in this order, each with a `key`, a `state` (`pass`, `fail` or `not_enough_data`) and its numbers. `ready` is
+  true only when all four pass. Everything is counted at read time from what the hub already stores.
+- **Counting rules.** Plan jobs never count as finished jobs. "Done jobs" are those of all managed projects.
+  - `finished_work`: finished coding projects in managed mode with at least one done job, and the done jobs. Finished means
+    `done`, or `archived` after its end was verified. Pass: 2 projects and 20 jobs. Below either: not enough data.
+  - `settled_by_pm`: the ended cases on the newest 100 closed jobs of managed projects that the PM settled alone. A case is
+    a question, a `devops` or `stalled` flag, or a failed run. It ends when it is answered or cleared, or at the job's next
+    retry or finish. The PM settled a question when its log has the answer to it, and an error when its log has an action on
+    that job from the start of the case to 10 minutes after its end. A case is not settled alone when the PM asked the owner
+    for help on that job or on the project's plan job meanwhile, or when it is unclear who settled it. Open cases are shown,
+    not counted. Pass: at least 80%. Not enough data: under 20 done jobs or under 5 ended cases.
+  - `cost_per_job`: the reported cost of all runs of closed jobs, failed and plan jobs included, divided by the done jobs
+    among them. Both sides count project jobs created and closed in the last 30 days, the newest 100; the classic side only
+    in lanes that have managed jobs in the count. Jobs without a reported cost are left out and their number is shown. Pass:
+    managed costs no more than classic. Not enough data: under 20 done jobs, or under 10 done jobs with a cost on either side.
+  - `fast_fixes`: all fast fixes of managed projects. `closed` has its permanent PR merged, `merged` still waits for one,
+    `open` is not merged yet; `undone` and `dropped` left nothing in the code and are shown apart. Pass: none in `merged`.
+    One in `merged` fails at any size. Not enough data: under 20 done jobs and none in `merged`.
+- **Limits of the numbers.** The cost compares averages, not equal jobs, so larger managed jobs look dearer. Run costs are
+  deleted after 30 days, so `cost_per_job` can go back to not enough data. The PM's share is read from the text of its log
+  (`manager: <action>: ...`, written by opsctl). The actions that can settle an error are `answer`, `approve`, `cancel`,
+  `retry`, `restart`, `devops` and `clear-flag`; any other entry, such as a note or a reply to the owner, does not.
+  `devops` is the manager raising that flag itself, so such a flag counts as settled by the PM even when someone else clears it.
+- **Switch.** PUT /managed-mode with `{default_mode, confirm_not_ready?}`, only for the owner: any other person, a service
+  token of another site and a console turn get 403, and there is no route for a device. Turning `managed` on while a
+  condition is not met answers 409 `not_ready` unless `confirm_not_ready` is true; back to `classic` never asks. A change
+  writes the event `settings.default_project_mode` with `from`, `to` and `confirmed_not_ready`; the same value writes nothing.
+- **New projects only.** POST /projects without `mode` takes the default; `mode` in the body wins. A workspace and a project
+  that an agent proposes stay `classic`. No existing project changes.
+- **Storage.** One `kv` row, `default_project_mode`; without it, or with an unknown value, the default is `classic`. No migration.
+- **D1 reads per day.** GET about 10 and PUT about 5, at most 2,500 rows each; one `kv` read per project created without `mode`.
+- **Client 0.67.0:** `getManagedMode`, `setDefaultMode`; types `ManagedMode`, `ReadinessCondition`, `ReadinessCost`, `ReadinessState`.
 
 ## Contract v3.119: a board's jobs carry their schedule
 

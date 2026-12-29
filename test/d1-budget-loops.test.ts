@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode } from "./budget-seed";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
@@ -239,6 +239,10 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/v1/managed-mode") {
+    if (method === "GET") await seedManagedMode(env.DB, NOW);
+    return personReq(method, "/managed-mode", method === "PUT" ? { default_mode: "managed", confirm_not_ready: true } : undefined);
+  }
   if (path === "/v1/jobs/job-100/flags") return personReq(method, path.slice(3), { kind: "helpmee", reason: "budget" });
   if (path === "/d/v1/queue/claim") {
     await seedApprovedBacklog();
@@ -391,6 +395,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.99: the Board's project timeline has a budget entry at its opens", () => {
     expect(endpoints.find((e) => e.name.startsWith("GET /v1/jobs/closed?lane=work&group="))?.runs_per_day).toBe(60);
+  });
+
+  it("v3.118: both managed-mode routes have a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /v1/managed-mode", "PUT /v1/managed-mode"]));
   });
 
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {

@@ -93,3 +93,28 @@ export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes
     db.prepare(STAMP_LAST_SEEN),
   ]);
 }
+
+/**
+ * v3.118: over 100 closed jobs a side for GET and PUT /managed-mode, each with 4 runs as in seedBudgetDb. Each managed job has one
+ * ended case (a question, a flag or a failure with its retry) and an entry of the PM. All of it is over a day old: the one-day usage summary counts its own runs.
+ * The events' actor is a console: any other leaves an unread console message, which the routes measured after this one would read.
+ */
+export async function seedManagedMode(db: D1Database, nowMs: number): Promise<void> {
+  const jobs = 40 * PROJECTS;
+  const end = nowMs - DAY;
+  const at = ago(20 * DAY, jobs);
+  const runAt = ago(20 * DAY, 4 * jobs);
+  const managed = "FROM jobs j JOIN projects p ON p.id = j.project_id AND p.mode = 'managed' WHERE j.id LIKE 'mm-%'";
+  const third = (n: number) => `${managed} AND substr(j.id, 4) / ${PROJECTS} % 3 = ${n}`;
+  await db.batch([
+    db.prepare(`${series(jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, project_id, project_role)
+      SELECT 'mm-' || i, ${lane}, 'o/repo1', '.', 'Job', 'p', 'mm-' || i, CASE WHEN i % 10 = 0 THEN 'failed' ELSE 'done' END, ${at}, ${at}, ${at}, 'v3', 'seed-p' || (i % ${PROJECTS}), 'section' FROM s`).bind(end),
+    db.prepare(`${series(4 * jobs)} INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, ended_at, cost_usd, updated_at)
+      SELECT ${device}, ${lane}, 'mm-' || i, 'builder', 'mm-' || (1 + i % ${jobs}), ${runAt}, ${runAt}, 0.5, ${runAt} FROM s`).bind(end),
+    db.prepare(`INSERT INTO questions (id, job_id, text, answer, asked_at, answered_at) SELECT 'q-' || j.id, j.id, 'q?', 'a', j.created_at, j.closed_at ${third(0)}`),
+    db.prepare(`INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at, cleared_at) SELECT 'f-' || j.id, j.id, 'devops', 'r', 'seed', j.created_at, j.closed_at ${third(1)}`),
+    ...["job.failed", "job.claimed"].map((type) => db.prepare(`INSERT INTO events (at, actor, type, subject_id, data) SELECT j.closed_at, 'console:seed', '${type}', j.id, '{}' ${third(2)}`)),
+    db.prepare(`INSERT INTO events (at, actor, type, subject_id, data) SELECT j.closed_at, 'console:seed', 'job.done', j.id, '{}' ${managed}`),
+    db.prepare(`INSERT INTO project_changes (project_id, kind, job_id, text, actor, created_at) SELECT j.project_id, 'note', j.id, 'manager: retry: r (job x)', 'device:seed', j.closed_at ${managed}`),
+  ]);
+}

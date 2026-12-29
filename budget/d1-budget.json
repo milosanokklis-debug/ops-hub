@@ -238,8 +238,8 @@
     {
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
-      "max_rows_read": 12500,
-      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 34593 -> 13000 (measured 9982, 1.3 times): jobs_created (migration 0070) serves the order without a sort, to make room for the board reads. v3.113: bound 13000 -> 12500 (measured 9982) to make room for the board chat.",
+      "max_rows_read": 10500,
+      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 34593 -> 13000 (measured 9982, 1.3 times): jobs_created (migration 0070) serves the order without a sort, to make room for the board reads. v3.113: bound 13000 -> 12500 (measured 9982) to make room for the board chat. v3.118: bound 12500 -> 10500 (measured 9982) to make room for the managed-mode routes.",
       "allow_scan": [
         "correlated:jobs",
         "correlated:job_progress",
@@ -341,8 +341,8 @@
     {
       "name": "GET /v1/jobs?open=1",
       "runs_per_day": 60,
-      "max_rows_read": 1320,
-      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 1502 -> 1320 (measured 1015, 1.3 times) to make room for the board reads.",
+      "max_rows_read": 1260,
+      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 1502 -> 1320 (measured 1015, 1.3 times) to make room for the board reads. v3.118: bound 1320 -> 1260 (measured 1015) to make room for the managed-mode routes.",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -866,6 +866,20 @@
       "runs_per_day": 40,
       "max_rows_read": 35,
       "note": "v3.115: about 4 steps per fast fix (merged, permanent PR, closed, or an undo): the row and its project by primary key, one update and the project change it logs."
+    },
+    {
+      "name": "GET /v1/managed-mode",
+      "runs_per_day": 10,
+      "max_rows_read": 2500,
+      "note": "v3.118: the website's readiness page, kept 10 minutes across tabs and never polled (measured 2479). The managed projects' jobs, then for the newest 100 closed ones their questions, flags, failures and runs, the managers' log entries, and the runs of the newest 100 classic jobs. correlated:events: the next step of each failure, one index seek per type. correlated:agent_runs: a job's runs through agent_runs_job. scan:jobs: the at most 100 classic jobs already picked.",
+      "allow_scan": ["correlated:events", "correlated:agent_runs", "scan:jobs"]
+    },
+    {
+      "name": "PUT /v1/managed-mode",
+      "runs_per_day": 5,
+      "max_rows_read": 2500,
+      "note": "v3.118: the owner switches the default mode, a few times ever; it counts the conditions again as GET does (measured 2490), with one kv read, one kv write and one event.",
+      "allow_scan": ["correlated:events", "correlated:agent_runs", "scan:jobs"]
     },
     {
       "name": "POST /d/v1/questions/{id}/answer",

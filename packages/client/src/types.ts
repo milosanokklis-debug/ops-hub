@@ -520,6 +520,22 @@ export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "
 export type ProjectKind = "coding" | "workspace";
 /** v3.103: a managed project starts only with a goal; a classic one works as before. */
 export type ProjectMode = "classic" | "managed";
+/** v3.118: `not_enough_data` replaces a pass while a sample is too small. */
+export type ReadinessState = "pass" | "fail" | "not_enough_data";
+/** v3.118: one side of the cost comparison. `jobs` are those with a reported cost, `without_cost` those left out; `cost_per_job` is null without a done job. */
+export interface ReadinessCost { cost_usd: number; done_jobs: number; jobs: number; without_cost: number; cost_per_job: number | null }
+/** v3.118: the counting rules are in docs/contract.md. */
+export type ReadinessCondition =
+  | { key: "finished_work"; state: ReadinessState; projects: { id: string; title: string }[] }
+  | { key: "settled_by_pm"; state: ReadinessState; settled: number; ended: number; open: number; /** 0 to 1, null without an ended case */ share: number | null; /** closed jobs looked at */ jobs: number }
+  | { key: "cost_per_job"; state: ReadinessState; managed: ReadinessCost; classic: ReadinessCost }
+  | { key: "fast_fixes"; state: ReadinessState; open: number; merged: number; closed: number; undone: number; dropped: number };
+/** v3.118: GET and PUT /managed-mode. `ready` only when all four conditions pass; `done_jobs` counts the done jobs of all managed projects. */
+export interface ManagedMode {
+  default_mode: ProjectMode; ready: boolean; done_jobs: number;
+  targets: { projects: number; done_jobs: number; settled_share: number; ended_cases: number; cost_jobs: number; cost_days: number; sample_jobs: number };
+  conditions: ReadinessCondition[];
+}
 /** v3.108: the actions a managed project's manager takes; a key missing from a list has its default. */
 export type LimitKey = "money" | "delete_data" | "secrets" | "publish" | "goal" | "other_lane" | "answer" | "approve" | "priority" | "retry" | "restart" | "new_job" | "sections" | "doc" | "search_limit" | "clear_flag";
 /** v3.108: `ask` makes the action wait for the owner; `notes` are rules code cannot check. */
@@ -527,7 +543,7 @@ export interface ProjectLimitsList { rules: Partial<Record<LimitKey, "allow" | "
 /** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time, except that only the owner changes the goal of a started managed project (v3.113). `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
 export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode; limits?: Partial<ProjectLimitsList> }
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
-export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103, default classic; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
+export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103; without it the owner's default mode (v3.118), classic until the owner changes it; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane" | "mode" | "goal">;
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
