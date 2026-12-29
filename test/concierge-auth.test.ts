@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Lane } from "../src/auth";
 import { countRows, makeDevice, personCall, type TestDevice } from "./helpers";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
+import { newProject, type Project } from "./project-helpers";
 
 const LANES: Lane[] = ["personal", "work", "hub"];
 const HUB_REPO = "milosanokklis-debug/ops-hub";
@@ -151,7 +152,7 @@ describe("the concierge turn (v3.92)", () => {
     const none: [string, string, unknown?][] = [
       ["POST", `/concierge/lanes/work/jobs/${id}/allow-merge`, {}], ["POST", `/concierge/lanes/work/jobs/${id}/infra-approve`, {}],
       ["POST", `/concierge/lanes/work/jobs/${id}/drive`, { drive: "auto" }], ["POST", `/concierge/lanes/work/jobs/${id}/flags`, { kind: "devops", reason: "x" }],
-      ["PATCH", `/concierge/lanes/work/jobs/${id}/schedule`, {}], ["POST", "/concierge/lanes/work/projects", {}], ["GET", "/concierge/lanes/work/settings"],
+      ["PATCH", `/concierge/lanes/work/jobs/${id}/schedule`, {}], ["GET", "/concierge/lanes/work/settings"],
       ["POST", "/concierge/lanes/work/console/reset", {}], ["POST", "/concierge/lanes/work/console/stop", {}],
       ["GET", "/concierge/lanes/other/jobs"], ["GET", "/concierge/lanes/concierge/jobs"],
     ];
@@ -199,6 +200,61 @@ describe("the concierge turn (v3.92)", () => {
     expect(await errorOf(r)).toBe("wrong_lane");
     const create = await consoleCall(work, "POST", "/console/jobs", input("hub"), token);
     expect(await errorOf(create)).toBe("wrong_lane");
+  });
+});
+
+describe("the Concierge's projects (v3.120)", () => {
+  const project = (lane: Lane, extra: Record<string, unknown> = {}) => ({
+    lane, title: "Grades", proposal: "All grades in one place", repos: [HUB_REPO], mode: "managed", goal: "Every grade shows in the planner",
+    idempotency_key: `cc-project-${Date.now()}-${++n}`, ...extra,
+  });
+  const projects = (lane: string) => `/concierge/lanes/${lane}/projects`;
+
+  it.each(LANES)("lists the %s lane's projects only, and creates one that is managed and waits for the owner's start, logged once", async (lane) => {
+    const t = await conciergeTurn();
+    const b = project(lane);
+    const made = async () => {
+      const r = await consoleCall(hub, "POST", projects(lane), b, t.token);
+      return [r.status, ((await r.json()) as Project).id] as const;
+    };
+    const [status, id] = await made();
+    expect(status).toBe(201);
+    const stored = await env.DB.prepare("SELECT lane, mode, goal, drive, state, created_by FROM projects WHERE id = ?").bind(id).first();
+    expect(stored).toEqual({ lane, mode: "managed", goal: b.goal, drive: "plan", state: "planning", created_by: "concierge" });
+    // The same request again is the same project and logs nothing.
+    expect(await made()).toEqual([200, id]);
+    expect(await actions(id)).toEqual([{ actor: "concierge", lane, command: "project-create", job_id: null, project_id: id, turn_id: t.turn_id, owner: "owner@example.edu" }]);
+    const plan = await env.DB.prepare("SELECT id FROM jobs WHERE project_id = ?").bind(id).first<{ id: string }>();
+    expect(await actions(plan!.id)).toEqual([]);
+
+    const other = await newProject({ lane: lane === "work" ? "personal" : "work" });
+    const list = (await (await consoleCall(hub, "GET", `${projects(lane)}?state=planning`, undefined, t.token)).json()) as { id: string; lane: string; goal: string | null }[];
+    expect(list.find((p) => p.id === id)).toMatchObject({ lane, goal: b.goal });
+    expect(list.map((p) => p.id)).not.toContain(other.id);
+    expect(list.every((p) => p.lane === lane)).toBe(true);
+  });
+
+  it("refuses a project of another lane, a repo outside hub_repos, a missing goal, another mode and any owner's field, writing nothing", async () => {
+    const t = await conciergeTurn();
+    const count = async () => [await countRows("projects"), await countRows("jobs"), await countRows("events")];
+    const before = await count();
+    const refused = async (lane: string, body: unknown, status: number, error: string) => {
+      const r = await consoleCall(hub, "POST", projects(lane), body, t.token);
+      expect([r.status, await errorOf(r)], JSON.stringify(body)).toEqual([status, error]);
+    };
+    await refused("work", project("hub"), 403, "wrong_lane");
+    await refused("hub", project("hub", { repos: ["someone/else"] }), 403, "not_hub_repo");
+    for (const extra of [{ goal: undefined }, { goal: " " }, { mode: undefined }, { mode: "classic" }, { drive: "auto" }, { drive: "plan" }, { limits: {} }, { state: "active" }, { kind: "workspace" }])
+      await refused("work", project("work", extra), 422, "bad_body");
+    expect((await consoleCall(hub, "GET", `${projects("work")}?lane=hub`, undefined, t.token)).status).toBe(403);
+    expect(await count()).toEqual(before);
+  });
+
+  it("has no route that starts a project or changes its drive, limits, goal, sections or schedules", async () => {
+    const t = await conciergeTurn();
+    const { id } = await newProject({ mode: "managed", goal: "G" });
+    for (const [method, path] of [["POST", "/state"], ["POST", "/drive"], ["PATCH", ""], ["POST", "/limits"], ["POST", "/mode"], ["POST", "/goal"], ["PUT", "/sections"], ["POST", "/schedules"], ["PUT", "/doc"]])
+      expect((await consoleCall(hub, method, `${projects("work")}/${id}${path}`, { state: "active" }, t.token)).status, `${method} ${path}`).toBe(404);
   });
 });
 

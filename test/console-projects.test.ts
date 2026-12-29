@@ -23,6 +23,18 @@ describe("console projects (v3.36)", () => {
     expect(proj.jobs).toMatchObject([{ project_role: "plan", state: "qualifying" }]);
   });
 
+  it("a project a console makes managed keeps its goal and waits in PLAN drive for the owner's start", async () => {
+    const t = await consoleTurn(w);
+    const r = await consoleCall(w, "POST", "/console/projects", body({ mode: "managed", goal: " One place for all grades " }), t);
+    expect(r.status).toBe(201);
+    const { id } = (await r.json()) as Project;
+    const stored = await env.DB.prepare("SELECT mode, goal, drive, state, created_by FROM projects WHERE id = ?").bind(id).first();
+    expect(stored).toEqual({ mode: "managed", goal: "One place for all grades", drive: "plan", state: "planning", created_by: "console:work" });
+    const blank = body({ mode: "managed", goal: " " });
+    expect((await consoleCall(w, "POST", "/console/projects", blank, t)).status).toBe(422);
+    expect(await env.DB.prepare("SELECT id FROM projects WHERE idempotency_key = ?").bind(blank.idempotency_key).first()).toBeNull();
+  });
+
   it("a body for the other lane is 403 wrong_lane and writes no project", async () => {
     const t = await consoleTurn(w);
     const b = body({ lane: "personal" });
