@@ -48,6 +48,13 @@ export function sectionStates(rows: Pick<SectionRow, "key" | "depends_on" | "ski
   return out;
 }
 
+/** How many sections of one project are in each state. */
+export function sectionCounts(rows: Parameters<typeof sectionStates>[0]): { total: number } & Record<SectionState, number> {
+  const states = [...sectionStates(rows).values()];
+  const count = (k: SectionState) => states.filter((s) => s === k).length;
+  return { total: states.length, ...(Object.fromEntries(SECTION_STATES.map((k) => [k, count(k)])) as Record<SectionState, number>) };
+}
+
 /** The key of a section in `deps` that is part of a dependency cycle, or null. Every dependency is a known key. */
 export function findCycle(deps: Map<string, string[]>): string | null {
   const seen = new Map<string, "open" | "closed">();

@@ -643,6 +643,13 @@
       "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
     },
     {
+      "name": "GET /v1/jobs/history?limit=100",
+      "runs_per_day": 12,
+      "max_rows_read": 1575,
+      "note": "e9d46528: the website's ETAs of jobs without a size: one kept read of all lanes every 3 hours, 8 a day, and about 4 more after a restart of the website. The done jobs newest first up to limit 100 (measured 1211, bound 1.3 times). A failed read is not tried again sooner. allow_scan: as for GET /d/v1/jobs/history.",
+      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+    },
+    {
       "name": "POST /d/v1/runs",
       "runs_per_day": 750,
       "max_rows_read": 23,

@@ -9,7 +9,7 @@ import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { loadDefaultMode, PROJECT_MODES, type ProjectMode } from "../project-mode";
-import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionCounts, sectionStates, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
@@ -184,10 +184,8 @@ export async function listProjects(c: Ctx): Promise<Response> {
   ).bind(ids).all<{ project_id: string; total: number; done: number; open_jobs: number; sized_jobs: number; min_minutes: number; max_minutes: number }>();
   const none = { total: 0, done: 0, open_jobs: 0, sized_jobs: 0, min_minutes: 0, max_minutes: 0 };
   return json(results.map((p) => {
-    const states = [...sectionStates(sections.filter((s) => s.project_id === p.id)).values()];
-    const sectionCounts = Object.fromEntries(SECTION_STATES.map((k) => [k, states.filter((s) => s === k).length]));
     const { project_id: _p, total, done, ...remaining } = counts.find((r) => r.project_id === p.id) ?? { project_id: p.id, ...none };
-    return { ...p, estimate: parsedOrNull(p.estimate), remaining, jobs: { total, done }, sections: { total: states.length, ...sectionCounts } };
+    return { ...p, estimate: parsedOrNull(p.estimate), remaining, jobs: { total, done }, sections: sectionCounts(sections.filter((s) => s.project_id === p.id)) };
   }));
 }
 

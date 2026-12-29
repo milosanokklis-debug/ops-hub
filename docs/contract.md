@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| GET /boards | Each project board adds `drive`, `updated_at`, `verify_requested_at` and the count of its sections in each state, as on GET /projects. No new route, query or migration; client 0.68.0 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3400,3 +3401,16 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.120: the board list carries what a project's finish depends on
+
+- **Read.** Each project of GET /boards (and GET /d/v1/boards) adds `drive`, `updated_at` and `verify_requested_at`, with
+  the meaning they have on GET /projects; they are null on a standing board. `progress.sections` adds the number of
+  sections that are `active`, `failed`, `blocked`, `ready` and `skipped`, next to `done` and `total`, with the same
+  numbers as `sections` on GET /projects.
+- **Why.** The website's Overview polls this list and shows when each project should finish, without a read of GET /projects.
+- **Unchanged.** Which boards are listed, `done` and `total`, and GET /boards/:id.
+- **D1 reads.** No new query: the sections query returns its rows instead of two sums (measured 418, bound 520). The
+  website's GET /jobs/history?limit=100, 12 a day, has its own budget entry (measured 1,211, bound 1,575).
+- **Client 0.68.0:** `BoardOverview.drive`, `updated_at`, `verify_requested_at` and the states in `progress.sections`, all
+  optional: an older hub sends none.
