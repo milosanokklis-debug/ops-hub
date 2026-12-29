@@ -309,7 +309,9 @@ function closePlanJob(c: Ctx, id: string, token: string): D1PreparedStatement[] 
 
 /**
  * POST /projects/:id/state: going active needs a section, and a goal when managed, and sets AUTO; going back to
- * planning sets PLAN (v3.120). A device may only pause and resume a started project, and only the owner moves a started managed project back to planning (v3.113). v3.108: a managed project going active approves its limits draft, so with a draft only the owner does that.
+ * planning sets PLAN (v3.120). A device may only pause and resume a started project, and only the owner moves a started
+ * managed project back to planning (v3.113). v3.108: a managed project going active approves its limits draft, so with
+ * a draft only the owner does that.
  */
 async function setState(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
@@ -326,15 +328,15 @@ async function setState(c: Ctx): Promise<Response> {
   const drive = goesActive ? "auto" : state === "planning" ? "plan" : p.drive;
   const seen = goesActive ? " AND mode = ? AND limits IS ? AND limits_draft IS ?" : "";
   const ok = await write(c, p.id, `state = ?, drive = ?${approved ? ", limits = ?, limits_draft = NULL" : ""}`, [state, drive, ...(approved ? [JSON.stringify(approved)] : [])],
-    `state = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id) AND (mode = 'classic' OR goal IS NOT NULL))${seen}`,
-    [p.state, state, ...(goesActive ? [p.mode, p.limits, p.limits_draft] : [])], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` },
+    `state = ? AND drive = ? AND (? != 'active' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id) AND (mode = 'classic' OR goal IS NOT NULL))${seen}`,
+    [p.state, p.drive, state, ...(goesActive ? [p.mode, p.limits, p.limits_draft] : [])], "project.state", { kind: "scope", text: `state ${p.state} -> ${state}` },
     (token) => [
       ...(approved ? [logChange(c.env.DB, "projects", token, { kind: "scope", text: `limits version ${approved.version} set: ${draft}` }, c.caller.actor, iso(c.now))] : []),
       ...(goesActive && p.state === "planning" ? closePlanJob(c, p.id, token) : []),
     ]);
   if (!ok) {
     const now = await head(c, p.id);
-    if (!goesActive || now.state !== p.state) throw badState(`the project is no longer ${p.state}`);
+    if (!goesActive || now.state !== p.state || now.drive !== p.drive) throw badState(`the project is no longer ${p.state} as it was read; read it again`);
     if (now.limits_draft !== p.limits_draft || now.limits !== p.limits || now.mode !== p.mode) throw badState("the limits draft, the limits or the mode changed; read the project again before starting it");
     if (p.mode === "managed" && p.goal === null) throw badState("a managed project goes active only with a goal: set it with PATCH /projects/:id");
     throw badState("a project goes active only with at least one section");

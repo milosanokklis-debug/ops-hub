@@ -4,7 +4,7 @@ import { APPROVES_ITSELF } from "../../limits";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
 import { lanePermission, loadSettings } from "../../settings";
-import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, type Audited, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
+import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, type Audited, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, withoutOwner, transition } from "./shared";
 
 export const submit = (c: Ctx) => {
   onlyKeys(jsonBody(c), []);
@@ -53,9 +53,12 @@ export async function approve(c: Ctx): Promise<Response> {
   const id = c.params[0];
   const db = c.env.DB;
   const row = await db.prepare(
-    `SELECT state, drive, repo, agent, (SELECT kind FROM projects WHERE id = jobs.project_id) AS kind, handoff IS NOT NULL AS stored, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`,
-  ).bind(id).first<{ state: string; drive: string; repo: string; agent: string | null; kind: string | null; stored: number; ok: number | null }>();
+    `SELECT state, drive, repo, agent, (SELECT kind FROM projects WHERE id = jobs.project_id) AS kind,
+       EXISTS (SELECT 1 FROM projects WHERE id = jobs.project_id AND state = 'planning') AS planning, handoff IS NOT NULL AS stored, ${BUILD_SET} AS ok FROM jobs WHERE id = ?`,
+  ).bind(id).first<{ state: string; drive: string; repo: string; agent: string | null; kind: string | null; planning: number; stored: number; ok: number | null }>();
   ownerOnPlan(c, row?.drive, "approves");
+  // v3.120: its change jobs are AUTO, and wait until the project starts or the owner approves them.
+  if (row?.planning && withoutOwner(c)) throw forbidden("only the owner approves a job of a project that has not started");
   // v3.62: a person approves the latest stored handoff any time after the first qualify; devices and the console
   // keep awaiting_approval only, so they never approve a handoff the owner sent back.
   const from = !c.caller.deviceId && !c.caller.console && row?.stored ? APPROVE_STATES : ["awaiting_approval"];

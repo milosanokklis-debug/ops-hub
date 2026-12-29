@@ -447,9 +447,12 @@ export async function noUnreadChat(db: D1Database, id: string): Promise<void> {
   if (r) throw badState("an owner chat message is unread: read it with opsctl job chat first");
 }
 
+/** A lane device or a console event turn: the owner is not the one who asks. */
+export const withoutOwner = (c: Ctx): boolean => !!c.caller.deviceId || (!!c.caller.console && c.caller.turnKind !== "owner");
+
 /** v3.25: on a PLAN job a lane device or a console event turn never decides for the owner (403 forbidden). */
 export function ownerOnPlan(c: Ctx, drive: string | null | undefined, what: string): void {
-  if (drive === "plan" && (c.caller.deviceId || (c.caller.console && c.caller.turnKind !== "owner"))) throw forbidden(`only the owner ${what} a PLAN job`);
+  if (drive === "plan" && withoutOwner(c)) throw forbidden(`only the owner ${what} a PLAN job`);
 }
 
 /** How a job is built: light (no reviewers) or critical. A builder may raise it, never lower it. */
