@@ -244,10 +244,10 @@ describe("v3.27 usage cap setting and counted project usage", () => {
     await run(section, 2, 20);
     await run(change.id, 4, 100);
     const got = await getProject(p.id);
-    expect(got.usage).toEqual({ runs: 2, cost_usd: 3.5, input_tokens: 30, output_tokens: 60 });
-    expect(got.usage_manual).toEqual({ runs: 1, cost_usd: 4, input_tokens: 100, output_tokens: 200 });
+    expect(got.usage).toEqual({ runs: 2, runs_without_cost: 0, cost_usd: 3.5, input_tokens: 30, output_tokens: 60 });
+    expect(got.usage_manual).toEqual({ runs: 1, runs_without_cost: 0, cost_usd: 4, input_tokens: 100, output_tokens: 200 });
     const empty = await getProject((await newProject()).id);
-    expect(empty.usage).toEqual({ runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
+    expect(empty.usage).toEqual({ runs: 0, runs_without_cost: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 });
   });
 });
 
