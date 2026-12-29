@@ -178,7 +178,7 @@ describe("one board's log (GET /boards/:id/pm-log)", () => {
 describe("one lane's log (GET /pm-log)", () => {
   it("AC-2.6: holds only the lane's boards, each entry names its board, and pages work", async () => {
     const [mine, theirs] = [await standing("hub"), await standing("work")];
-    const [classic, project] = [await newProject({ lane: "hub" }), await newProject({ lane: "hub", mode: "managed", goal: "g" })];
+    const [classic, project] = [await newProject({ lane: "hub", repos: [] }), await newProject({ lane: "hub", repos: [], mode: "managed", goal: "g" })];
     await entry(mine, "message", 3000, "for the hub");
     await entry(theirs, "message", 3000, "for work");
     await ok(await report(project.id, { steps: [started(3001)], state: state(3001) }, hub));
