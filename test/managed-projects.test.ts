@@ -141,7 +141,7 @@ describe("project mode and goal (v3.103)", () => {
     expect(texts).toEqual(["label none -> big", "goal set: Ship it", "mode managed -> classic"]);
   });
 
-  it("a classic project without a goal starts, runs its section and finishes as before", async () => {
+  it("a classic project without a goal starts, runs its section, asks for the final check and finishes", async () => {
     const p = await newProject();
     await plan(p.id);
     expect((await start(p.id)).status).toBe(200);
@@ -151,6 +151,8 @@ describe("project mode and goal (v3.103)", () => {
     expect(running.sections[0].state).toBe("active");
     await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(running.sections[0].job!.id).run();
     await projectsLoop(env.DB, t + 60_000);
+    expect(await get(p.id)).toMatchObject({ state: "active", verify_requested_at: expect.any(String) });
+    expect((await personCall("POST", `/projects/${p.id}/finish`, { proof: "ok" })).status).toBe(200);
     expect((await get(p.id)).state).toBe("done");
   });
 
