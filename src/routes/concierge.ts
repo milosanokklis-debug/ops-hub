@@ -9,6 +9,7 @@ import { LANES, onlyKeys, reqStr } from "../validate";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import type { Lane } from "../auth";
+import { requestedReport } from "../reports";
 import { answerOnJob } from "./console-jobs";
 import { consoleView, MSG_COLS, ownerMessage, seqParam, shapeMessage, type MessageRow } from "./console-shared";
 import { conciergeTurn } from "./console-turn";
@@ -77,6 +78,12 @@ const readConsole: Handler = async (c) => {
   return json({ ...(await consoleView(c.env.DB, lane, 1, c.now)), messages: results.map(shapeMessage) });
 };
 
+/** v3.120: the lane's status report, as one part of the Concierge's report of every lane. */
+const report: Handler = async (c) => {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  return json(await requestedReport(c.env.DB, c.caller.lane!, "concierge", c.now));
+};
+
 const route = (method: string, path: string, command: string, h: Handler): Route =>
   ({ method, pattern: new RegExp(`^/concierge/lanes/(${LANES.join("|")})${path}$`), bases: ["device"], handler: as(command, h) });
 
@@ -92,4 +99,5 @@ export const conciergeRoutes: Route[] = [
   route("POST", "/jobs/([^/]+)/questions/([^/]+)/answer", "answer", answerOnJob),
   route("POST", "/console/messages", "relay", relay),
   route("GET", "/console", "read", readConsole),
+  route("GET", "/report", "report", report),
 ];

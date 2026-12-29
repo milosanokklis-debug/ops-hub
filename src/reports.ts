@@ -1,11 +1,15 @@
 /** Contract v3.120: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
-import type { Lane } from "./auth";
+import type { ConsoleKey, Lane } from "./auth";
 import { BOARD, BY_MANAGER, CLOSED, CLOSED_AT, OPEN, STATE_SINCE } from "./routes/boards";
+import { loadSettings } from "./settings";
 import { iso, when } from "./time";
+import { LANES } from "./validate";
 
 /** A lane's report stays under this many characters, and the Concierge's of every lane under ALL_LANES_MAX. */
 export const LANE_MAX = 3000;
 export const ALL_LANES_MAX = 6000;
+/** One lane's part of a report of every lane, with the blank line between two parts. */
+export const LANE_SHARE = ALL_LANES_MAX / LANES.length - 2;
 export const DAY_MS = 86_400_000;
 /** A part shows this many items, then how many more there are. */
 const SHOWN = 5;
@@ -166,4 +170,20 @@ export function writeReport(f: LaneFacts, timezone: string, max = LANE_MAX): str
     if (out.length < max) break;
   }
   return out;
+}
+
+/** What a console's last daily report left behind: the fingerprint of its facts, and when it was made. */
+export interface LastReport { hash: string; at: string }
+export const lastReportKey = (console: ConsoleKey) => `report:${console}`;
+export async function lastReport(db: D1Database, console: ConsoleKey): Promise<LastReport | null> {
+  const row = await db.prepare("SELECT value FROM kv WHERE key = ?").bind(lastReportKey(console)).first<{ value: string }>();
+  return row && (JSON.parse(row.value) as LastReport);
+}
+
+/** The report of `lane` that `console` asked for: at least the last 24 hours, and the daily report's marker stays. */
+export async function requestedReport(db: D1Database, lane: Lane, console: ConsoleKey, now: number): Promise<{ lane: Lane; text: string }> {
+  const [last, settings] = [await lastReport(db, console), await loadSettings(db)];
+  const dayAgo = now - DAY_MS;
+  const facts = await gatherFacts(db, lane, last ? Math.min(Date.parse(last.at), dayAgo) : dayAgo, now);
+  return { lane, text: writeReport(facts, settings.timezone, console === "concierge" ? LANE_SHARE : LANE_MAX) };
 }

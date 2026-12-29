@@ -3,9 +3,12 @@
  * runs the matching job route as the console (actor console:<lane>, the turn's lane, no device id). Every route
  * with a job id checks the lane first, so another lane's job is 403 wrong_lane before anything runs.
  */
-import { HttpError, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
+import { requestedReport } from "../reports";
 import type { Ctx, Route } from "../router";
+import { onlyKeys } from "../validate";
 import { setBoard, setPriority } from "./boards";
+import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
@@ -67,7 +70,15 @@ export async function answerOnJob(cc: Ctx): Promise<Response> {
   return answer({ ...cc, params: [qid] });
 }
 
+/** v3.120: the status report of the console's own lane. */
+const report: Handler = async (c) => {
+  onlyKeys(Object.fromEntries(c.url.searchParams), ["lane"]);
+  const lane = readLane(c)!;
+  return json(await requestedReport(c.env.DB, lane, lane, c.now));
+};
+
 export const consoleJobRoutes: Route[] = [
+  { method: "GET", pattern: /^\/console\/report$/, bases: ["device"], handler: laneOnly(report) },
   { method: "GET", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(list) },
   { method: "POST", pattern: /^\/console\/jobs$/, bases: ["device"], handler: anyJob(create) },
   { method: "GET", pattern: /^\/console\/jobs\/([^/]+)$/, bases: ["device"], handler: onJob(get) },

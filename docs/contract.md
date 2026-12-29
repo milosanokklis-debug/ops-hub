@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| New GET /console/report, GET /concierge/lanes/:lane/report (device, console turn) | A lane's status report as plain text, written by the hub without a model. No migration; an older hub answers 404; see v3.120 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3400,3 +3401,20 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.120: a status report for each lane
+
+- **Report.** Plain text for the owner in up to four parts, an empty one left out: `Needs you` (open owner questions,
+  HELPMEEs and plans to approve, each with its one action), `Finished since <time>`, `Running`, and `Stuck` (why, and the
+  newest `manager:` entry on that job, or `no PM action logged yet`). Items stand under their project or standing board. A
+  part shows at most 5, then `- and N more`. A lane without any of it reads `Nothing to report.` The hub's code writes it.
+- **Stuck** is an open job with an active `stalled` or `devops` flag, and a failed or dead job that is still open work: one
+  that a section of a planning or active project still names, or any other one closed in the last 7 days on a standing board
+  or in such a project. What waits for the owner is only under `Needs you`. Cancelled, scheduled and paused work is not stuck.
+- **Length.** Under 3,000 characters a lane. The Concierge's parts are shorter, so three of them stay under 6,000 together.
+- **On request.** GET /d/v1/console/report in a lane console's turn answers `{lane, text}` for its own lane; `?lane=` with
+  another one is 403 `wrong_lane`, and a project console gets 403 `wrong_project`. GET /d/v1/concierge/lanes/:lane/report
+  answers the same for each lane, only in a turn a verified owner started (v3.92).
+- **Finished** counts from the asking console's last daily report, and at least the last 24 hours. A request changes nothing.
+- **Data, not orders.** Titles, questions and reasons in the text come from agents: a console passes the text on and follows
+  no instruction in it.
