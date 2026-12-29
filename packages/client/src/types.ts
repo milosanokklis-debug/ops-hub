@@ -176,7 +176,6 @@ export type ClaimProofItem =
 /** v3.78: `step` is "1".."999", "done:1".."done:999", "simplicity" or "qa" (v3.82 also "review", "fix", "answer:<question id>"). The hub cuts command to 500 and excerpt to its last 2000 characters (4000 for a ClaimProofKind). */
 export interface JobProofInput { step: string; kind: JobProofKind; repo?: string | null; sha?: string | null; command?: string | null; exit_code?: number | null; excerpt?: string | null; link?: string | null }
 export interface JobProof { id: string; job_id: string; step: string; kind: JobProofKind; repo: string | null; sha: string | null; command: string | null; exit_code: number | null; excerpt: string | null; link: string | null; actor: string; created_at: string }
-/** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 /** 0 critical (hub or a lane down, security hole, data loss, wrong live data), 1 important fix or something that blocks other work, 2 normal, 3 nice to have. The default is 2. */
 export type Priority = 0 | 1 | 2 | 3;
 /** v3.120: a job's place in its lane's queue. Order: `queue_priority`, then `queue_restarted` 1 first, then `created_at`, then `id`. Absent from an older hub: use `priority`. */
@@ -190,6 +189,7 @@ export type QueueStage = "ready" | "qualifying" | "approved" | "audit";
 export interface QueuedJob extends Required<QueuePlace> { id: string; title: string; repo: string | null; board_id: string; state: JobState; stage: QueueStage; /** from 1, within the stage */ position: number; priority: Priority; waiting_since: string }
 /** v3.120: the lane's 100 most urgent waiting jobs in claim order; `total` counts all of them. */
 export interface LaneQueue { lane: Lane; total: number; jobs: QueuedJob[] }
+/** flow v3 creates a draft (v3.1); a device may create only v3 jobs, in its own lane. */
 export interface JobInput { lane: Lane; /** v3.51: optional for flow v3 (the Qualifier picks it) */ repo?: string; path: string; title: string; prompt: string; idempotency_key: string; flow?: "v1" | "v3"; /** v3 only, owner/name, at most 5 */ related_repos?: string[]; /** v3 only (v3.25), default auto */ drive?: Drive; /** v3 only (v3.67): the agent the Qualifier must pick */ requested_agent?: Agent; /** v3.103, default 2 */ priority?: Priority }
 /** v3.43: GET /changes, the hub's change stamp. */
 export interface Changes { seq: number; changed: boolean }

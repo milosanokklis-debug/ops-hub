@@ -264,9 +264,11 @@ async function putSections(c: Ctx): Promise<Response> {
   const p = await head(c, c.params[0]);
   await assertHubRepos(c.env.DB, p.lane, sections.flatMap((s) => [s.repo, ...s.related_repos]));
   const db = c.env.DB;
+  const byOwner = isOwner(c.caller);
   for (const s of await loadSections(db, [p.id])) {
-    if (!s.job_id && s.tries === 0) continue;
     const n = sections.find((x) => x.key === s.key);
+    if (!byOwner && s.priority_by_owner && n?.priority !== undefined && n.priority !== s.priority) throw forbidden(`the owner set the priority of section ${s.key}; no agent changes it`);
+    if (!s.job_id && s.tries === 0) continue;
     if (!n) throw badState(`section ${s.key} has started, so it stays in the plan`);
     if (n.repo !== s.repo || !sameSet(n.related_repos, s.related_repos) || !sameSet(n.depends_on, s.depends_on))
       throw badState(`section ${s.key} has started: only its title, summary and priority may change`);
@@ -276,14 +278,15 @@ async function putSections(c: Ctx): Promise<Response> {
     db.prepare(`DELETE FROM project_sections WHERE project_id = ? AND key NOT IN (SELECT value FROM json_each(?)) AND NOT ${LOCKED} AND ${PROJECT_TOKEN}`)
       .bind(p.id, JSON.stringify(sections.map((s) => s.key)), token),
     ...sections.map((s, i) => db.prepare(
-      `INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, related_repos, depends_on, priority, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}
+      `INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, related_repos, depends_on, priority, priority_by_owner, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}
        ON CONFLICT (project_id, key) DO UPDATE SET position = excluded.position, title = excluded.title, summary = excluded.summary,
          repo = CASE WHEN ${LOCKED} THEN project_sections.repo ELSE excluded.repo END,
          related_repos = CASE WHEN ${LOCKED} THEN project_sections.related_repos ELSE excluded.related_repos END,
          depends_on = CASE WHEN ${LOCKED} THEN project_sections.depends_on ELSE excluded.depends_on END,
-         priority = COALESCE(?, project_sections.priority), updated_at = excluded.updated_at`,
-    ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), s.priority ?? DEFAULT_PRIORITY, at, at, token, s.priority ?? null)),
+         priority = CASE WHEN excluded.priority_by_owner >= project_sections.priority_by_owner THEN COALESCE(?, project_sections.priority) ELSE project_sections.priority END,
+         priority_by_owner = MAX(project_sections.priority_by_owner, excluded.priority_by_owner), updated_at = excluded.updated_at`,
+    ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), s.priority ?? DEFAULT_PRIORITY, byOwner && s.priority !== undefined ? 1 : 0, at, at, token, s.priority ?? null)),
     // v3.32: the whole project's estimate lives on its latest planning job, the one GET /projects/:id reads it from.
     ...(estimate === null ? [] : [db.prepare(
       `UPDATE jobs SET estimate = ? WHERE id = (SELECT id FROM jobs WHERE project_id = ? AND project_role = 'plan' ORDER BY created_at DESC, id DESC LIMIT 1) AND ${PROJECT_TOKEN}`,
@@ -614,11 +617,11 @@ export async function patchSchedule(c: Ctx): Promise<Response> {
   if (!byOwner && s.priority_by_owner && f.priority !== s.priority) throw forbidden("the owner set this schedule's priority; no agent changes it");
   const ch: Change = { kind: "scope", text: `schedule ${s.id} changed: ${f.cadence}${f.weekday ? ` ${f.weekday}` : ""} at ${f.at_hhmm}: ${f.title}` };
   const next = await nextRun(c, f);
-  const ok = await write(c, p.id, "", [], "EXISTS (SELECT 1 FROM project_schedules WHERE id = ? AND ended_at IS NULL)", [s.id], "project.change", ch, (token) => [
+  const ok = await write(c, p.id, "", [], "EXISTS (SELECT 1 FROM project_schedules WHERE id = ? AND ended_at IS NULL AND priority = ? AND priority_by_owner = ?)", [s.id, s.priority, s.priority_by_owner], "project.change", ch, (token) => [
     c.env.DB.prepare(`UPDATE project_schedules SET cadence = ?, at_hhmm = ?, weekday = ?, title = ?, prompt = ?, priority = ?, priority_by_owner = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL AND ${PROJECT_TOKEN}`)
       .bind(f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, f.priority, byOwner && b.priority !== undefined ? 1 : s.priority_by_owner, next, iso(c.now), s.id, token),
   ]);
-  if (!ok) throw badState("the schedule is stopped");
+  if (!ok) throw badState("the schedule is stopped or its priority changed meanwhile; read it again");
   return json(await scheduleOf(c, p, s.id));
 }
 

@@ -14,7 +14,7 @@ export const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_ve
 
 export interface SectionRow {
   id: string; project_id: string; key: string; position: number; title: string; summary: string; repo: string; related_repos: string; depends_on: string;
-  job_id: string | null; tries: number; skipped_at: string | null; start_requested_at: string | null; logged_state: string | null; priority: number; created_at: string; updated_at: string;
+  job_id: string | null; tries: number; skipped_at: string | null; start_requested_at: string | null; logged_state: string | null; priority: number; priority_by_owner: number; created_at: string; updated_at: string;
   job_state: string | null; job_title: string | null; job_pr_url: string | null; job_pr_urls: string | null;
 }
 
@@ -253,7 +253,7 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
       ...jobInsert(db, {
         id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
         prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
-        drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token, priority: next.priority,
+        drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token, priority: next.priority, byOwner: next.priority_by_owner === 1,
       }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id]),
       db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, start_requested_at = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
         .bind(token, at, next.id),

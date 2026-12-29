@@ -198,7 +198,7 @@ export async function setPriority(c: Ctx): Promise<Response> {
   const id = c.params[0];
   const job = await placedJob(c, id);
   deviceMayChange(c, (await loadBoard(c.env.DB, job.board_id, job.lane)).board);
-  const byOwner = isDevice(c) ? 0 : 1;
+  const byOwner = isOwner(c.caller) ? 1 : 0;
   if (job.priority === priority) {
     if (byOwner > job.priority_by_owner) await c.env.DB.prepare("UPDATE jobs SET priority_by_owner = 1 WHERE id = ? AND priority = ?").bind(id, priority).run();
     return json(await oneJob(c.env.DB, id));
@@ -206,7 +206,7 @@ export async function setPriority(c: Ctx): Promise<Response> {
   if (!byOwner && job.priority_by_owner) throw forbidden("the owner set this job's priority; no agent changes it");
   if (["done", "failed"].includes(job.state)) throw badState("the priority of a closed job cannot change");
   const change = `priority ${job.priority} -> ${priority}`;
-  return changeJob(c, id, "priority = ?, priority_by_owner = ?, queue_rise = 0, waiting_since = ?", [priority, byOwner, iso(c.now)],
+  return changeJob(c, id, "priority = ?, priority_by_owner = ?, queue_rise = 0, queue_rise_kept = 0, waiting_since = ?", [priority, byOwner, iso(c.now)],
     `state NOT IN ('done', 'failed') AND priority = ? AND priority_by_owner = ? AND ${BOARD} = ?`, [job.priority, job.priority_by_owner, job.board_id],
     { type: "job.priority", audit: change, log: `job ${id} ${change}`, projects: [job.project_id] });
 }

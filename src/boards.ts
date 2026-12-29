@@ -13,7 +13,7 @@ export const fixPurpose = (auditor: string | undefined): Purpose => (auditor ===
 export const MANAGER_JOBS_PER_DAY = 3;
 
 /** SQL on `jobs`: the level the queue works by: the set priority, less the levels the job rose, at best 1; only a set 0 is 0. The index jobs_waiting (migration 0083) spells it the same. */
-export const QUEUE_LEVEL = "MAX(MIN(priority, 1), priority - queue_rise)";
+const QUEUE_LEVEL = "MAX(MIN(priority, 1), priority - queue_rise)";
 /** SQL on `jobs`: the order in which a lane works its waiting jobs of one stage. */
 export const QUEUE_ORDER = `${QUEUE_LEVEL}, queue_restarted DESC, created_at, id`;
 /** SQL on `jobs`: the job waits in its lane's queue. The state list is spelled like the index jobs_waiting. */

@@ -3411,7 +3411,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Level.** A job waits while it is `ready`, `approved`, or `qualifying` without a holder. Once an hour a waiting job goes
   one level up per full 24 hours of its current wait, at best to 1: a job set to 0 is the only 0, a job set to 1 stays 1.
   Time in any other state does not count. A new wait starts at the set priority; only a job whose lease ran out keeps the
-  levels it rose, and its 24 hours start again. A changed priority starts a new wait. The rise leaves `updated_at` alone.
+  levels it rose, and climbs on after another 24 hours. A changed priority starts a new wait. The rise leaves `updated_at` alone.
 - **Restarted.** Set when a job comes back to the queue: a lost lease, a failed run, a retry, a reopen, a reject, an answered
   question, or a chat message that sends a PLAN job back. Submit, release and approval do not set it. A Qualifier's first
   handoff clears it, so its restarts do not move the build forward.
@@ -3422,13 +3422,14 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   `state`, `stage` (`ready`, `qualifying`, `approved`, or `audit` for an approved audit), `position` from 1 within its
   stage, `priority`, `queue_priority`, `queue_restarted` and `waiting_since`. A claim can still pass over a job whose repo,
   branch or usage limit keeps it waiting.
-- **The owner's priority.** One that a person gives at creation or with POST /jobs/:id/priority is the owner's: a device or
-  a console turn that changes it gets 403 `forbidden`. A job made without a priority, or with an agent's, stays changeable.
+- **The owner's priority.** One that the owner gives, on the site or by a person call, at creation or with POST
+  /jobs/:id/priority is the owner's: a device, a console turn, another person or another service token that changes it gets
+  403 `forbidden`. A job made without a priority, or with an agent's, stays changeable.
 - **Creation.** A section of PUT /projects/:id/sections and a project schedule (POST, PATCH) take an optional `priority`,
-  which their jobs get. Without it: 2, or the one the section or schedule has. A schedule's priority set by a person is
-  the owner's too. POST /concierge/lanes/:lane/jobs takes `priority`.
-- **Storage.** Migration 0083: `jobs.queue_rise`, `queue_restarted`, `waiting_since`, `priority_by_owner`, and `priority` on
-  `project_sections` and `project_schedules`. The trigger `jobs_queue_enter` starts each wait. `jobs_waiting` and
+  which their jobs get. Without it: 2, or the one the section or schedule has. One that the owner
+  gives a section or a schedule is the owner's too, and so is its jobs'. POST /concierge/lanes/:lane/jobs takes `priority`.
+- **Storage.** Migration 0083: `jobs.queue_rise`, `queue_rise_kept`, `queue_restarted`, `waiting_since`, `priority_by_owner`, and
+  `priority` and `priority_by_owner` on `project_sections` and `project_schedules`. The trigger `jobs_queue_enter` starts each wait. `jobs_waiting` and
   `jobs_board_open` hold the new order. A hub Worker from before v3.120 works on the new tables and claims by `priority`.
 - **D1 reads per day.** `loop:queue` runs 24 times, at most 100 rows each: 2,400. GET /lanes/:lane/queue about 100 times, at
   most 200 rows each: 20,000. The claim and the board read stay within their bounds.
