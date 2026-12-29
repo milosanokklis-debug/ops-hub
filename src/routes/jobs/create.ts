@@ -7,13 +7,14 @@ import { LANES, oneOf, onlyKeys, relatedRepos, repoName, reqStr } from "../../va
 import { assertHubRepos } from "../../hub-repos";
 import { wrongLane } from "../tasks";
 import { scheduleBody } from "./schedule";
-import { activity, AGENTS, conciergeLog, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, withQuestions, type JobRow } from "./shared";
+import { activity, AGENTS, conciergeLog, DRIVES, JOB_COLS, JOB_DATA, meta, progressSince, TALK_AGENTS, withQuestions, type JobRow } from "./shared";
 
 export async function create(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "drive", "requested_agent", "start_at", "after", "repeat", "priority"]);
   const drive = b.drive === undefined ? "auto" : oneOf(b.drive, "drive", DRIVES);
   const requested = b.requested_agent === undefined ? null : oneOf(b.requested_agent, "requested_agent", AGENTS);
+  if (drive === "plan" && !TALK_AGENTS.some((a) => a === requested)) throw new HttpError(422, "bad_body", `drive plan is only for a job that talks to a UI agent (requested_agent ${TALK_AGENTS.join(", ")}); every other job runs in AUTO`);
   const priority = priorityBody(b.priority);
   const flow = b.flow === undefined ? "v3" : oneOf(b.flow, "flow", ["v1", "v3"] as const);
   const j = {

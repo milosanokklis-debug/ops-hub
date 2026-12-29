@@ -17,7 +17,7 @@ const HUB = "service:hub";
 const QUALIFIED = `handoff IS NOT NULL AND handoff != '' AND repo != '' AND drive = 'auto' AND ${BUILD_SET}`;
 
 interface Due { id: string; qualified: number }
-interface DueSchedule { id: string; project_id: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; next_run_at: string; lane: "personal" | "work" | "hub"; p_state: string; repos: string; drive: string }
+interface DueSchedule { id: string; project_id: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; next_run_at: string; lane: "personal" | "work" | "hub"; p_state: string; repos: string }
 interface Waiting { id: string; title: string; after_job_id: string; after_delay_min: number; t_state: string; t_at: string; t_note: string | null }
 
 export async function scheduledLoop(db: D1Database, nowMs: number): Promise<boolean> {
@@ -30,7 +30,7 @@ export async function scheduledLoop(db: D1Database, nowMs: number): Promise<bool
        WHERE h.state = 'draft' AND h.released_at IS NULL AND h.after_job_id IS NOT NULL AND h.trigger_failed_at IS NULL AND t.state IN ('done', 'failed', 'dead')`,
     ),
     db.prepare(
-      `SELECT s.id, s.project_id, s.at_hhmm, s.weekday, s.title, s.prompt, s.next_run_at, p.lane, p.state AS p_state, p.repos, p.drive
+      `SELECT s.id, s.project_id, s.at_hhmm, s.weekday, s.title, s.prompt, s.next_run_at, p.lane, p.state AS p_state, p.repos
        FROM project_schedules s JOIN projects p ON p.id = s.project_id WHERE s.ended_at IS NULL AND s.next_run_at <= ?`,
     ).bind(now),
   ]) as [D1Result<Due>, D1Result<Waiting>, D1Result<DueSchedule>];
@@ -88,7 +88,7 @@ async function scheduleRun(db: D1Database, sc: DueSchedule, nowMs: number, tz: s
   return [
     ...jobInsert(db, {
       id, lane: sc.lane, repo, related: [], title: sc.title, prompt: `${sc.prompt}\n\nProject: ${sc.project_id}\nSchedule: ${sc.id}`, key: `sched:${sc.id}:${sc.next_run_at}`,
-      drive: sc.drive, projectId: sc.project_id, role: "change", sectionKey: null, actor: HUB, at, token,
+      drive: "auto", projectId: sc.project_id, role: "change", sectionKey: null, actor: HUB, at, token,
     }, same, [sc.id, sc.next_run_at]),
     logChange(db, "jobs", token, { kind: "job", text: `job ${id} started by schedule ${sc.id}: ${sc.title}`, jobId: id }, HUB, at),
     db.prepare("UPDATE projects SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?)").bind(at, sc.project_id, token),

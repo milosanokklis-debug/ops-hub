@@ -13,7 +13,7 @@ export const submit = (c: Ctx) => {
 
 /**
  * v3.109, SQL on `jobs`: an AUTO section or change job of an active managed project the owner decided on (AUTO drive or
- * limits, which no device sets; a device may start a project of its own). `also` is a condition on that project.
+ * limits, which no device sets). `also` is a condition on that project.
  */
 const inManagedProject = (also: string) => `drive = 'auto' AND project_role IN ('section', 'change') AND project_id IN (SELECT id FROM projects WHERE mode = 'managed' AND state = 'active' AND (drive = 'auto' OR limits IS NOT NULL) AND ${also})`;
 
@@ -188,11 +188,12 @@ export async function reopen(c: Ctx): Promise<Response> {
   return json(await oneJob(db, id));
 }
 
-/** v3.25: the owner (a person, or the console in an owner turn) sets a v3 job's drive before approval. */
+/** v3.25: the owner (a person, or the console in an owner turn) takes a v3 job to AUTO before approval; v3.120: never to PLAN. */
 export async function setDrive(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["drive"]);
   const drive = oneOf(b.drive, "drive", DRIVES);
+  if (drive === "plan") throw badBody("an existing job cannot be made PLAN; jobs run in AUTO");
   ownerTurnOnly(c, "changes a job's drive");
   const id = c.params[0];
   const cur = await jobHead(c, id);

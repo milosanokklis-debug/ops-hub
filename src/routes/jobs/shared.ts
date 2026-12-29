@@ -250,6 +250,14 @@ export const APPROVED = `COALESCE(${DECISION},
 /** The Builder definitions a job may name (the PC refuses any other), and the same list for SQL. */
 export const AGENTS = ["ops-builder", "local-builder", "agent-researcher", "agent-maker", "ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const;
 export const AGENT_SQL = `(${AGENTS.map((a) => `'${a}'`).join(", ")})`;
+/** v3.120: the agents the owner talks to in a PLAN job's chat; no other new job may be PLAN. */
+export const TALK_AGENTS = ["ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"] as const satisfies readonly (typeof AGENTS)[number][];
+/**
+ * v3.120, SQL on `jobs`: a section or change job, which always runs in AUTO. Not a talk job, nor an audit proposal moved
+ * to a project board: those wait for the owner. Migration 0083 has the same rule.
+ */
+const ALWAYS_AUTO = `project_role IN ('section', 'change') AND COALESCE(requested_agent, '') NOT IN (${TALK_AGENTS.map((a) => `'${a}'`).join(", ")})
+  AND NOT EXISTS (SELECT 1 FROM findings WHERE fix_job_id = jobs.id)`;
 /** SQL on `jobs`: its Builder was removed from the hub (an audit job's agent is its auditor). */
 export const AGENT_REMOVED = `(auditor IS NULL AND agent NOT IN ${AGENT_SQL})`;
 /** SQL assignment on `jobs`: drops a requested agent that was removed, which no qualify could match. */
@@ -262,12 +270,13 @@ const START_STATE = `CASE WHEN flow != 'v3' THEN 'ready'
  * v3.48: statements that put job `id` back to its start state for a new run, while `guard` (SQL on the job row)
  * holds: v1 ready; v3 approved when its latest decision event is an approval (the handoff stands), else qualifying.
  * Attempts restart, the holder is cleared, `retries` sets auto_retries, and an event of `m` follows the row.
+ * v3.120: a PLAN section or change job becomes AUTO (ALWAYS_AUTO).
  * The section the job runs logs its next finish again. `to` (an SQL state) replaces the start state, `gb` binds `guard`.
  */
 export function resetJob(db: D1Database, id: string, token: string, m: EventMeta, retries: string, guard: string, to: string = START_STATE, gb: unknown[] = []): D1PreparedStatement[] {
   return [
     db.prepare(
-      `UPDATE jobs SET state = ${to}, ${KEEP_LIVE_REQUEST}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, not_met = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
+      `UPDATE jobs SET state = ${to}, drive = CASE WHEN ${ALWAYS_AUTO} THEN 'auto' ELSE drive END, ${KEEP_LIVE_REQUEST}, attempts = 0, claimed_by = NULL, lease_expires_at = NULL, closed_at = NULL, not_met = NULL, auto_retries = ${retries}, updated_at = ?, wtoken = ?
        WHERE id = ? AND ${guard} RETURNING id`,
     ).bind(m.at, token, id, ...gb),
     eventFor(db, "jobs", token, m, JOB_DATA),
@@ -421,7 +430,7 @@ export const BUILD_SET = `agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') A
 
 /** Contract v3.25: who drives a job: the owner with its Qualifier (plan) or the agents (auto). */
 export const DRIVES = ["plan", "auto"] as const;
-/** v3.25: the states in which the owner may change a job's drive. */
+/** v3.25: the states in which the owner may take a job's drive to AUTO. */
 export const DRIVE_STATES = ["draft", "qualifying", "needs_answers", "awaiting_approval"];
 
 /** A lane device's own token: an agent or the listener, not a console turn. */

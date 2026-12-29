@@ -107,15 +107,15 @@ export function logChange(db: D1Database, from: "projects" | "jobs", token: stri
 const HUB = "service:hub";
 
 /**
- * The minute loop (v3.27): for each active project, logs each section's finish once, then either sets the project done
- * (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
+ * The minute loop (v3.27): for each active project, logs each section's finish once, then either asks for the
+ * manager's final check (every section done or skipped) or, while no section is active, starts the lowest-position ready section as a job.
  * v3.39: when ready sections are marked to start (start_requested_at), it starts all of them instead, active or not.
  * v3.40: it also auto-approves the waiting jobs of AUTO projects (autoApprove).
  * v3.48: and retries their dead jobs after a backoff, at most AUTO_RETRY_MAX times, then raises HELPMEE (autoRetry).
  * Idempotent: a section starts only while it has no job, under an idempotency key unique per try.
  */
 export async function projectsLoop(db: D1Database, nowMs: number): Promise<boolean> {
-  const { results: projects } = await db.prepare("SELECT id, lane, title, drive, verify_requested_at FROM projects WHERE state = 'active'").all<StepProject>();
+  const { results: projects } = await db.prepare("SELECT id, lane, title, verify_requested_at FROM projects WHERE state = 'active'").all<StepProject>();
   if (projects.length === 0) return false;
   const all = await loadSections(db, projects.map((p) => p.id));
   const { results: waiting } = await db.prepare(`SELECT id, project_id FROM jobs WHERE ${AUTO_APPROVABLE}`).all<{ id: string; project_id: string }>();
@@ -143,6 +143,7 @@ export async function projectsLoop(db: D1Database, nowMs: number): Promise<boole
 /**
  * v3.40: a waiting section or change job in AUTO drive of an active AUTO project, with a valid agent, tier and mode
  * (as POST /jobs/:id/approve requires). Read on `jobs`; the project's current drive counts, and (v3.109) its approve limit.
+ * v3.120: Start makes a project AUTO, so one left in PLAN was never started by its owner under this rule and approves nothing.
  */
 const AUTO_APPROVABLE = `flow = 'v3' AND state = 'awaiting_approval' AND project_role IN ('section', 'change') AND drive = 'auto' AND repo <> ''
   AND agent IN ${AGENT_SQL} AND tier IN ('opus', 'sonnet') AND mode IN ('light', 'critical')
@@ -163,10 +164,11 @@ function autoApprove(db: D1Database, projectId: string, jobId: string, at: strin
 const AUTO_RETRY_MAX = 3;
 
 /**
- * v3.48: a dead section or change job of an active AUTO project; a section job only while its section still runs it
- * and is not skipped. Read on `jobs`; the candidate read adds `auto_retries <= AUTO_RETRY_MAX` for the partial index.
+ * v3.48: a dead AUTO section or change job of an active AUTO project; a section job only while its section still runs
+ * it and is not skipped. v3.120: a dead PLAN job waits for a manual retry, which makes it AUTO. Read on `jobs`; the
+ * candidate read adds `auto_retries <= AUTO_RETRY_MAX` for the partial index.
  */
-const AUTO_RETRYABLE = `state = 'dead' AND project_role IN ('section', 'change')
+const AUTO_RETRYABLE = `state = 'dead' AND drive = 'auto' AND project_role IN ('section', 'change')
   AND project_id IN (SELECT id FROM projects WHERE state = 'active' AND drive = 'auto')
   AND (project_role = 'change' OR EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = jobs.project_id AND s.key = jobs.section_key AND s.job_id = jobs.id AND s.skipped_at IS NULL))`;
 
@@ -199,10 +201,10 @@ function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStateme
   ];
 }
 
-type StepProject = { id: string; lane: string; title: string; drive: string; verify_requested_at: string | null };
+type StepProject = { id: string; lane: string; title: string; verify_requested_at: string | null };
 
 /**
- * One project's step. v3.77: an AUTO project whose sections are all done or skipped stays active: the first time, it
+ * One project's step. v3.77: a project whose sections are all done or skipped stays active: the first time, it
  * sets verify_requested_at and waits for the manager's POST /projects/:id/finish. v3.116: a managed project's end
  * queues its one Taskmaster check.
  */
@@ -222,25 +224,14 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
   }
   const finished = [...states.values()];
   if (rows.length > 0 && finished.every((st) => st === "done" || st === "skipped")) {
+    if (p.verify_requested_at) return out;
     const token = newToken();
-    if (p.drive === "auto") {
-      if (p.verify_requested_at) return out;
-      out.push(
-        db.prepare(`UPDATE projects SET verify_requested_at = ?, updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND drive = 'auto' AND verify_requested_at IS NULL AND ${CAN_END}`)
-          .bind(at, at, token, p.id),
-        eventFor(db, "projects", token, { at, actor: HUB, type: "project.change" }, PROJECT_DATA),
-        logChange(db, "projects", token, { kind: "scope", text: "all sections finished; waiting for the manager's final verification" }, HUB, at),
-        queueProjectEnd(db, p.id, token, at),
-      );
-      return out;
-    }
-    const m = { at, actor: HUB, type: "project.state" };
     out.push(
-      db.prepare(`UPDATE projects SET state = 'done', updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND ${CAN_END}`).bind(at, token, p.id),
-      eventFor(db, "projects", token, m, PROJECT_DATA),
-      logChange(db, "projects", token, { kind: "scope", text: "state active -> done (every section done or skipped)" }, HUB, at),
-      // Set: the project was switched from AUTO after its end, which queued the check.
-      ...(p.verify_requested_at ? [] : [queueProjectEnd(db, p.id, token, at)]),
+      db.prepare(`UPDATE projects SET verify_requested_at = ?, updated_at = ?, wtoken = ? WHERE id = ? AND state = 'active' AND verify_requested_at IS NULL AND ${CAN_END}`)
+        .bind(at, at, token, p.id),
+      eventFor(db, "projects", token, { at, actor: HUB, type: "project.change" }, PROJECT_DATA),
+      logChange(db, "projects", token, { kind: "scope", text: "all sections finished; waiting for the manager's final verification" }, HUB, at),
+      queueProjectEnd(db, p.id, token, at),
     );
     return out;
   }
@@ -253,7 +244,7 @@ export function projectStep(db: D1Database, p: StepProject, rows: SectionRow[], 
       ...jobInsert(db, {
         id, lane: p.lane, repo: next.repo, related: JSON.parse(next.related_repos) as string[], title: `${p.title}: ${next.title}`,
         prompt: `${next.summary}\n\nProject: ${p.id}\nSection: ${next.key}`, key: `project:${p.id}:section:${next.key}:${next.tries + 1}`,
-        drive: p.drive, projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
+        drive: "auto", projectId: p.id, role: "section", sectionKey: next.key, actor: HUB, at, token,
       }, "EXISTS (SELECT 1 FROM project_sections s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ? AND s.job_id IS NULL AND s.skipped_at IS NULL AND pr.state = 'active')", [next.id]),
       db.prepare("UPDATE project_sections SET job_id = (SELECT id FROM jobs WHERE wtoken = ?1), tries = tries + 1, logged_state = NULL, start_requested_at = NULL, updated_at = ?2 WHERE id = ?3 AND EXISTS (SELECT 1 FROM jobs WHERE wtoken = ?1)")
         .bind(token, at, next.id),
