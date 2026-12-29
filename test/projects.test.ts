@@ -176,15 +176,12 @@ describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () 
     expect(row!.claimed_by).toBeNull();
   });
 
-  it("step 4: only a person changes the drive", async () => {
+  it("step 9: nobody switches a project's drive: the endpoint is gone", async () => {
     const w = await makeDevice("work");
     const p = await newProject();
-    expect((await deviceCall(w, "POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(403);
-    const r = await post(p.id, "/drive", { drive: "auto" });
-    expect(r.status).toBe(200);
-    expect(((await r.json()) as Project).drive).toBe("auto");
-    expect(await errorOf(await post(p.id, "/drive", { drive: "fast" }))).toBe("bad_body");
-    expect((await getProject(p.id)).changes.at(-1)).toMatchObject({ kind: "scope" });
+    expect((await post(p.id, "/drive", { drive: "auto" })).status).toBe(404);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(404);
+    expect((await getProject(p.id)).drive).toBe("plan");
   });
 
   it("step 4: manual jobs run side by side as change jobs, each logged; archived refuses them", async () => {

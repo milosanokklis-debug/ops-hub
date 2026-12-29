@@ -29,10 +29,9 @@ describe("v3.27 project calls", () => {
     await c.putProjectDoc("p1", { doc: "# D", base_version: 3, note: "n" });
     await c.setProjectSections("p1", [SECTION]);
     await c.setProjectState("p1", "paused");
-    await c.setProjectDrive("p1", "auto");
     await c.retrySection("p1", "a");
     await c.skipSection("p1", "b");
-    await c.createProjectJob("p1", { title: "Fix", prompt: "p", idempotency_key: "m1", drive: "plan" });
+    await c.createProjectJob("p1", { title: "Fix", prompt: "p", idempotency_key: "m1" });
     await c.addProjectChange("p1", { kind: "job", text: "merged", job_id: "j1" });
     expect(seen.map(call)).toEqual([
       ["POST /v1/projects", { lane: "work", title: "P", proposal: "Build", repos: ["o/r"], idempotency_key: "k" }],
@@ -42,12 +41,15 @@ describe("v3.27 project calls", () => {
       ["PUT /v1/projects/p1/doc", { doc: "# D", base_version: 3, note: "n" }],
       ["PUT /v1/projects/p1/sections", { sections: [SECTION] }],
       ["POST /v1/projects/p1/state", { state: "paused" }],
-      ["POST /v1/projects/p1/drive", { drive: "auto" }],
       ["POST /v1/projects/p1/sections/a/retry", {}],
       ["POST /v1/projects/p1/sections/b/skip", {}],
-      ["POST /v1/projects/p1/jobs", { title: "Fix", prompt: "p", idempotency_key: "m1", drive: "plan" }],
+      ["POST /v1/projects/p1/jobs", { title: "Fix", prompt: "p", idempotency_key: "m1" }],
       ["POST /v1/projects/p1/changes", { kind: "job", text: "merged", job_id: "j1" }],
     ]);
+  });
+
+  it("step 9: no client changes a project's drive", () => {
+    expect(personClient({ baseUrl: BASE, fetch: fakeFetch().f })).not.toHaveProperty("setProjectDrive");
   });
 
   it("step 7: the device client sends the project calls under /d/v1", async () => {
