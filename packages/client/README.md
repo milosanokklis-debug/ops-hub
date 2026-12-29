@@ -101,7 +101,8 @@ them. Treat it as closed, like `failed`, but not as a failure. Rules: `docs/cont
 
 ## Drive, Qualifier chat and merge permission (0.12.0, contract v3.25)
 
-`Job.drive` is `plan` or `auto` (absent from an older hub: treat it as `auto`); `createJob` takes `drive`. A person:
+`Job.drive` is `plan` or `auto` (absent from an older hub: treat it as `auto`); `createJob` takes `drive`, `plan`
+only for a job that talks to a UI agent (v3.120). A person:
 `setDrive(id, drive)`, `jobChat(id, { after?, before?, limit? })`, `postJobChat(id, text)`, `allowMerge(id, note?)`.
 A device: `jobChat(id, { after })`, `appendJobChat(id, messages)` and `readJobChat(id, seq)` (the chat device only);
 in a console turn, `setDrive` and `allowMerge` (owner turns only). Rules: `docs/contract.md` v3.25.

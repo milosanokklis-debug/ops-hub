@@ -420,8 +420,6 @@ export function personClient(o: PersonClientOptions) {
     approveRefDeletion: (id: string, shown: { ref: string; tip: string; commit: string }) => send<RefDeletion>("POST", `/branch-repairs/${seg(id)}/approve`, shown),
     declineBranchRepair: (id: string) => send<BranchRepair | RefDeletion>("POST", `/branch-repairs/${seg(id)}/decline`, {}),
     decideProposal: (id: string, decision: "approve" | "reject") => send<Proposal>("POST", `/proposals/${seg(id)}/decide`, { decision }),
-    /** v3.27: only a person changes a project's drive. */
-    setProjectDrive: (id: string, drive: Drive) => send<Project>("POST", `/projects/${seg(id)}/drive`, { drive }),
     /** v3.76: the project's console (404 no_console before it is opened). */
     getProjectConsole: (id: string) => send<Console>("GET", `/projects/${seg(id)}/console`),
     /** v3.76: opens the project's console once; then returns the open one. */

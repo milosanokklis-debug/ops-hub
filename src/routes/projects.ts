@@ -344,17 +344,6 @@ async function setState(c: Ctx): Promise<Response> {
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
-/** POST /projects/:id/drive: only a person changes a project's drive (every project starts in plan). */
-async function setDrive(c: Ctx): Promise<Response> {
-  const b = jsonBody(c);
-  onlyKeys(b, ["drive"]);
-  const drive = oneOf(b.drive, "drive", DRIVES);
-  if (c.caller.kind !== "person") throw forbidden("only a person changes a project's drive");
-  const p = await head(c, c.params[0]);
-  await write(c, p.id, "drive = ?", [drive], "1", [], "project.state", { kind: "scope", text: `drive ${p.drive} -> ${drive}` });
-  return json(await full(c.env.DB, await head(c, p.id)));
-}
-
 const LABEL = /^[a-z0-9][a-z0-9 -]{0,23}$/;
 
 function labelBody(v: unknown): string | null {
@@ -693,7 +682,6 @@ export const projectRoutes: Route[] = [
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/doc$/, bases: ["device", "person"], handler: putDoc },
   { method: "PUT", pattern: /^\/projects\/([^/]+)\/sections$/, bases: ["device", "person"], handler: putSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/state$/, bases: ["device", "person"], handler: setState },
-  { method: "POST", pattern: /^\/projects\/([^/]+)\/drive$/, bases: ["device", "person"], handler: setDrive },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/start$/, bases: ["device", "person"], handler: startSections },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/retry$/, bases: ["device", "person"], handler: retry },
   { method: "POST", pattern: /^\/projects\/([^/]+)\/sections\/([^/]+)\/skip$/, bases: ["device", "person"], handler: skip },

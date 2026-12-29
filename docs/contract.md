@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| POST /projects/:id/state, POST /projects/:id/jobs, POST /jobs, POST /jobs/:id/drive, POST /jobs/:id/approve; POST /projects/:id/drive removed; `loop:projects` | A project runs in AUTO from Start on, and so do all its jobs; PLAN is only for planning it, and nobody switches it. Only a person starts a project. Migration 0083; client 0.68.0 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -1107,8 +1108,8 @@ Drive and merge permission:
 
 | Route | Who | Notes |
 |---|---|---|
-| POST /jobs (body `drive`) | person, device, console | `plan` or `auto`, default `auto`; any other value 422 `bad_body`; a v1 job with `drive` 422 |
-| POST /jobs/:id/drive | person | `{drive}`. Only in `draft`, `qualifying`, `needs_answers` or `awaiting_approval`; later 409 `bad_state`. Event `job.drive` and a progress entry `drive set to <drive> by <actor>` |
+| POST /jobs (body `drive`) | person, device, console | `plan` or `auto`, default `auto`; any other value 422 `bad_body`; a v1 job with `drive` 422. v3.120: `plan` only with a UI agent as `requested_agent` |
+| POST /jobs/:id/drive | person | `{drive}`. Only in `draft`, `qualifying`, `needs_answers` or `awaiting_approval`; later 409 `bad_state`. Event `job.drive` and a progress entry `drive set to <drive> by <actor>`. v3.120: `plan` is 422 `bad_body` |
 | POST /console/jobs/:id/drive | console, owner turn | As above; in an `event` turn 403 `forbidden` |
 | POST /jobs/:id/allow-merge | person | `{note?}` (up to 2000 chars). A PLAN job not yet `done`, `failed` or `dead`: sets `merge_allowed_at` and `merge_allowed_by`, event `job.merge_allowed`, progress `merge allowed by <actor>[: note]`. An `auto` job, or one already allowed: 409 `bad_state`. Legacy: kept for compatibility, no effect on merging. |
 | POST /console/jobs/:id/allow-merge | console, owner turn | As above; in an `event` turn 403 `forbidden`. Legacy: kept for compatibility, no effect on merging. |
@@ -1178,7 +1179,7 @@ Project:
 | proposal | string | The owner's proposal, up to 100,000 chars |
 | doc | string | The shared context doc (markdown, up to 200,000 chars); `''` at first |
 | doc_version | integer | 0 at first; +1 on each doc write |
-| drive | string | `plan` or `auto`. Every project starts in `plan`; only a person changes it |
+| drive | string | `plan` or `auto`. Every project starts in `plan`; v3.120: Start sets `auto`, moving back to planning sets `plan`, nothing else changes it |
 | state | string | `planning`, `active`, `paused`, `done` or `archived` |
 | repos | string[] | 1 to 10 `owner/name`; the first is the planning job's repo |
 | mode | string | `classic` (default) or `managed` (v3.103) |
@@ -1225,20 +1226,21 @@ Routes (both bases unless noted). A device reads and writes only its own lane's 
 | PUT /projects/:id/doc | `{doc, base_version, note?}`. When `base_version` is not the stored `doc_version`: 409 `version_conflict`, nothing changes. Else the doc is stored, `doc_version` + 1, change `doc` (the note, or "doc updated"), event `project.doc` |
 | PUT /projects/:id/sections | `{sections: [{key, title, summary, repo, related_repos?, depends_on?}], estimate?}` replaces the plan (v3.32: `estimate` goes to the planning job). 422 `bad_body` for more than 50 sections, a duplicate key, a dependency on an unknown key, or a dependency cycle. A section that has (or had) a job must stay in the body and keep its `repo`, `related_repos` and `depends_on` (only title and summary may change; otherwise 409 `bad_state`); it keeps its job. Positions follow body order. Change `plan` "sections set (n)", event `project.sections` |
 | POST /projects/:id/state | `{state}`. A person: any state. A device: only `planning` to `active`, `active` to `paused`, `paused` to `active`; any other 403 `forbidden`. Going `active` needs at least one section (409 `bad_state`). Change `scope`, event `project.state`. From `planning` to `active` it also closes the open `plan` job (v3.30) |
-| POST /projects/:id/drive | `{drive}`. Person only (a device 403 `forbidden`). Change `scope`, event `project.state` |
+| POST /projects/:id/drive | Removed in v3.120 (404) |
 | POST /projects/:id/sections/:key/retry | A `failed` section only (else 409 `bad_state`; an unknown key 404). Unlinks its job (the old job keeps its `project_id`, so the history stays); the loop starts it again. Change `section` |
 | POST /projects/:id/sections/:key/skip | A `ready`, `blocked` or `failed` section only (else 409 `bad_state`). Sets `skipped_at`: it counts as finished for its dependents. Change `section` |
-| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}`: a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit (v3.68: `pm:` keys at most 3 per project in 24 h, else 429 `manager_limit`); never counts as an active section |
+| POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, drive?, idempotency_key}` (v3.120: always AUTO, `drive: "plan"` is 422): a `change` job in the project's lane, repo default `repos[0]` (v3.58: none when the project has no repos; `related_repos` then needs a `repo`). 201 with the job; a replay of the key 200 with the same job. Any project state except `archived` (409 `bad_state`). Change `job`, event `job.created`. No parallel limit (v3.68: `pm:` keys at most 3 per project in 24 h, else 429 `manager_limit`); never counts as an active section |
 | POST /projects/:id/changes | `{kind: note\|scope\|job, text, job_id?, section_key?}`: appends a change (the agents log Builder changes with it). 201 with the project; event `project.change` |
 
 Ordering loop (the hub timer, every minute, before notification delivery). For each `active` project:
 1. Each section whose job became `done` or `failed` gets one change `section` "section <key> done (job <id>)" or
    "section <key> failed (job <id>)", logged once per job (`logged_state`).
-2. When every section is `done` or `skipped`, the project goes `done` (change `scope`, event `project.state`).
+2. When every section is `done` or `skipped`, the project goes `done` (change `scope`, event `project.state`);
+   v3.120: never by itself, it asks for the manager's final check (v3.77).
 3. Otherwise, only while no section is `active` (one automatic section at a time; `change` jobs do not count), the
    lowest-position `ready` section starts: a job in the project's lane with the section's repo and related_repos,
    title `<project title>: <section title>`, prompt the section summary plus lines `Project: <id>` and
-   `Section: <key>`, the project's drive, project_role `section`, created_by `service:hub`, idempotency_key
+   `Section: <key>`, drive `auto` (v3.120), project_role `section`, created_by `service:hub`, idempotency_key
    `project:<id>:section:<key>:<tries + 1>`. Change `section` "section <key> started as job <id>", event `job.created`.
 4. A `failed` section never starts its dependents; they stay `blocked` until it is retried or skipped. Since a failed
    section is not `active`, another independent `ready` section may start.
@@ -1469,7 +1471,7 @@ older hub answers the route 404. Client 0.18.0: `startSections(id, keys)` and th
 The minute loop (v3.27) approves a job by itself when all hold: flow v3, state `awaiting_approval`, `project_role`
 `section` or `change`, job `drive` `auto`, a valid agent, tier and mode (as for POST /jobs/:id/approve), and its project
 is `active` with drive `auto` now (so setting a project to AUTO approves its waiting `auto`-drive jobs on the next tick;
-the flip does not change the drive of existing jobs). It sets
+the flip does not change the drive of existing jobs; v3.120: only Start and resume set it). It sets
 `approved`, attempts 0 and `decision_note` `auto-approved: project <project id> runs in AUTO drive`, writes a
 `job.approved` event (actor `service:hub`, the usual data) and one change log entry (`kind: "job"`,
 `job <id> auto-approved (project AUTO)`). The write is guarded on the same conditions, so a manual approve or reject
@@ -3400,3 +3402,40 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.120: projects always run in AUTO
+
+- **The rule.** PLAN is only for planning a project with its Job-planner. Start, which only a person presses, makes the
+  project AUTO in the same write that activates it and approves its limits draft. From then on it runs, approves and
+  merges by itself within its limits, and nobody can switch it.
+
+| Project | Its drive | Its jobs |
+|---|---|---|
+| planning | `plan` | The plan job stays PLAN and nothing starts. A change job is AUTO, but it waits until the project is active or the owner approves it |
+| planning, on Start | `auto`, in the same write | The plan job closes; every later job is AUTO |
+| active, paused | `auto` | Section, change and scheduled jobs are AUTO. A paused project approves and starts nothing until it resumes |
+| moved back to planning | `plan` | No new section; jobs that run keep AUTO. The next Start sets AUTO |
+| done, archived | as it was | as they were |
+| workspace | `auto` from its creation | AUTO, but the hub never approves a job without a repo |
+
+- **PLAN jobs that remain:** a project's plan job, a job that talks to a UI agent (`requested_agent` `ui-tokens`,
+  `ui-components`, `ui-layout`, `ui-state` or `ui-qa`) and an audit proposal. They keep their chat and wait for the owner.
+- **Removed.** POST /projects/:id/drive (404).
+- **Refusals.**
+  - POST /projects/:id/state: a caller that is not a person gets 403 `forbidden` on `planning` to `active`, and
+    on the resume of a project whose drive is still `plan`. Pause and resume otherwise work as before. A project that
+    changed since it was read is 409 `bad_state`.
+  - POST /projects/:id/jobs with `drive: "plan"`, POST /jobs with `drive: "plan"` and no UI agent, and POST /jobs/:id/drive
+    (also the console's) with `plan`: 422 `bad_body`. `auto` is still accepted.
+  - POST /jobs/:id/approve on a job of a project in `planning`: 403 `forbidden` for a device and for a console event turn.
+- **The end.** A project whose sections are all done or skipped always gets `verify_requested_at` (v3.77) and waits for
+  POST /projects/:id/finish; the loop never sets it `done`.
+- **Retry.** A manual retry or a reopen of a PLAN section or change job makes it AUTO, except a job in the PLAN list above.
+  The automatic retry takes only AUTO jobs.
+- **Migration 0083.** Active and paused projects in PLAN become AUTO, and so do the open section and change jobs of
+  projects in `planning`, `active` or `paused`, except the PLAN list above. The owner's unread chat messages on such a job
+  are added to its `decision_note`, and a claim of its Qualifier is dropped so that a fresh one reads them. Closed jobs and
+  done or archived projects stay as they are. A second run changes nothing.
+- **Unchanged.** Limits, QA, CI gates, HELPMEE, owner questions, and the field `drive` on projects and jobs.
+- **D1 reads per day.** No new query; one approval reads one more project row by primary key.
+- **Client 0.68.0:** `setProjectDrive` and `ProjectJobInput.drive` are gone.

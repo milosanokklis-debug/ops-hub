@@ -102,7 +102,7 @@ export interface Job {
   board_id?: string;
   /** repo followed by related_repos: every repo the job touches, so a device can lock them all. */
   repos?: string[];
-  /** v3.25: plan (the owner shapes the plan with the Qualifier and allows the merge) or auto. Absent from an older hub. */
+  /** v3.25: plan (the owner shapes the plan with the Qualifier) or auto; v3.120: a new job is plan only with a UI agent. Absent from an older hub. */
   drive?: Drive;
   /** v3.25: when and by whom a PLAN job's merge was allowed; null until then (always null for auto). */
   merge_allowed_at?: string | null;
@@ -542,13 +542,13 @@ export type LimitKey = "money" | "delete_data" | "secrets" | "publish" | "goal" 
 export interface ProjectLimitsList { rules: Partial<Record<LimitKey, "allow" | "ask">>; notes: string[] }
 /** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time, except that only the owner changes the goal of a started managed project (v3.113). `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
 export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode; limits?: Partial<ProjectLimitsList> }
-/** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
+/** A project is planned in PLAN and runs in AUTO from Start on (v3.120). v3.76: `kind` defaults to coding; a workspace takes no repos. */
 export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103; without it the owner's default mode (v3.118), classic until the owner changes it; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane" | "mode" | "goal">;
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
-export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
+export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
 export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {

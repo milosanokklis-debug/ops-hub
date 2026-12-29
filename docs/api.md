@@ -55,7 +55,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - notifications: `GET /notifications`, `GET /notifications/:id`
 - owner-todos: `GET /owner-todos`, `POST[p] /owner-todos/:id/dismiss`, `POST[p] /owner-todos/:id/done`
 - pc-agents: `GET /pc-agents`, `PUT /pc-agents/:id/:id`, `GET /pc-agents/:id/:id/history`, `POST /pc-agents/:id/:id/revert`, `POST /pc-agents/:id/:id/run`, `POST /pc-agents/:id/canvas/login`, `GET /pc-agents/requests/:id`, `POST[d] /pc-agents/runs/:id/result`, `POST[d] /pc-agents/seed`, `POST[d] /pc-agents/status`, `GET[d] /pc-agents/sync`
-- projects: `GET POST /projects`, `GET PATCH /projects/:id`, `POST /projects/:id/changes`, `GET[p] POST[p] /projects/:id/console`, `PUT /projects/:id/doc`, `POST /projects/:id/drive`, `POST /projects/:id/finish`, `POST /projects/:id/jobs`, `GET POST /projects/:id/schedules`, `DELETE PATCH /projects/:id/schedules/:id`, `PUT /projects/:id/sections`, `POST /projects/:id/sections/:id/retry`, `POST /projects/:id/sections/:id/skip`, `POST /projects/:id/sections/start`, `POST /projects/:id/state`
+- projects: `GET POST /projects`, `GET PATCH /projects/:id`, `POST /projects/:id/changes`, `GET[p] POST[p] /projects/:id/console`, `PUT /projects/:id/doc`, `POST /projects/:id/finish`, `POST /projects/:id/jobs`, `GET POST /projects/:id/schedules`, `DELETE PATCH /projects/:id/schedules/:id`, `PUT /projects/:id/sections`, `POST /projects/:id/sections/:id/retry`, `POST /projects/:id/sections/:id/skip`, `POST /projects/:id/sections/start`, `POST /projects/:id/state`
 - proposals: `GET POST /proposals`, `POST[p] /proposals/:id/decide`
 - prs: `GET /prs`
 - push: `POST /push/register`, `POST /push/unregister`
