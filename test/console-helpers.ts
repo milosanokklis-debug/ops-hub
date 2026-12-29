@@ -31,3 +31,19 @@ export async function consoleTurn(d: TestDevice, kind: "owner" | "event" = "owne
   await env.DB.prepare("UPDATE consoles SET turn_kind = ? WHERE lane = ?").bind(kind, d.lane).run();
   return ((await r.json()) as { token: string }).token;
 }
+
+/** The token of a live concierge turn of hub device `d`, started by the verified owner. */
+export async function conciergeToken(d: TestDevice): Promise<string> {
+  await resetConsoles();
+  await personCall("POST", "/consoles/concierge/messages", { text: "go" });
+  const r = await consoleCall(d, "POST", "/console/claim", { console: "concierge" });
+  if (r.status !== 200) throw new Error(`concierge claim: ${r.status}`);
+  return ((await r.json()) as { token: string }).token;
+}
+
+/** A lane console's turn that a message the Concierge relayed started. */
+export async function relayedTurn(d: TestDevice, hub: TestDevice): Promise<string> {
+  const sent = await consoleCall(hub, "POST", `/concierge/lanes/${d.lane}/console/messages`, { text: "go" }, await conciergeToken(hub));
+  if (sent.status !== 201) throw new Error(`relay: ${sent.status}`);
+  return ((await (await consoleCall(d, "POST", "/console/claim", {})).json()) as { token: string }).token;
+}

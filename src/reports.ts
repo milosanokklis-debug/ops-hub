@@ -1,7 +1,6 @@
 /** Contract v3.120: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
 import type { Lane } from "./auth";
 import { BOARD, BY_MANAGER, CLOSED, CLOSED_AT, OPEN, STATE_SINCE } from "./routes/boards";
-import { READ_STATE } from "./routes/jobs/shared";
 import { iso, when } from "./time";
 
 /** A lane's report stays under this many characters, and the Concierge's of every lane under ALL_LANES_MAX. */
