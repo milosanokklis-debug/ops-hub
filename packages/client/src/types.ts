@@ -595,7 +595,7 @@ export type FastFixStep =
 /** v3.104: a project's board, or one of the standing ones (mode, goal and state are null). */
 export interface BoardInfo { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: ProjectMode | null; goal: string | null; state: ProjectState | null }
 /** v3.104: state_since is when the job entered its state. */
-export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null }
+export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null; /** v3.119: as on Job; absent from an older hub */ scheduled?: JobSchedule | null }
 /** v3.104: jobs by state; a state without jobs is absent. Closed ones: the newest 20 done, and the newest 20 failed, dead or cancelled. */
 export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[]; /** v3.115: as on Project; absent from an older hub */ fast_fixes?: FastFix[] }
 /** v3.109: what a standing board's manager logged, or the owner's message to the manager of any board (read_at: when its run took it). */

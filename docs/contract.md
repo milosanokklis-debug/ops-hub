@@ -119,6 +119,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
 | New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
+| GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3353,3 +3354,12 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   an assumption). The whole answer reads at most 130 rows (measured 103), 26,000 a day; almost all of it is the answer
   write, which had no entry before. The bound is in `budget/d1-budget.json`; its `ci_headroom` goes from 0.71 to 0.72 for
   it (projection about 3.57M of the 5M D1 limit).
+
+## Contract v3.119: a board's jobs carry their schedule
+
+- **Read.** Each job of GET /boards/:id (and GET /d/v1/boards/:id) adds `scheduled`, with the shape and meaning it has on
+  GET /jobs/:id (v3.57): null for a job without a schedule; `released_at` is set once the job was released. A held draft
+  is a job in state `draft` with `scheduled` and `released_at` null in it.
+- **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
+- **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
+- **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
