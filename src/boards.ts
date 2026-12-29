@@ -4,6 +4,7 @@ import { badBody } from "./validate";
 /** The default priority by what the job is for; 0 is the most urgent. */
 const PRIORITY = { kit_fault: 0, check_fix: 1, finding_fix: 1, planned: 2, audit: 3, improvement: 3 } as const;
 export type Purpose = keyof typeof PRIORITY;
+export const DEFAULT_PRIORITY = PRIORITY.planned;
 
 /** A fix of what an improver found is an improvement. */
 export const fixPurpose = (auditor: string | undefined): Purpose => (auditor === "agent-improver" || auditor === "hub-improver" ? "improvement" : "finding_fix");

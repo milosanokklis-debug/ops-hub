@@ -1,6 +1,6 @@
 /** Contract v3.27: projects (routes). The logic shared with the tick lives in src/projects.ts. */
 import { isOwner, type Lane } from "../auth";
-import { MANAGER_JOBS_PER_DAY, priorityBody } from "../boards";
+import { DEFAULT_PRIORITY, MANAGER_JOBS_PER_DAY, priorityBody } from "../boards";
 import { limitsBody, nextLimits, type Limits, type LimitsList } from "../limits";
 import { loadSettings } from "../settings";
 import { HHMM, iso, nextDaily, WEEKDAYS, type Weekday } from "../time";
@@ -44,7 +44,7 @@ async function head(c: Ctx, id: string): Promise<ProjectRow> {
 
 const sectionView = (s: SectionRow, state: SectionState) => ({
   key: s.key, position: s.position, title: s.title, summary: s.summary, repo: s.repo, related_repos: JSON.parse(s.related_repos) as string[],
-  depends_on: JSON.parse(s.depends_on) as string[], tries: s.tries, skipped_at: s.skipped_at, start_requested_at: s.start_requested_at, created_at: s.created_at, updated_at: s.updated_at, state,
+  depends_on: JSON.parse(s.depends_on) as string[], priority: s.priority, tries: s.tries, skipped_at: s.skipped_at, start_requested_at: s.start_requested_at, created_at: s.created_at, updated_at: s.updated_at, state,
   job: s.job_id ? { id: s.job_id, state: s.job_state, title: s.job_title, pr_url: s.job_pr_url, pr_urls: JSON.parse(s.job_pr_urls ?? "[]") as string[] } : null,
 });
 
@@ -221,7 +221,7 @@ async function putDoc(c: Ctx): Promise<Response> {
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 
-interface SectionIn { key: string; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[] }
+interface SectionIn { key: string; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[]; priority: number | undefined }
 
 function parseSections(v: unknown): SectionIn[] {
   if (!Array.isArray(v) || v.length > MAX_SECTIONS) throw badBody(`sections must be an array of at most ${MAX_SECTIONS} sections`);
@@ -229,14 +229,14 @@ function parseSections(v: unknown): SectionIn[] {
     const n = `sections[${i}]`;
     if (!x || typeof x !== "object" || Array.isArray(x)) throw badBody(`${n} must be an object`);
     const o = x as Record<string, unknown>;
-    onlyKeys(o, ["key", "title", "summary", "repo", "related_repos", "depends_on"]);
+    onlyKeys(o, ["key", "title", "summary", "repo", "related_repos", "depends_on", "priority"]);
     if (typeof o.key !== "string" || !SECTION_KEY.test(o.key)) throw badBody(`${n}.key must be 1 to 40 of a-z, 0-9 and -`);
     const repo = repoName(o.repo, `${n}.repo`);
     const deps = o.depends_on ?? [];
     if (!Array.isArray(deps) || deps.some((d) => typeof d !== "string")) throw badBody(`${n}.depends_on must be an array of section keys`);
     return {
       key: o.key, title: reqStr(o.title, `${n}.title`, 1000), summary: reqStr(o.summary, `${n}.summary`, 100_000), repo,
-      related_repos: o.related_repos === undefined ? [] : relatedRepos(o.related_repos, repo), depends_on: [...new Set(deps as string[])],
+      related_repos: o.related_repos === undefined ? [] : relatedRepos(o.related_repos, repo), depends_on: [...new Set(deps as string[])], priority: priorityBody(o.priority),
     };
   });
   const deps = new Map<string, string[]>();
@@ -255,7 +255,7 @@ function parseSections(v: unknown): SectionIn[] {
 
 const sameSet = (a: string[], stored: string) => JSON.stringify([...a].sort()) === JSON.stringify((JSON.parse(stored) as string[]).sort());
 
-/** PUT /projects/:id/sections: replaces the plan; a started section stays, with only its title and summary changeable. */
+/** PUT /projects/:id/sections: replaces the plan; a started section stays, with only its title, summary and priority changeable. A section sent without a priority keeps its own. */
 async function putSections(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["sections", "estimate"]);
@@ -269,21 +269,21 @@ async function putSections(c: Ctx): Promise<Response> {
     const n = sections.find((x) => x.key === s.key);
     if (!n) throw badState(`section ${s.key} has started, so it stays in the plan`);
     if (n.repo !== s.repo || !sameSet(n.related_repos, s.related_repos) || !sameSet(n.depends_on, s.depends_on))
-      throw badState(`section ${s.key} has started: only its title and summary may change`);
+      throw badState(`section ${s.key} has started: only its title, summary and priority may change`);
   }
   const at = iso(c.now);
   await write(c, p.id, "", [], "1", [], "project.sections", { kind: "plan", text: `sections set (${sections.length})` }, (token) => [
     db.prepare(`DELETE FROM project_sections WHERE project_id = ? AND key NOT IN (SELECT value FROM json_each(?)) AND NOT ${LOCKED} AND ${PROJECT_TOKEN}`)
       .bind(p.id, JSON.stringify(sections.map((s) => s.key)), token),
     ...sections.map((s, i) => db.prepare(
-      `INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, related_repos, depends_on, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}
+      `INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, related_repos, depends_on, priority, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}
        ON CONFLICT (project_id, key) DO UPDATE SET position = excluded.position, title = excluded.title, summary = excluded.summary,
          repo = CASE WHEN ${LOCKED} THEN project_sections.repo ELSE excluded.repo END,
          related_repos = CASE WHEN ${LOCKED} THEN project_sections.related_repos ELSE excluded.related_repos END,
          depends_on = CASE WHEN ${LOCKED} THEN project_sections.depends_on ELSE excluded.depends_on END,
-         updated_at = excluded.updated_at`,
-    ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), at, at, token)),
+         priority = COALESCE(?, project_sections.priority), updated_at = excluded.updated_at`,
+    ).bind(crypto.randomUUID(), p.id, s.key, i, s.title, s.summary, s.repo, JSON.stringify(s.related_repos), JSON.stringify(s.depends_on), s.priority ?? DEFAULT_PRIORITY, at, at, token, s.priority ?? null)),
     // v3.32: the whole project's estimate lives on its latest planning job, the one GET /projects/:id reads it from.
     ...(estimate === null ? [] : [db.prepare(
       `UPDATE jobs SET estimate = ? WHERE id = (SELECT id FROM jobs WHERE project_id = ? AND project_role = 'plan' ORDER BY created_at DESC, id DESC LIMIT 1) AND ${PROJECT_TOKEN}`,
@@ -547,10 +547,10 @@ async function addChange(c: Ctx): Promise<Response> {
   return json(await full(c.env.DB, await head(c, p.id)), 201);
 }
 
-const SCHEDULE_COLS = "id, project_id, cadence, at_hhmm, weekday, title, prompt, next_run_at, ended_at, created_by, created_at, updated_at";
-interface ScheduleRow { id: string; project_id: string; cadence: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; next_run_at: string; ended_at: string | null }
+const SCHEDULE_COLS = "id, project_id, cadence, at_hhmm, weekday, title, prompt, priority, priority_by_owner, next_run_at, ended_at, created_by, created_at, updated_at";
+interface ScheduleRow { id: string; project_id: string; cadence: string; at_hhmm: string; weekday: Weekday | null; title: string; prompt: string; priority: number; priority_by_owner: number; next_run_at: string; ended_at: string | null }
 
-/** The schedule fields of `b` over `base`: cadence daily (no weekday) or weekly (a weekday), at_hhmm Eastern, title, prompt. */
+/** The schedule fields of `b` over `base`: cadence daily (no weekday) or weekly (a weekday), at_hhmm Eastern, title, prompt, priority. */
 function scheduleFields(b: Record<string, unknown>, base?: ScheduleRow) {
   const cadence = b.cadence === undefined && base ? base.cadence : oneOf(b.cadence, "cadence", ["daily", "weekly"] as const);
   const at = b.at_hhmm === undefined && base ? base.at_hhmm : b.at_hhmm;
@@ -561,6 +561,7 @@ function scheduleFields(b: Record<string, unknown>, base?: ScheduleRow) {
     cadence, at_hhmm: at, weekday,
     title: b.title === undefined && base ? base.title : reqStr(b.title, "title", 1000),
     prompt: b.prompt === undefined && base ? base.prompt : reqStr(b.prompt, "prompt", 100_000),
+    priority: priorityBody(b.priority) ?? base?.priority ?? DEFAULT_PRIORITY,
   };
 }
 
@@ -577,7 +578,7 @@ async function scheduleOf(c: Ctx, p: ProjectRow, sid: string): Promise<ScheduleR
 /** POST /projects/:id/schedules (v3.57): a repeating schedule that adds one change job to the project on each run. */
 export async function addSchedule(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt"]);
+  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt", "priority"]);
   const f = scheduleFields(b);
   const p = await head(c, c.params[0]);
   if (p.state === "done" || p.state === "archived") throw badState(`a ${p.state} project takes no schedule`);
@@ -587,9 +588,9 @@ export async function addSchedule(c: Ctx): Promise<Response> {
   const next = await nextRun(c, f);
   await write(c, p.id, "", [], "1", [], "project.change", { kind: "scope", text: `schedule ${id} added: ${f.cadence}${f.weekday ? ` ${f.weekday}` : ""} at ${f.at_hhmm}: ${f.title}` }, (token) => [
     c.env.DB.prepare(
-      `INSERT INTO project_schedules (id, project_id, cadence, at_hhmm, weekday, title, prompt, next_run_at, created_by, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}`,
-    ).bind(id, p.id, f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, next, c.caller.actor, at, at, token),
+      `INSERT INTO project_schedules (id, project_id, cadence, at_hhmm, weekday, title, prompt, priority, priority_by_owner, next_run_at, created_by, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${PROJECT_TOKEN}`,
+    ).bind(id, p.id, f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, f.priority, isOwner(c.caller) && b.priority !== undefined ? 1 : 0, next, c.caller.actor, at, at, token),
   ]);
   return json(await scheduleOf(c, p, id), 201);
 }
@@ -605,15 +606,17 @@ export async function listSchedules(c: Ctx): Promise<Response> {
 /** PATCH /projects/:id/schedules/:sid: new fields; the next run is worked out again. A stopped schedule is 409. */
 export async function patchSchedule(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
-  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt"]);
+  onlyKeys(b, ["cadence", "at_hhmm", "weekday", "title", "prompt", "priority"]);
   const p = await head(c, c.params[0]);
   const s = await scheduleOf(c, p, c.params[1]);
   const f = scheduleFields(b, s);
+  const byOwner = isOwner(c.caller);
+  if (!byOwner && s.priority_by_owner && f.priority !== s.priority) throw forbidden("the owner set this schedule's priority; no agent changes it");
   const ch: Change = { kind: "scope", text: `schedule ${s.id} changed: ${f.cadence}${f.weekday ? ` ${f.weekday}` : ""} at ${f.at_hhmm}: ${f.title}` };
   const next = await nextRun(c, f);
   const ok = await write(c, p.id, "", [], "EXISTS (SELECT 1 FROM project_schedules WHERE id = ? AND ended_at IS NULL)", [s.id], "project.change", ch, (token) => [
-    c.env.DB.prepare(`UPDATE project_schedules SET cadence = ?, at_hhmm = ?, weekday = ?, title = ?, prompt = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL AND ${PROJECT_TOKEN}`)
-      .bind(f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, next, iso(c.now), s.id, token),
+    c.env.DB.prepare(`UPDATE project_schedules SET cadence = ?, at_hhmm = ?, weekday = ?, title = ?, prompt = ?, priority = ?, priority_by_owner = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL AND ${PROJECT_TOKEN}`)
+      .bind(f.cadence, f.at_hhmm, f.weekday, f.title, f.prompt, f.priority, byOwner && b.priority !== undefined ? 1 : s.priority_by_owner, next, iso(c.now), s.id, token),
   ]);
   if (!ok) throw badState("the schedule is stopped");
   return json(await scheduleOf(c, p, s.id));

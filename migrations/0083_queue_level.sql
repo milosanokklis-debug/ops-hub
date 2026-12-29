@@ -6,6 +6,8 @@ ALTER TABLE jobs ADD COLUMN waiting_since TEXT;
 -- 1: the owner chose the priority, so no agent changes it.
 ALTER TABLE jobs ADD COLUMN priority_by_owner INTEGER NOT NULL DEFAULT 0;
 UPDATE jobs SET waiting_since = state_since WHERE state IN ('ready', 'qualifying', 'approved');
+UPDATE jobs SET priority_by_owner = 1 WHERE state NOT IN ('done', 'failed')
+  AND (SELECT actor FROM events WHERE subject_id = jobs.id AND type = 'job.priority' ORDER BY id DESC LIMIT 1) LIKE 'person:%';
 
 -- src/boards.ts spells the level the same way; SQLite uses an expression index only for a literal match: https://www.sqlite.org/expridx.html
 DROP INDEX jobs_waiting;
@@ -23,4 +25,7 @@ BEGIN
   WHERE id = NEW.id;
 END;
 
+-- The priority of the jobs a plan section and a repeating schedule start.
+ALTER TABLE project_sections ADD COLUMN priority INTEGER NOT NULL DEFAULT 2 CHECK (priority BETWEEN 0 AND 3);
 ALTER TABLE project_schedules ADD COLUMN priority INTEGER NOT NULL DEFAULT 2 CHECK (priority BETWEEN 0 AND 3);
+ALTER TABLE project_schedules ADD COLUMN priority_by_owner INTEGER NOT NULL DEFAULT 0;

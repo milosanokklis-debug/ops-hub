@@ -43,7 +43,7 @@ const onJob = (h: Handler): Handler => async (c) => {
 
 /** Drive and schedule stay the owner's, so a create names neither. */
 const createJob: Handler = (c) => {
-  onlyKeys(jsonBody(c), ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "requested_agent"]);
+  onlyKeys(jsonBody(c), ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "requested_agent", "priority"]);
   return create(c);
 };
 
