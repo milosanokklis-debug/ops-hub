@@ -11,7 +11,7 @@ type Row = Record<string, unknown>;
 const OPEN = ["draft", "qualifying", "needs_answers", "awaiting_approval", "approved", "building", "review"];
 const CLOSED = ["done", "failed", "dead"];
 /** [id, state, drive, kind], the rows of the handoff's table. */
-const PROJECTS = [
+const PROJECTS: [id: string, state: string, drive: string, kind: string][] = [
   ["planning", "planning", "plan", "coding"],
   ["active-plan", "active", "plan", "coding"],
   ["active-auto", "active", "auto", "coding"],
@@ -20,7 +20,7 @@ const PROJECTS = [
   ["archived", "archived", "plan", "coding"],
   ["workspace", "active", "plan", "workspace"],
   ["workspace-paused", "paused", "plan", "workspace"],
-] as const;
+];
 const LIVE = ["planning", "active-plan", "active-auto", "paused", "workspace", "workspace-paused"];
 const TALK = ["ui-tokens", "ui-components", "ui-layout", "ui-state", "ui-qa"];
 
