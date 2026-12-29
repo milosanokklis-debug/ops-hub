@@ -71,8 +71,8 @@
     {
       "name": "loop:usage",
       "runs_per_day": 96,
-      "max_rows_read": 2500,
-      "note": "rollup every 15 minutes (measured 2008 at minute 0, with the hourly prune) d0227580: bound 3012 -> 2700 (measured 2008, 1.3 times) to make room for the history and run post entries. v3.113: bound 2700 -> 2500 (measured 2008) to make room for the board chat."
+      "max_rows_read": 2300,
+      "note": "rollup every 15 minutes (measured 2008 at minute 0, with the hourly prune) d0227580: bound 3012 -> 2700 (measured 2008, 1.3 times) to make room for the history and run post entries. v3.113: bound 2700 -> 2500 (measured 2008) to make room for the board chat. 94ed4b1c: bound 2500 -> 2300 (measured 2008) to make room for the website's board chat."
     },
     {
       "name": "loop:heartbeats",
@@ -249,8 +249,8 @@
     {
       "name": "GET /v1/projects?lane=work",
       "runs_per_day": 960,
-      "max_rows_read": 170,
-      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id). 59ee94b5: bound 8 -> 170 (measured 134): the seed now has two projects a lane with about 19 jobs each; it had none.",
+      "max_rows_read": 160,
+      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id). 59ee94b5: bound 8 -> 170 (measured 134): the seed now has two projects a lane with about 19 jobs each; it had none. 94ed4b1c: bound 170 -> 160 (measured 134) to make room for the website's board chat.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -713,6 +713,12 @@
       "runs_per_day": 800,
       "max_rows_read": 90,
       "note": "v3.113: the listener reads a board's chat before a manager run and opsctl pm show once in it, at most 2 reads per run, about 600 a day; opsctl pm reads it again for each reply, job order or memory change of an owner message, about 200 a day: at most 30 messages and replies, 30 memory items and 20 results, each through its own index. Measured 82 with every list full."
+    },
+    {
+      "name": "GET /v1/boards/seed-p1/chat",
+      "runs_per_day": 300,
+      "max_rows_read": 90,
+      "note": "94ed4b1c: the website's chat with a board's manager, read only while the chat is open and visible: every 30 s while a message waits for its reply (about 200 a day), else every 5 min (about 100 in 8 hours); the website caches it 30 s. The same read as the device's (measured 82 with every list full)."
     },
     {
       "name": "POST /d/v1/boards/general-work/replies",
