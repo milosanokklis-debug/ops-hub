@@ -5,7 +5,7 @@
  * has no route. Every write logs one concierge.action event in its own D1 batch.
  */
 import { eventDirect } from "../events";
-import { LANES, onlyKeys, reqStr } from "../validate";
+import { badBody, LANES, onlyKeys, reqStr } from "../validate";
 import { HttpError, json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import type { Lane } from "../auth";
@@ -16,6 +16,7 @@ import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { approve, cancel, reject, retry, submit } from "./jobs/lifecycle";
 import { jobHead, meta } from "./jobs/shared";
+import { createProject, goalBody, listProjects } from "./projects";
 
 type Handler = (c: Ctx) => Promise<Response>;
 
@@ -45,6 +46,15 @@ const onJob = (h: Handler): Handler => async (c) => {
 const createJob: Handler = (c) => {
   onlyKeys(jsonBody(c), ["lane", "repo", "path", "title", "prompt", "idempotency_key", "flow", "related_repos", "requested_agent"]);
   return create(c);
+};
+
+/** v3.120: always an AI-managed project with a goal; its kind, drive, limits and start stay the owner's. */
+const newProject: Handler = (c) => {
+  const b = jsonBody(c);
+  onlyKeys(b, ["lane", "title", "proposal", "repos", "idempotency_key", "mode", "goal"]);
+  if (b.mode !== "managed") throw badBody("mode must be managed");
+  goalBody(b.goal);
+  return createProject(c);
 };
 
 /** An owner message into terminal 1 of the lane's console, marked as the Concierge's. */
@@ -90,6 +100,8 @@ export const conciergeRoutes: Route[] = [
   route("POST", "/jobs/([^/]+)/retry", "retry", retry),
   route("POST", "/jobs/([^/]+)/cancel", "cancel", cancel),
   route("POST", "/jobs/([^/]+)/questions/([^/]+)/answer", "answer", answerOnJob),
+  route("GET", "/projects", "projects", listProjects),
+  route("POST", "/projects", "project-create", newProject),
   route("POST", "/console/messages", "relay", relay),
   route("GET", "/console", "read", readConsole),
 ];

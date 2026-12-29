@@ -98,14 +98,14 @@ export const auditRow = (db: D1Database, c: Ctx, text: string, table: "jobs" | "
   db.prepare(`INSERT INTO job_progress (id, job_id, at, actor, text) SELECT ?, ${table === "jobs" ? "id" : "job_id"}, ?, ?, ? FROM ${table} WHERE wtoken = ?`)
     .bind(crypto.randomUUID(), iso(c.now), c.caller.actor, text, token);
 /** v3.92: the concierge.action event of a Concierge write, for each row of `table` carrying `token`; nothing for any other caller. */
-export function conciergeLog(db: D1Database, c: Ctx, table: "jobs" | "questions", token: string): D1PreparedStatement[] {
+export function conciergeLog(db: D1Database, c: Ctx, table: "jobs" | "questions" | "projects", token: string): D1PreparedStatement[] {
   if (!c.caller.concierge) return [];
   const { command, turnId, owner } = c.caller.concierge;
-  const job = table === "jobs" ? "id" : "job_id";
+  const [subject, ids] = { jobs: ["id", "'job_id', id"], questions: ["job_id", "'job_id', job_id"], projects: ["id", "'job_id', NULL, 'project_id', id"] }[table];
   const m = meta(c, "concierge.action");
   return [db.prepare(
     `INSERT INTO events (at, actor, type, subject_id, data)
-     SELECT ?, ?, ?, ${job}, json_object('lane', ?, 'command', ?, 'job_id', ${job}, 'turn_id', ?, 'owner', ?) FROM ${table} WHERE wtoken = ?`,
+     SELECT ?, ?, ?, ${subject}, json_object('lane', ?, 'command', ?, ${ids}, 'turn_id', ?, 'owner', ?) FROM ${table} WHERE wtoken = ?`,
   ).bind(m.at, m.actor, m.type, c.caller.lane, command, turnId, owner, token)];
 }
 export const meta = (c: Ctx, type: string): EventMeta => ({ at: iso(c.now), actor: c.caller.actor, type });

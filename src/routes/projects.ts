@@ -14,7 +14,7 @@ import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName,
 import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
 import { estimateBody } from "./jobs/queue";
-import { badState, closeQuestions, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
+import { badState, closeQuestions, conciergeLog, DRIVES, parsedOrNull, forbidden, JOB_COLS, JOB_DATA, meta, PROJECT_JOB_OPEN, withQuestions, type JobRow } from "./jobs/shared";
 import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
@@ -149,6 +149,7 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
       key: `project:${id}:plan`, drive: "plan", projectId: id, role: "plan", sectionKey: null, actor: m.actor, at: m.at, token: newToken(),
       }, "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)", [token]),
     ]),
+    ...conciergeLog(db, c, "projects", token),
     db.prepare(`SELECT ${PROJECT_COLS}, wtoken FROM projects WHERE idempotency_key = ?`).bind(key),
   ]);
   const { wtoken, ...row } = (res.at(-1)!.results as (ProjectRow & { wtoken: string })[])[0];
