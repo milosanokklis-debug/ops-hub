@@ -139,6 +139,17 @@ describe("a lane's status report", () => {
     expect((await facts()).needs.map((n) => n.id)).toEqual(["ended"]);
   });
 
+  it("an approved job that no Builder took yet is running work", async () => {
+    await job("next", NOW, { title: "Next", state: "approved" });
+    expect(await report()).toBe("Status of the work lane\n\nRunning\nGeneral\n- Next (approved, waiting to be built)");
+  });
+
+  it("a short job id in a text is left out too", async () => {
+    await job("s", NOW, { title: "S", state: "dead", closed: NOW - HOUR });
+    await boardEntry("general-work", "s", "manager: note: waits for job 8cbd278a, then (job 0d9f0e9c) goes on");
+    expect(part(await report(), "Stuck")).toContain("PM: note: waits for, then goes on");
+  });
+
   it("finished counts from `since` up to now", async () => {
     await job("before", NOW, { state: "done", closed: NOW - DAY - 1 });
     await job("first", NOW, { state: "done", closed: NOW - DAY });
@@ -191,5 +202,13 @@ describe("the fingerprint of the facts", () => {
     expect(second).not.toBe(first);
     await db.prepare("UPDATE jobs SET state = 'review' WHERE id = 'run'").run();
     expect(await print()).not.toBe(second);
+  });
+
+  it("is the same when a job moves on to a state the report words the same", async () => {
+    await job("run", NOW, { state: "claimed" });
+    const print = async () => fingerprint([await gatherFacts(db, "work", NOW - DAY, NOW)]);
+    const first = await print();
+    await db.prepare("UPDATE jobs SET state = 'building' WHERE id = 'run'").run();
+    expect(await print()).toBe(first);
   });
 });
