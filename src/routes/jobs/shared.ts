@@ -38,7 +38,7 @@ const READ_COLS: Record<string, string> = { state: `${READ_STATE} AS state`, rep
  * v3.57: a scheduled job's schedule as JSON text (NULL for an unscheduled job), as a column of a query FROM jobs. due_at
  * is start_at, or the after-job's done time plus the delay (NULL while that job is not done).
  */
-const SCHED_COL = `CASE WHEN start_at IS NULL AND after_job_id IS NULL THEN NULL ELSE json_object('start_at', start_at, 'after_job_id', after_job_id,
+export const SCHED_COL = `CASE WHEN start_at IS NULL AND after_job_id IS NULL THEN NULL ELSE json_object('start_at', start_at, 'after_job_id', after_job_id,
   'after_delay_min', after_delay_min, 'trigger_failed', json(CASE WHEN trigger_failed_at IS NULL THEN 'false' ELSE 'true' END), 'released_at', released_at,
   'due_at', COALESCE(start_at, (SELECT strftime('%Y-%m-%dT%H:%M:%fZ', t.updated_at, '+' || jobs.after_delay_min || ' minutes') FROM jobs t WHERE t.id = jobs.after_job_id AND t.state = 'done'))) END AS scheduled`;
 /** v3.64: the work-lane infra estimate and review, JSON text on the row, objects (or null) in the job shape. */

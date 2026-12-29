@@ -141,6 +141,11 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Schedules on a board (0.66.0, contract v3.119)
+
+Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
+schedule has null. An older hub sends no `scheduled`. Rules: `docs/contract.md` v3.119.
+
 ## Fast fixes (0.64.0, contract v3.115)
 
 `getProject(id)` and `getBoard(id)` carry `fast_fixes`: the fast fixes of a managed project that have not ended, then the
