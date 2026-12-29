@@ -511,6 +511,24 @@
       "note": "v3.92: opsctl concierge relay --wait, every 5 s until the lane console replied (10 min cap): about 20 relays a day of about 2 min. It polls the state from the console's newest seq (the live turn, its owner message and the lane's console row, measured 7) and reads the reply once at the end, so a turn's tool messages are not read on every poll."
     },
     {
+      "name": "GET /d/v1/concierge/lanes/work/projects",
+      "runs_per_day": 20,
+      "max_rows_read": 215,
+      "note": "v3.120: the Concierge reads a lane's projects before it places work, about 20 requests a day. The query of GET /v1/projects?lane=work plus the live-turn check. allow_scan: as there.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
+      "name": "GET /d/v1/concierge/lanes/work/projects/seed-p1",
+      "runs_per_day": 20,
+      "max_rows_read": 450,
+      "note": "v3.120: one project in full when the list does not settle whether it fits, about 20 a day. The reads of GET /d/v1/projects/seed-p1 plus the live-turn check. allow_scan: each section's job state by primary key.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
+    },
+    {
       "name": "POST /d/v1/concierge/lanes/work/console/messages",
       "runs_per_day": 20,
       "max_rows_read": 40,

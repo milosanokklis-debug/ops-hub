@@ -16,7 +16,7 @@ import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
 import { approve, cancel, reject, retry, submit } from "./jobs/lifecycle";
 import { jobHead, meta } from "./jobs/shared";
-import { createProject, goalBody, listProjects } from "./projects";
+import { consoleProject, createJob as createProjectJob, createProject, goalBody, listProjects } from "./projects";
 
 type Handler = (c: Ctx) => Promise<Response>;
 
@@ -55,6 +55,13 @@ const newProject: Handler = (c) => {
   if (b.mode !== "managed") throw badBody("mode must be managed");
   goalBody(b.goal);
   return createProject(c);
+};
+
+/** v3.120: always a PLAN job, whatever the project's drive, so the owner shapes and approves it. */
+const newProjectJob: Handler = (c) => {
+  const b = jsonBody(c);
+  onlyKeys(b, ["title", "prompt", "repo", "related_repos", "idempotency_key"]);
+  return createProjectJob({ ...c, body: JSON.stringify({ ...b, drive: "plan" }) });
 };
 
 /** An owner message into terminal 1 of the lane's console, marked as the Concierge's. */
@@ -102,6 +109,8 @@ export const conciergeRoutes: Route[] = [
   route("POST", "/jobs/([^/]+)/questions/([^/]+)/answer", "answer", answerOnJob),
   route("GET", "/projects", "projects", listProjects),
   route("POST", "/projects", "project-create", newProject),
+  route("GET", "/projects/([^/]+)", "project-show", consoleProject),
+  route("POST", "/projects/([^/]+)/jobs", "project-job", newProjectJob),
   route("POST", "/console/messages", "relay", relay),
   route("GET", "/console", "read", readConsole),
 ];

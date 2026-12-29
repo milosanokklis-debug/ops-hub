@@ -121,6 +121,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
+| New `/concierge/lanes/:lane/projects`, `/projects/:id` and `/projects/:id/jobs` | The Concierge lists and reads a lane's projects, creates an AI-managed one and creates a PLAN job in one. No migration, no client change; an older hub answers 404; see v3.120 | v3.120 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2659,7 +2660,7 @@ devices, tasks, projects and usage keeps its three values.
 | `relay` | POST /console/messages | `{text}` |
 | `read` | GET /console | `?after=<seq>` (required) |
 
-- **Not possible.** Merging, infra approval, drives, flags, projects, schedules, settings, `hub_repos`, devices, and
+- **Not possible.** Merging, infra approval, drives, flags, starting or changing a project (v3.120 adds what it may do there), schedules, settings, `hub_repos`, devices, and
   stopping, resetting or closing a lane console have no concierge route.
 - **Log.** Every write above adds one `concierge.action` event in its own D1 batch: actor `concierge`, subject the job
   id (a relay: `console:<lane>`), data `{lane, command, job_id, turn_id, owner}`. A write that changes nothing logs
@@ -3400,3 +3401,30 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
+
+## Contract v3.120: the Concierge's projects
+
+The Concierge decides on which board the owner's work belongs, so it can read a lane's projects, create one and create a job
+in one. The rules of v3.92 hold: a live turn a verified owner started, one lane per call, the `hub_repos` list.
+
+| Command | Route under /d/v1/concierge/lanes/:lane | Body or query |
+|---|---|---|
+| `projects` | GET /projects | `?state=`, as GET /projects |
+| `project-show` | GET /projects/:id | none; the project with its last 50 changes |
+| `project-create` | POST /projects | `{lane, title, proposal, goal, mode: "managed", repos?, idempotency_key}` |
+| `project-job` | POST /projects/:id/jobs | `{title, prompt, repo?, related_repos?, idempotency_key}` |
+
+- **A project** is always AI-managed and has a goal: without `goal`, or with another `mode`, 422. It is made in PLAN drive and
+  state `planning` with its planning job, and waits for the owner's Start project.
+- **A job in a project** is always `plan`, whatever the project's drive, so the owner approves it. A done, archived or
+  workspace project is 409 `bad_state`.
+- **Refused.** `drive`, `kind`, `limits`, `priority` and any other field are 422. A project of another lane is 403
+  `wrong_lane`, a repo outside `hub_repos` on the hub lane 403 `not_hub_repo`. A refusal writes nothing.
+- **Not possible.** Starting, pausing or ending a project, its drive, mode, goal, limits, doc, sections and schedules have no
+  Concierge route.
+- **Log.** Each write adds one `concierge.action` event. For a new project its subject is the project id, and its data has
+  `project_id` and a null `job_id`; for a job in a project it is the job's, as in v3.92. The same `idempotency_key` again
+  answers 200 with the first one and logs nothing.
+- **D1 reads.** No new query: the Concierge reads a lane's projects about 20 times a day and one of them in full about 20 times,
+  about 13k rows a day, in `budget/d1-budget.json`.
+- **Order.** Hub, then controller. A hub before v3.120 answers 404.
