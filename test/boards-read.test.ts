@@ -60,10 +60,29 @@ describe("GET /boards/:id (v3.104)", () => {
     expect(ids(b)).toEqual({ building: ["a-urgent", "a-late"], review: ["a-early"], awaiting_approval: ["a-wait"], done: ["a-done"], cancelled: ["a-cancelled"], dead: ["a-dead"] });
     expect(b.jobs.review[0]).toEqual({
       id: "a-early", lane: "work", repo: "o/r", title: "T a-early", state: "review", pr_url: "https://github.com/o/r/pull/1", pr_urls: ["https://github.com/o/r/pull/1"],
-      lease_expires_at: null, estimate: null, priority: 1, board_id: p.id, open_questions: 2, flags: ["helpmee"], created_at: at(1), state_since: at(7), project_role: "section",
+      lease_expires_at: null, estimate: null, priority: 1, board_id: p.id, open_questions: 2, flags: ["helpmee"], created_at: at(1), state_since: at(7), project_role: "section", scheduled: null,
     });
     expect(b.jobs.building[1].state_since).toBe(at(3));
     expect(await read(await deviceCall(work, "GET", `/boards/${p.id}`))).toEqual(b);
+  });
+
+  it("test_357b5ef1 a held draft carries its schedule, a plain draft null", async () => {
+    const p = await newProject();
+    await db.prepare("DELETE FROM jobs WHERE project_id = ?").bind(p.id).run();
+    await job("h-first", { project: p.id, created: 1 });
+    await job("h-timed", { project: p.id, state: "draft", created: 2 });
+    await job("h-after", { project: p.id, state: "draft", created: 3 });
+    await job("h-plain", { project: p.id, state: "draft", created: 4 });
+    await db.prepare("UPDATE jobs SET start_at = ? WHERE id = 'h-timed'").bind(at(600)).run();
+    await db.prepare("UPDATE jobs SET after_job_id = 'h-first', after_delay_min = 30 WHERE id = 'h-after'").run();
+
+    const b = await read(await personCall("GET", `/boards/${p.id}`));
+    const none = { start_at: null, after_job_id: null, after_delay_min: null, trigger_failed: false, released_at: null, due_at: null };
+    expect(b.jobs.draft.map((j) => [j.id, j.scheduled])).toEqual([
+      ["h-timed", { ...none, start_at: at(600), due_at: at(600) }],
+      ["h-after", { ...none, after_job_id: "h-first", after_delay_min: 30 }],
+      ["h-plain", null],
+    ]);
   });
 
   it("a standing board: mode, goal and state are null, and only its own jobs", async () => {
