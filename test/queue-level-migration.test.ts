@@ -22,9 +22,9 @@ describe("migration queue_level", () => {
     await applyD1Migrations(db, all);
   });
 
-  it("a priority the owner changed on an open job is the owner's", async () => {
-    const { results } = await db.prepare("SELECT id FROM jobs WHERE priority_by_owner = 1").all();
-    expect(results).toEqual([{ id: "approved-1" }]);
+  it("a priority the owner changed is the owner's, on a closed job too: it can reopen", async () => {
+    const { results } = await db.prepare("SELECT id FROM jobs WHERE priority_by_owner = 1 ORDER BY id").all();
+    expect(results).toEqual([{ id: "approved-1" }, { id: "closed" }]);
   });
 
   it("existing jobs keep their priority, start with no rise and no mark, and a waiting one counts from its state's start", async () => {

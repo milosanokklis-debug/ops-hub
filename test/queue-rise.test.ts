@@ -119,6 +119,26 @@ describe("ways into a waiting state", () => {
     expect((await row(id)).waiting_since).toBe(new Date(now).toISOString());
   });
 
+  it("after a lost lease the next level takes 24 hours, not the hours the kept rise took", async () => {
+    const id = await seed("building", { rise: 1, claimed: d.id, lease: past() });
+    const now = Date.now();
+    await expireLeases(db, now);
+    await raiseWaiting(db, now + 23 * HOUR);
+    expect(await level(id)).toBe(2);
+    await raiseWaiting(db, now + 24 * HOUR);
+    expect(await level(id)).toBe(1);
+  });
+
+  it("a rise kept over a lost lease ends with a new priority and with a failed run", async () => {
+    const [set, failed] = [await seed("building", { rise: 1, claimed: d.id, lease: past() }), await seed("building", { rise: 1, claimed: d.id, lease: past() })];
+    await expireLeases(db, Date.now());
+    await ok(personCall("POST", `/jobs/${set}/priority`, { priority: 2 }));
+    await db.prepare("UPDATE jobs SET state = 'building', claimed_by = ?, lease_expires_at = ? WHERE id = ?").bind(d.id, live(), failed).run();
+    await ok(deviceCall(d, "POST", `/queue/${failed}/complete`, { result: "failed" }));
+    await raiseWaiting(db, Date.now() + HOUR);
+    expect([(await row(set)).queue_rise, (await row(failed)).queue_rise]).toEqual([0, 0]);
+  });
+
   it.each([["building", "approved"], ["qualifying", "qualifying"]])("a failed run of a %s job resets the rise and marks it", async (state, to) => {
     const id = await seed(state, { rise: 1, claimed: d.id, lease: live() });
     await ok(deviceCall(d, "POST", `/queue/${id}/complete`, { result: "failed" }));

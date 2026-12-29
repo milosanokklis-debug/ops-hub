@@ -15,7 +15,6 @@ let n = 0;
 
 interface Stored { priority: number; standing_board: string | null; priority_by_owner: number; attempts: number; created_at: string; updated_at: string }
 const COLS = "priority, standing_board, priority_by_owner, attempts, created_at, updated_at";
-/** The one stored job matching `where`: its [priority, board, set by the owner]; its counters must be a new job's. */
 async function stored(where: string, ...binds: unknown[]) {
   const { results } = await db.prepare(`SELECT ${COLS} FROM jobs WHERE ${where}`).bind(...binds).all<Stored>();
   expect(results).toHaveLength(1);
@@ -111,7 +110,20 @@ describe("plan sections carry a priority", () => {
     expect(await priorities(await put(p.id, [sec("a", [], { priority: 1 }), sec("b", ["a"])]))).toEqual([1, 2]);
     expect(await priorities(await put(p.id, [sec("a"), sec("b", ["a"], { priority: 3 })]))).toEqual([1, 3]);
     await projectsLoop(db, T);
-    expect(await stored("project_id = ? AND section_key = 'a'", p.id)).toEqual([1, null, 0]);
+    expect(await stored("project_id = ? AND section_key = 'a'", p.id)).toEqual([1, null, 1]);
+  });
+
+  it("an agent sets a section's but never changes the owner's", async () => {
+    const p = await active();
+    const byAgent = (sections: unknown[]) => deviceCall(work, "PUT", `/projects/${p.id}/sections`, { sections });
+    expect(await priorities(await byAgent([sec("a", [], { priority: 3 }), sec("b", ["a"])]))).toEqual([3, 2]);
+    expect(await priorities(await byAgent([sec("a", [], { priority: 1 }), sec("b", ["a"])]))).toEqual([1, 2]);
+    await put(p.id, [sec("a"), sec("b", ["a"], { priority: 3 })]);
+    expect((await byAgent([sec("a"), sec("b", ["a"], { priority: 1 })])).status).toBe(403);
+    expect(await priorities(await byAgent([sec("a", [], { priority: 2 }), sec("b", ["a"], { priority: 3 })]))).toEqual([2, 3]);
+    expect(await priorities(await byAgent([sec("a"), sec("b", ["a"])]))).toEqual([2, 3]);
+    await projectsLoop(db, T);
+    expect(await stored("project_id = ? AND section_key = 'a'", p.id)).toEqual([2, null, 0]);
   });
 
   it("a bad one is 422 and changes nothing", async () => {

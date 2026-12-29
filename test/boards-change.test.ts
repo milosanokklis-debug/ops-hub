@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
-import { countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { accessToken, countRows, deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
 import { newProject } from "./project-helpers";
 
 const db = env.DB;
@@ -225,6 +225,21 @@ describe("who may change a job's priority or board (v3.104)", () => {
     }
     const plain = await personCall("POST", "/jobs", { lane: "work", repo: "o/r", path: ".", title: "t", prompt: "p", idempotency_key: `owner-p-${++n}` });
     expect((await byAgent(((await plain.json()) as { id: string }).id)).status).toBe(200);
+  });
+
+  it("a console turn and another person or service token do not change it either, nor make their own choice the owner's", async () => {
+    const others = [{ sub: "", common_name: "other.access" }, { email: "someone@example.edu" }].map((claims) => async (id: string, p: number) =>
+      personCall("POST", `/jobs/${id}/priority`, { priority: p }, await accessToken(claims)));
+    const turn = await consoleTurn(work);
+    for (const set of [...others, (id: string, p: number) => consoleCall(work, "POST", `/console/jobs/${id}/priority`, { priority: p }, turn)]) {
+      const id = await job();
+      expect((await set(id, 3)).status).toBe(200);
+      expect((await set(id, 3)).status).toBe(200);
+      expect(await countRows("jobs", "id = ? AND priority = 3 AND priority_by_owner = 0", id)).toBe(1);
+      expect((await priority(id, 1)).status).toBe(200);
+      expect(await refusal(await set(id, 3))).toEqual([403, "forbidden"]);
+      expect(await row(id)).toMatchObject({ priority: 1 });
+    }
   });
 
   it("the owner picking the level a job already has makes it the owner's, and keeps its rise", async () => {
