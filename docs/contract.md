@@ -3412,7 +3412,7 @@ and the facts that show whether it works. The hub records; it judges nothing.
     `started`, `ended` or `dropped`. `event` is the listener's key of the event, `line` its one line (300 characters).
     `ended` needs an `outcome` of `done`, `failed`, `stopped` (stopped by a login or usage limit, the event goes back to
     waiting) or `unknown`; `dropped` one of `gone` (no longer true), `returned`, `capped`, `not_started`. Only `ended` has
-    `started_at`.
+    `started_at`, never after its `at`.
   - A step is stored once: the same `event`, `step` and `run_key` (without a run: `at`) again stores nothing, so a report may
     be sent again.
   - `state`: `{ at, running, waiting, runs, runs_day, limit, hold }`. `running` is null or `{ event, kind, line, job_id, since }`;
@@ -3424,7 +3424,8 @@ and the facts that show whether it works. The hub records; it judges nothing.
   - `entries`, newest first, 30 a page: `{ seq, board_id, at, source, job_id, text, actor, step, event, kind, run_key, outcome,
     started_at, acted, read_at, reply_to, proposal }`. `source` is `event` (a step), `action` (a log entry that starts with
     `manager:`; one the manager raised to the owner starts with `manager: escalate:`), `message` (the owner's) or `reply`.
-    `acted` on an ended run tells whether the board got an action or a reply between `started_at` and `at`.
+    `acted` on an ended run tells whether the board got an action or a reply between `started_at` and `at`: the PC's times
+    against the hub's, so it is only as exact as the PC's clock.
   - `?before=<older>` gives the next page; `older` is null on the last one. `?after=<newest>` gives what was stored since, up to
     100 entries; `newest` is then the cursor for the next read. Both together are 422.
   - `health`: `{ state, reported_at, device_seen_at, last_run }`; `state` as last reported (null: not recorded yet),

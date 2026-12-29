@@ -45,12 +45,14 @@ function stepBody(c: Ctx, v: unknown): unknown[] {
   const allowed: readonly string[] = OUTCOMES[step];
   if (!allowed.length && b.outcome !== undefined) throw badBody(`a ${step} step has no outcome`);
   if (step !== "ended" && b.started_at !== undefined) throw badBody("only an ended step has started_at");
+  const at = pastTime(c, b.at, "at");
+  const startedAt = b.started_at === undefined ? null : pastTime(c, b.started_at, "started_at");
+  if (startedAt && startedAt > at) throw badBody("started_at is after at");
   const runKey = str(b.run_key, "run_key", { optional: true, max: 100 }) ?? null;
   if (runKey && !/^[A-Za-z0-9._:-]+$/.test(runKey)) throw badBody("run_key has a character that is not allowed");
   return [
-    pastTime(c, b.at, "at"), str(b.job_id, "job_id", { optional: true, max: 200 }) ?? null, step, reqStr(b.event, "event", 200), kindOf(b.kind, "kind"),
-    reqStr(b.line, "line", MAX_LINE), runKey, allowed.length ? oneOf(b.outcome, "outcome", allowed) : null,
-    b.started_at === undefined ? null : pastTime(c, b.started_at, "started_at"),
+    at, str(b.job_id, "job_id", { optional: true, max: 200 }) ?? null, step, reqStr(b.event, "event", 200), kindOf(b.kind, "kind"),
+    reqStr(b.line, "line", MAX_LINE), runKey, allowed.length ? oneOf(b.outcome, "outcome", allowed) : null, startedAt,
   ];
 }
 
