@@ -241,3 +241,22 @@ it("a classic project and its jobs read as before when other jobs change (v3.104
   expect(await reads()).toEqual(before);
   expect(await countRows("project_changes", "project_id = ?", p.id)).toBe(total);
 });
+
+describe("a new job has a board its lane's PM can work on", () => {
+  it.each([
+    ["personal", undefined, "general-personal"], ["work", undefined, "general-work"], ["hub", undefined, "general-hub"],
+    ["hub", 0, "hub-fixes"], ["hub", 1, "hub-fixes"], ["hub", 2, "general-hub"], ["hub", 3, "agent-improvement"],
+  ] as const)("%s, priority %s: on %s, and a device of the lane reads the board with the job and logs on it", async (lane, p, board) => {
+    const made = await personCall("POST", "/jobs", {
+      lane, repo: "milosanokklis-debug/ops-hub", path: ".", title: "T", prompt: "P", idempotency_key: `new-${++n}`, ...(p === undefined ? {} : { priority: p }),
+    });
+    expect(made.status).toBe(201);
+    const { id, board_id } = (await made.json()) as { id: string; board_id: string };
+    expect(board_id).toBe(board);
+    const d = await makeDevice(lane);
+    const view = (await (await deviceCall(d, "GET", `/boards/${board}`)).json()) as { board: { lane: string }; jobs: Record<string, { id: string }[]> };
+    expect(view.board.lane).toBe(lane);
+    expect(Object.values(view.jobs).flat().map((j) => j.id)).toContain(id);
+    expect((await deviceCall(d, "POST", `/boards/${board}/log`, { text: "manager: note: seen" })).status).toBe(201);
+  });
+});
