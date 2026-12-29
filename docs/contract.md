@@ -3424,7 +3424,7 @@ in one. The rules of v3.92 hold: a live turn a verified owner started, one lane 
   Concierge route.
 - **Log.** Each write adds one `concierge.action` event. For a new project its subject is the project id, and its data has
   `project_id` and a null `job_id`; for a job in a project it is the job's, as in v3.92. The same `idempotency_key` again
-  answers 200 with the first one and logs nothing.
+  answers 200 with the first one and logs nothing; for a job whose project is done or archived by then it is 409.
 - **D1 reads.** No new query: the Concierge reads a lane's projects about 20 times a day and one of them in full about 20 times,
   about 13k rows a day, in `budget/d1-budget.json`.
 - **Order.** Hub, then controller. A hub before v3.120 answers 404.
