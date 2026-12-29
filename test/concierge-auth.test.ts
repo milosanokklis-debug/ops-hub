@@ -250,6 +250,47 @@ describe("the Concierge's projects (v3.120)", () => {
     expect(await count()).toEqual(before);
   });
 
+  it.each(LANES)("reads a %s project and creates a PLAN job in it, also when the project runs in AUTO, logged once", async (lane) => {
+    const t = await conciergeTurn();
+    const p = await newProject({ lane, repos: [HUB_REPO], mode: "managed", goal: "G" });
+    await env.DB.prepare("UPDATE projects SET state = 'active', drive = 'auto' WHERE id = ?").bind(p.id).run();
+    const at = `${projects(lane)}/${p.id}`;
+    const b = { title: "Add a filter", prompt: "Filter by course", idempotency_key: `cc-pjob-${++n}` };
+    const made = async () => {
+      const r = await consoleCall(hub, "POST", `${at}/jobs`, b, t.token);
+      return [r.status, ((await r.json()) as Job).id] as const;
+    };
+    const [status, id] = await made();
+    expect(status).toBe(201);
+    expect(await env.DB.prepare("SELECT lane, project_id, project_role, drive, repo, created_by FROM jobs WHERE id = ?").bind(id).first())
+      .toEqual({ lane, project_id: p.id, project_role: "change", drive: "plan", repo: HUB_REPO, created_by: "concierge" });
+    expect(await made()).toEqual([200, id]);
+    expect(await actions(id)).toEqual([{ actor: "concierge", lane, command: "project-job", job_id: id, turn_id: t.turn_id, owner: "owner@example.edu" }]);
+    const read = (await (await consoleCall(hub, "GET", at, undefined, t.token)).json()) as Project;
+    expect(read).toMatchObject({ id: p.id, lane, sections: [] });
+    expect(read.jobs.map((j) => j.id)).toContain(id);
+  });
+
+  it("refuses a job in another lane's, an ended or an unknown project, a repo outside hub_repos and a drive, writing nothing", async () => {
+    const t = await conciergeTurn();
+    const mine = await newProject({ lane: "hub", repos: [HUB_REPO] });
+    const other = await newProject({ lane: "work" });
+    const done = await newProject({ lane: "hub", repos: [HUB_REPO] });
+    await env.DB.prepare("UPDATE projects SET state = 'done' WHERE id = ?").bind(done.id).run();
+    const count = async () => [await countRows("jobs"), await countRows("events"), await countRows("project_changes")];
+    const before = await count();
+    const cases: [string, Record<string, unknown>, number, string][] = [
+      [other.id, {}, 403, "wrong_lane"], ["nope", {}, 404, "not_found"], [done.id, {}, 409, "bad_state"], [mine.id, { repo: "someone/else" }, 403, "not_hub_repo"],
+      [mine.id, { drive: "auto" }, 422, "bad_body"], [mine.id, { drive: "plan" }, 422, "bad_body"], [mine.id, { priority: 0 }, 422, "bad_body"], [mine.id, { title: undefined }, 422, "bad_body"],
+    ];
+    for (const [id, extra, status, error] of cases) {
+      const r = await consoleCall(hub, "POST", `${projects("hub")}/${id}/jobs`, { title: "T", prompt: "P", idempotency_key: `cc-pjob-${++n}`, ...extra }, t.token);
+      expect([r.status, await errorOf(r)], `${id} ${JSON.stringify(extra)}`).toEqual([status, error]);
+    }
+    expect((await consoleCall(hub, "GET", `${projects("hub")}/${other.id}`, undefined, t.token)).status).toBe(403);
+    expect(await count()).toEqual(before);
+  });
+
   it("has no route that starts a project or changes its drive, limits, goal, sections or schedules", async () => {
     const t = await conciergeTurn();
     const { id } = await newProject({ mode: "managed", goal: "G" });
