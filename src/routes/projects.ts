@@ -512,8 +512,11 @@ async function createJob(c: Ctx): Promise<Response> {
   return json((await withQuestions(db, [row as JobRow]))[0], wtoken === token ? 201 : 200);
 }
 
-/** v3.77: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on `projects`). */
-const FINISHABLE = `state = 'active' AND drive = 'auto'
+/**
+ * v3.77: an active AUTO project whose sections are all done or skipped and whose non-plan jobs have all ended (SQL on
+ * `projects`). v3.116: a managed one also has its end written, because that queues its check.
+ */
+const FINISHABLE = `state = 'active' AND drive = 'auto' AND (mode IS NOT 'managed' OR verify_requested_at IS NOT NULL)
   AND EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id)
   AND NOT EXISTS (SELECT 1 FROM project_sections s WHERE s.project_id = projects.id AND s.skipped_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = s.job_id AND j.state = 'done'))
@@ -526,7 +529,7 @@ async function finish(c: Ctx): Promise<Response> {
   const proof = reqStr(b.proof, "proof", 4000);
   const p = await head(c, c.params[0]);
   if (!(await write(c, p.id, "state = 'done', verified_at = ?", [iso(c.now)], FINISHABLE, [], "project.state", { kind: "scope", text: `manager: verified: ${proof}` })))
-    throw new HttpError(409, "not_ready", "the project finishes only when it is active and AUTO, every section is done or skipped and no non-plan job is open");
+    throw new HttpError(409, "not_ready", "the project finishes only when it is active and AUTO, every section is done or skipped and no non-plan job is open; a managed one also needs verify_requested_at");
   return json(await full(c.env.DB, await head(c, p.id)));
 }
 

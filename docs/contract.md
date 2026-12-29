@@ -118,6 +118,7 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
 | New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
+| GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -2349,7 +2350,7 @@ the PC saves the session as before.
 - **POST /projects/:id/finish** `{proof}` (device or person; `proof` 1 to 4000 characters). Sets `state='done'` and
   `verified_at`, logs a `scope` change `manager: verified: <proof>`, and answers the project. 409 `not_ready` unless the
   project is `active` and AUTO, has sections, every section is done or skipped, and no non-plan job of the project is
-  open (state other than done, failed or dead). It does not need `verify_requested_at`.
+  open (state other than done, failed or dead). It does not need `verify_requested_at`, except in a managed project (v3.116).
 - **Fields.** `verify_requested_at` and `verified_at` (ISO time or null) on GET /projects/:id and on GET /projects
   rows. Migration 0051.
 - **GET /projects/:id `jobs[]`** also carry `auto_retries` (the v3.48 count of the hub's retries of a dead AUTO job;
@@ -2743,7 +2744,7 @@ A finished job gets a check: the Taskmaster tests it end to end and the hub stor
 **The queue** (`loop:checks`, every 5 minutes). A check is `waiting`, `checking` or `settled`; a job has at most one that
 is not settled. Its `trigger`: `done` (the job finished), `fix_done` (every fix job of its last check ended), `todo_ticked`
 (the owner did a step), `backlog` (once: at most 20 jobs per lane finished in the 7 days before migration 0061). No check:
-auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
+jobs of a managed project when they finish (v3.116), auditor jobs, project plan jobs, update notices, cancelled jobs, v1 jobs, jobs without a stored handoff, and fix jobs a
 check filed. The waiting check of a job that is cancelled settles as `cannot_verify`. Setting `taskmaster_daily` (0..200, default 24) caps the runs per lane and UTC day; 0 turns them off.
 
 | Route | Who | Rule |
@@ -3275,7 +3276,7 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
   an array of none or one. Without them the answer is unchanged. Null means not known: `ci_runs` of a job created before
   migration 0080, cost and tokens of a job whose runs reported none or were pruned after 30 days.
 - **CI runs.** Each completed `workflow_run` webhook on the branch `ops/<job id>` of the job's repo or a related repo counts
-  one, once per delivery.
+  one, once per delivery. A run with the conclusion `skipped` (a push to a draft PR) does not count (v3.116).
 - **File.** A device, for a job of its lane (else 403): POST /efficiency-proposals `{cause, board_id, title, job_id, evidence,
   excess_minutes, excess_usd}`. `board_id` is `agent-improvement` or `hub-fixes`. The live proposal of the cause gets the
   evidence, one row per job; without a live one it is created (201, else 200). Live is open, accepted with an open fix job,
@@ -3317,3 +3318,20 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Storage.** Migration 0082, table `fast_fixes`, one indexed query per read, about 5 writes per fast fix.
 - **Client 0.64.0:** `openFastFix`, `setFastFix`; types `FastFix`, `FastFixState`, `FastFixInput`, `FastFixStep`; `fast_fixes` on
   `Project` and `Board`.
+
+## Contract v3.116: one Taskmaster check per managed project
+
+- **Managed projects.** A finished job of a project with `mode: managed` queues no check: not in `loop:checks`, not in the
+  backlog, not when it finishes again while a check runs. When every section is done or skipped, the write that sets
+  `verify_requested_at` (AUTO) or `state: done` (PLAN) also queues one check, trigger `done`, on the project's section job
+  that finished last. It happens once per project; a job that v3.97 leaves out is passed over.
+  While a recheck of one of its section jobs runs, that write waits for a later loop. A recheck still waiting on the last
+  job is the project's check. POST /projects/:id/finish answers 409 `not_ready` until `verify_requested_at` is set.
+- **Rechecks stay.** `fix_done` and `todo_ticked` work as in v3.97, also in a managed project.
+- **Everything else** is checked as before: classic projects, standing boards and jobs without a project.
+- **For the device.** The check looks like any other. The device sees from the project (`mode`, `verify_requested_at`,
+  `state`) that it covers the whole project, and tests the goal across the PRs of all its done jobs.
+- **D1 reads per day.** No new loop. `loop:checks` reads one project row per newly finished job; `loop:projects` reads more
+  only on the tick a project ends. opsctl reads a project's mode from GET /boards/:id, about 90 times a
+  day (`opsctl job`, a job of a project that is not active waiting in review, a check), and a managed project in full
+  for its check, about 8 times, with one GET /jobs/:id for each other finished job, about 40. Bounds are in `budget/d1-budget.json`.

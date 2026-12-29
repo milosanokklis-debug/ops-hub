@@ -18,6 +18,8 @@ const CHECKABLE = `j.state = 'done' AND j.flow = 'v3' AND COALESCE(j.handoff, ''
   AND j.title NOT LIKE 'update notices: %' AND NOT EXISTS (SELECT 1 FROM check_fixes m WHERE m.fix_job_id = j.id AND m.created = 1)`;
 /** SQL on `jobs j`: this finish of the job has no check yet. */
 const NEW_FINISH = "NOT EXISTS (SELECT 1 FROM job_checks c WHERE c.job_id = j.id AND c.job_closed_at IS j.closed_at)";
+/** SQL on `jobs j`: v3.116, a managed project gets one check at its end (queueProjectEnd), not one per finished job. */
+const NOT_MANAGED = "NOT EXISTS (SELECT 1 FROM projects mp WHERE mp.id = j.project_id AND mp.mode = 'managed')";
 /** The partial index jobs_closed needs its predicate and expression spelled literally: https://www.sqlite.org/expridx.html */
 const CLOSED_JOBS = "jobs j INDEXED BY jobs_closed WHERE j.state IN ('done', 'failed')";
 export const ENDED = "('done', 'failed', 'dead')";
@@ -33,7 +35,17 @@ function queue(db: D1Database, trigger: string, at: string, from: string, binds:
 
 /** Queues the check of one job that finished again while its last check ran. */
 export const queueFinish = (db: D1Database, jobId: string, at: string) =>
-  queue(db, "done", at, `jobs j WHERE j.id = ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [jobId]);
+  queue(db, "done", at, `jobs j WHERE j.id = ? AND ${CHECKABLE} AND ${NEW_FINISH} AND ${NOT_MANAGED}`, [jobId]);
+
+/** SQL on `projects`: v3.116, a managed project's end waits for a running recheck of a section job: that job could not get the end's check. */
+export const CAN_END = `(mode IS NOT 'managed' OR NOT EXISTS (SELECT 1 FROM project_sections s CROSS JOIN job_checks c ON c.job_id = s.job_id
+  WHERE s.project_id = projects.id AND s.skipped_at IS NULL AND c.state = 'checking'))`;
+
+/** Queues the one check of a managed project whose end was written with `token`: on its section job that finished last. */
+export const queueProjectEnd = (db: D1Database, projectId: string, token: string, at: string) =>
+  queue(db, "done", at, `projects p CROSS JOIN project_sections s ON s.project_id = p.id CROSS JOIN jobs j ON j.id = s.job_id
+    WHERE p.id = ? AND p.wtoken = ? AND p.mode = 'managed' AND s.skipped_at IS NULL AND ${CHECKABLE}
+    ORDER BY COALESCE(j.closed_at, '') DESC LIMIT 1`, [projectId, token]);
 
 /** Queues a fresh check for each job (or only `jobId`) with a ticked to-do no check has covered yet: claiming a check covers them. */
 export const queueTicked = (db: D1Database, at: string, jobId?: string) =>
@@ -97,9 +109,9 @@ export async function checksLoop(db: D1Database, nowMs: number): Promise<boolean
   const since = back(OVERLAP_MS);
   const cancelled = await settleCancelled(db, back(CANCELLED_MS), nowMs);
   const queued = await db.batch([
-    ...LANES.map((lane) => queue(db, "done", at, `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND ${CHECKABLE} AND ${NEW_FINISH}`, [lane, since])),
+    ...LANES.map((lane) => queue(db, "done", at, `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND ${CHECKABLE} AND ${NEW_FINISH} AND ${NOT_MANAGED}`, [lane, since])),
     ...(kv.checks_cursor === undefined ? LANES.map((lane) => queue(db, "backlog", at,
-      `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND COALESCE(j.closed_at, '') < ? AND ${CHECKABLE} AND ${NEW_FINISH}
+      `${CLOSED_JOBS} AND j.lane = ? AND COALESCE(j.closed_at, '') >= ? AND COALESCE(j.closed_at, '') < ? AND ${CHECKABLE} AND ${NEW_FINISH} AND ${NOT_MANAGED}
        ORDER BY COALESCE(j.closed_at, '') DESC LIMIT ${BACKLOG_PER_LANE}`, [lane, iso(Date.parse(from) - BACKLOG_MS), from])) : []),
     queueFixed(db, at),
     queueTicked(db, at),
