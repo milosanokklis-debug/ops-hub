@@ -30,15 +30,15 @@ const move = (id: string, board: string) => deviceCall(work, "POST", `/jobs/${id
 const stateOf = (id: string) => db.prepare("SELECT state FROM jobs WHERE id = ?").bind(id).first<string>("state");
 
 describe("no way around the owner's approval through a managed project (v3.109)", () => {
-  it("a managed project a device started by itself gives no approval right: today's self-approve rule stays", async () => {
+  it("a device gains no approval right through Start: it cannot start a managed project, only a person does", async () => {
     const id = await planned();
-    expect((await start(work, id)).status).toBe(200);
+    expect((await start(work, id)).status).toBe(403);
     const job = await waiting();
     await db.prepare("UPDATE jobs SET project_id = ?, project_role = 'change', standing_board = NULL WHERE id = ?").bind(id, job).run();
     const approve = async () => (await deviceCall(work, "POST", `/jobs/${job}/approve`, { note: "fits" })).status;
     expect(await approve()).toBe(403);
     expect(await stateOf(job)).toBe("awaiting_approval");
-    expect((await personCall("POST", `/projects/${id}/drive`, { drive: "auto" })).status).toBe(200);
+    expect((await personCall("POST", `/projects/${id}/state`, { state: "active" })).status).toBe(200);
     expect(await approve()).toBe(200);
   });
 

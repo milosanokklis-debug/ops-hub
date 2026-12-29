@@ -9,9 +9,15 @@ interface Job {
   questions: { id: string; answer: string | null; answered_by: string | null }[];
 }
 let seq = 0;
-const body = (drive: "plan" | "auto") => {
+const body = () => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", repo: "owner/chat", path: `src/${n}`, title: "Chat", prompt: "p", idempotency_key: `chat-${n}`, drive };
+  return { lane: "work", repo: "owner/chat", path: `src/${n}`, title: "Chat", prompt: "p", idempotency_key: `chat-${n}` };
+};
+/** A PLAN job as a talk, plan or audit job is; the API makes a job without a talk agent only in AUTO. */
+const newJob = async (drive: "plan" | "auto"): Promise<Job> => {
+  const j = (await (await personCall("POST", "/jobs", body())).json()) as Job;
+  await env.DB.prepare("UPDATE jobs SET drive = ? WHERE id = ?").bind(drive, j.id).run();
+  return j;
 };
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "opus", mode: "light", reasoning: "Small." };
 const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
@@ -22,7 +28,7 @@ const errorOf = async (r: Response) => ((await r.json()) as { error: string }).e
 
 /** A job of the given drive, submitted and claimed by Qualifier device d. */
 async function qualifying(d: TestDevice, drive: "plan" | "auto" = "plan"): Promise<Job> {
-  const j = (await (await personCall("POST", "/jobs", body(drive))).json()) as Job;
+  const j = await newJob(drive);
   expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
   expect((await post(d, "/queue/claim", { stage: "qualifying" })).status).toBe(200);
   return j;
@@ -57,7 +63,7 @@ describe("v3.25 owner chat messages and the job state", () => {
   });
 
   it("AC-3.1 in draft and qualifying the message is stored, unread, with no state change", async () => {
-    const j = (await (await personCall("POST", "/jobs", body("plan"))).json()) as Job;
+    const j = await newJob("plan");
     expect((await say(j.id, "first thought")).status).toBe(201);
     const got = await getJob(j.id);
     expect(got.state).toBe("draft");
@@ -75,7 +81,7 @@ describe("v3.25 owner chat messages and the job state", () => {
     await setState(j.id, "qualifying");
     expect((await say(j.id, "")).status).toBe(422);
     expect((await say(j.id, "x".repeat(20_001))).status).toBe(422);
-    const a = (await (await personCall("POST", "/jobs", body("auto"))).json()) as Job;
+    const a = await newJob("auto");
     expect((await say(a.id, "hi")).status).toBe(409);
     expect((await deviceCall(d, "POST", `/jobs/${a.id}/chat`, { text: "hi" })).status).toBe(404);
   });

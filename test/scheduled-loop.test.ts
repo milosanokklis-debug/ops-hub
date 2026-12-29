@@ -66,4 +66,19 @@ describe("scheduled loop (step 3)", () => {
     await scheduledLoop(db, T);
     expect(await job(id)).toMatchObject({ state: "draft", trigger_failed_at: null });
   });
+
+  it("a project schedule makes an AUTO change job, whatever drive its project was left in", async () => {
+    for (const drive of ["auto", "plan"]) {
+      const pid = `sl-p-${++n}-${crypto.randomUUID().slice(0, 8)}`;
+      await db.batch([
+        db.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, repos, idempotency_key, created_by, created_at, updated_at)
+          VALUES (?1, 'work', 'P', 'p', ?2, 'active', '["o/main"]', ?1, 'x', ?3, ?3)`).bind(pid, drive, iso(T)),
+        db.prepare(`INSERT INTO project_schedules (id, project_id, cadence, at_hhmm, title, prompt, next_run_at, created_by, created_at, updated_at)
+          VALUES (?1, ?1, 'daily', '09:00', 'Daily', 'p', ?2, 'x', ?2, ?2)`).bind(pid, iso(T - 60_000)),
+      ]);
+      await scheduledLoop(db, T);
+      const { results } = await db.prepare("SELECT drive, project_role, state FROM jobs WHERE project_id = ?").bind(pid).all();
+      expect(results, drive).toEqual([{ drive: "auto", project_role: "change", state: "qualifying" }]);
+    }
+  });
 });

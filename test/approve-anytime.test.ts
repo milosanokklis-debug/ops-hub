@@ -10,9 +10,15 @@ interface Job {
   questions: { id: string; answer: string | null }[];
 }
 let seq = 0;
-const body = (drive: "plan" | "auto") => {
+const body = () => {
   const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
-  return { lane: "work", repo: "owner/anytime", path: `src/${n}`, title: "Anytime", prompt: "p", idempotency_key: `anytime-${n}`, drive };
+  return { lane: "work", repo: "owner/anytime", path: `src/${n}`, title: "Anytime", prompt: "p", idempotency_key: `anytime-${n}` };
+};
+/** A PLAN job as a talk, plan or audit job is; the API makes a job without a talk agent only in AUTO. */
+const newJob = async (drive: "plan" | "auto"): Promise<Job> => {
+  const j = (await (await personCall("POST", "/jobs", body())).json()) as Job;
+  await env.DB.prepare("UPDATE jobs SET drive = ? WHERE id = ?").bind(drive, j.id).run();
+  return j;
 };
 const QUALIFY = { handoff: "# Handoff", brief: "Adds it.", agent: "ops-builder", tier: "opus", mode: "light", reasoning: "Small." };
 const post = (d: TestDevice, path: string, b?: unknown) => deviceCall(d, "POST", path, b);
@@ -23,7 +29,7 @@ const errorOf = async (r: Response) => ((await r.json()) as { error: string }).e
 
 /** A job claimed by Qualifier d, qualified once and sent back by an owner chat message (qualifying, handoff stored). */
 async function sentBack(d: TestDevice, drive: "plan" | "auto" = "plan"): Promise<Job> {
-  const j = (await (await personCall("POST", "/jobs", body(drive))).json()) as Job;
+  const j = await newJob(drive);
   expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
   expect((await post(d, "/queue/claim", { stage: "qualifying" })).status).toBe(200);
   expect((await post(d, `/queue/${j.id}/qualify`, QUALIFY)).status).toBe(200);
@@ -75,7 +81,7 @@ describe("v3.62 the owner approves a stored handoff any time", () => {
   });
 
   it("(d) a qualifying job with no stored handoff is 409 bad_state", async () => {
-    const j = (await (await personCall("POST", "/jobs", body("plan"))).json()) as Job;
+    const j = await newJob("plan");
     expect((await personCall("POST", `/jobs/${j.id}/submit`)).status).toBe(200);
     await env.DB.prepare("UPDATE jobs SET agent = 'ops-builder', tier = 'opus', mode = 'light' WHERE id = ?").bind(j.id).run();
     const r = await approve(j.id);

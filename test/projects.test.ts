@@ -122,19 +122,44 @@ async function startSection(pid: string, key: string, state: string, note: strin
 }
 
 describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () => {
-  it("step 4: going active needs a section; a device may only start, pause and resume", async () => {
+  it("step 4: going active needs a section; only a person starts it, a device may pause and resume", async () => {
     const w = await makeDevice("work");
     const p = await newProject();
+    const byDevice = (state: string) => deviceCall(w, "POST", `/projects/${p.id}/state`, { state });
     expect(await errorOf(await post(p.id, "/state", { state: "active" }))).toBe("bad_state");
     await putSections(p.id, [sec("a")]);
-    const act = await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "active" });
-    expect(act.status).toBe(200);
-    expect(((await act.json()) as Project).state).toBe("active");
-    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "paused" })).status).toBe(200);
+    expect((await byDevice("active")).status).toBe(403);
+    expect((await getProject(p.id)).state).toBe("planning");
+    expect((await post(p.id, "/state", { state: "active" })).status).toBe(200);
+    expect((await byDevice("paused")).status).toBe(200);
+    expect(await (await byDevice("active")).json()).toMatchObject({ state: "active", drive: "auto" });
+    expect((await byDevice("paused")).status).toBe(200);
     expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "archived" })).status).toBe(403);
     expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "done" })).status).toBe(403);
     expect((await post(p.id, "/state", { state: "archived" })).status).toBe(200);
-    expect((await getProject(p.id)).changes.filter((c) => c.kind === "scope")).toHaveLength(3);
+    expect((await getProject(p.id)).changes.filter((c) => c.kind === "scope")).toHaveLength(5);
+  });
+
+  it("AUTO from Start: a start and a resume set AUTO in the same write, back to planning sets PLAN", async () => {
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    const move = async (state: string) => (await (await post(p.id, "/state", { state })).json()) as Project;
+    expect(p.drive).toBe("plan");
+    expect(await move("active")).toMatchObject({ state: "active", drive: "auto" });
+    expect(await move("paused")).toMatchObject({ state: "paused", drive: "auto" });
+    expect(await move("active")).toMatchObject({ state: "active", drive: "auto" });
+    expect(await move("planning")).toMatchObject({ state: "planning", drive: "plan" });
+    expect(await move("active")).toMatchObject({ state: "active", drive: "auto" });
+  });
+
+  it("AUTO from Start: a resume sets AUTO on a project still in PLAN, and a device cannot start one that way", async () => {
+    const w = await makeDevice("work");
+    const p = await newProject();
+    await putSections(p.id, [sec("a")]);
+    expect((await post(p.id, "/state", { state: "paused" })).status).toBe(200);
+    expect((await deviceCall(w, "POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(403);
+    expect(await getProject(p.id)).toMatchObject({ state: "paused", drive: "plan" });
+    expect(await (await post(p.id, "/state", { state: "active" })).json()).toMatchObject({ state: "active", drive: "auto" });
   });
 
   it("v3.30: a person starting the project closes its plan job as done (not cancelled), lease cleared", async () => {
@@ -173,8 +198,11 @@ describe("v3.27 project state, drive, retry, skip, manual jobs and changes", () 
     expect(again.status).toBe(200);
     const j1 = (await r1.json()) as Job;
     const j2 = (await r2.json()) as Job;
-    expect(j1).toMatchObject({ state: "qualifying", project_role: "change", project_id: p.id, drive: "plan", repo: "o/main" });
+    expect(j1).toMatchObject({ state: "qualifying", project_role: "change", project_id: p.id, drive: "auto", repo: "o/main" });
     expect(j2).toMatchObject({ state: "qualifying", project_role: "change", drive: "auto", repo: "o/side" });
+    const plan = await post(p.id, "/jobs", { title: "Fix 4", prompt: "p", idempotency_key: `m4-${p.id}`, drive: "plan" });
+    expect(plan.status).toBe(422);
+    expect(((await plan.json()) as { detail: string }).detail).toContain("always runs in AUTO");
     const got = await getProject(p.id);
     expect(got.jobs.filter((j) => j.project_role === "change" && j.state === "qualifying")).toHaveLength(2);
     expect(got.changes.filter((c) => c.kind === "job")).toHaveLength(2);
@@ -560,7 +588,6 @@ describe("v3.77 POST /projects/:id/finish", () => {
     const p = await newProject();
     expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
     expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
-    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
     await tick(Date.parse("2026-12-02T12:00:00.000Z"));
     const [job] = (await getProject(p.id)).jobs.filter((j) => j.project_role === "section");
     return { p, job };
@@ -587,7 +614,7 @@ describe("v3.77 POST /projects/:id/finish", () => {
     expect((await finish(d, p.id, "again")).status).toBe(409);
   });
 
-  it("step 1: 409 not_ready for a PLAN project, or while a change job is open; 422 for a missing or long proof", async () => {
+  it("step 1: 409 not_ready while a change job is open; 422 for a missing or long proof", async () => {
     const d = await makeDevice("work");
     const { p, job } = await autoActive();
     await env.DB.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").bind(job.id).run();
@@ -597,9 +624,6 @@ describe("v3.77 POST /projects/:id/finish", () => {
     const cid = ((await change.json()) as { id: string }).id;
     expect(await errorOf(await finish(d, p.id, "proof"))).toBe("not_ready");
     await env.DB.prepare("UPDATE jobs SET state = 'dead' WHERE id = ?").bind(cid).run();
-    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "plan" })).status).toBe(200);
-    expect(await errorOf(await finish(d, p.id, "proof"))).toBe("not_ready");
-    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
     expect((await finish(d, p.id, "proof")).status).toBe(200);
   });
 });
@@ -612,7 +636,7 @@ describe("v3.76 workspace projects", () => {
     const r = await personCall("POST", "/projects", body({ lane: "hub", kind: "workspace", repos: undefined }));
     expect(r.status).toBe(201);
     const ws = (await r.json()) as Project & { kind: string };
-    expect(ws).toMatchObject({ kind: "workspace", state: "active", repos: [], jobs: [] });
+    expect(ws).toMatchObject({ kind: "workspace", state: "active", drive: "auto", repos: [], jobs: [] });
     expect(ws.changes).toEqual([expect.objectContaining({ kind: "scope", text: "workspace created" })]);
     expect((await personCall("GET", `/projects/${ws.id}/console`)).status).toBe(200);
     const listed = (await (await personCall("GET", "/projects?lane=hub")).json()) as { id: string; kind: string }[];
@@ -626,7 +650,7 @@ describe("v3.76 workspace projects", () => {
     expect(await errorOf(await job("repo", { repo: "milosanokklis-debug/ops-hub" }))).toBe("bad_body");
     const a = (await (await job("a")).json()) as Job;
     const b = (await (await job("b")).json()) as Job;
-    expect(a).toMatchObject({ repo: null, project_id: ws.id, project_role: "change" });
+    expect(a).toMatchObject({ repo: null, project_id: ws.id, project_role: "change", drive: "auto" });
     await ready(a.id, "local-builder");
     await ready(b.id, "ops-builder");
     expect((await personCall("POST", `/jobs/${a.id}/approve`, {})).status).toBe(200);

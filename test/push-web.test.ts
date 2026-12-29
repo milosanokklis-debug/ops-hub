@@ -76,7 +76,6 @@ describe("HELPMEE notification (v3.88)", () => {
     const p = await newProject();
     expect((await personCall("PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
     expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
-    expect((await personCall("POST", `/projects/${p.id}/drive`, { drive: "auto" })).status).toBe(200);
     await projectsLoop(env.DB, now - 3 * 86_400_000);
     const job = await env.DB.prepare("SELECT id FROM jobs WHERE project_id = ? AND project_role = 'section'").bind(p.id).first<{ id: string }>();
     await env.DB.prepare("UPDATE jobs SET state = 'dead', attempts = 3, note = 'boom', auto_retries = 3, updated_at = ? WHERE id = ?").bind(new Date(now - 600 * 60_000).toISOString(), job!.id).run();

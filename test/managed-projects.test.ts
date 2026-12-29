@@ -40,17 +40,15 @@ describe("project mode and goal (v3.103)", () => {
     expect((await personCall("POST", "/projects", body({ goal: "x".repeat(4000) }))).status).toBe(201);
   });
 
-  it("a managed project with a section but no goal does not start, for a person or a device; it starts once a goal is set", async () => {
+  it("a managed project with a section but no goal does not start, it starts once a goal is set", async () => {
     const p = await managed();
     await plan(p.id);
-    for (const r of [await start(p.id), await deviceCall(work, "POST", `/projects/${p.id}/state`, { state: "active" })]) {
-      const no = await refusal(r);
-      expect([no.status, no.error]).toEqual([409, "bad_state"]);
-      expect(no.detail).toContain("goal");
-    }
+    const no = await refusal(await start(p.id));
+    expect([no.status, no.error]).toEqual([409, "bad_state"]);
+    expect(no.detail).toContain("goal");
     expect((await get(p.id)).state).toBe("planning");
     expect((await devicePatch(p.id, { goal: "Ship it" })).status).toBe(200);
-    expect((await deviceCall(work, "POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    expect((await start(p.id)).status).toBe(200);
     expect((await get(p.id)).state).toBe("active");
   });
 

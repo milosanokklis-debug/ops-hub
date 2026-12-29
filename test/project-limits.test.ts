@@ -153,11 +153,10 @@ describe("starting the project approves the draft (v3.108)", () => {
 
   it("a device or another service token does not start a project with a draft", async () => {
     const p = await drafted();
-    for (const r of [await deviceStart(p.id), await setState(p.id, "active", await service("other.access"))]) {
-      const no = await refusal(r);
-      expect(no).toMatchObject({ status: 403, error: "forbidden" });
-      expect(no.detail).toContain("limits");
-    }
+    expect((await deviceStart(p.id)).status).toBe(403);
+    const no = await refusal(await setState(p.id, "active", await service("other.access")));
+    expect(no).toMatchObject({ status: 403, error: "forbidden" });
+    expect(no.detail).toContain("limits");
     expect(await get(p.id)).toMatchObject({ state: "planning", limits: null, limits_draft: DRAFT });
   });
 
@@ -189,11 +188,11 @@ describe("starting the project approves the draft (v3.108)", () => {
     expect(no.detail).toContain("the project is no longer planning");
   });
 
-  it("without a draft a device starts it; pause and resume leave the limits alone", async () => {
+  it("without a draft a device does not start it either; pause and resume leave the limits alone", async () => {
     const p = await managed();
     await plan(p.id);
-    expect((await deviceStart(p.id)).status).toBe(200);
-    expect(await get(p.id)).toMatchObject({ state: "active", limits: null });
+    expect((await deviceStart(p.id)).status).toBe(403);
+    expect(await get(p.id)).toMatchObject({ state: "planning", limits: null });
     const q = await drafted();
     await setState(q.id);
     await setState(q.id, "paused");
@@ -201,10 +200,10 @@ describe("starting the project approves the draft (v3.108)", () => {
     expect((await get(q.id)).limits!.version).toBe(1);
   });
 
-  it("a project made classic again starts for a device and approves nothing", async () => {
+  it("starting a project made classic again approves no limits", async () => {
     const p = await drafted();
     await patch(p.id, { mode: "classic" });
-    expect((await deviceStart(p.id)).status).toBe(200);
+    expect((await setState(p.id)).status).toBe(200);
     expect((await get(p.id)).limits).toBeNull();
   });
 });

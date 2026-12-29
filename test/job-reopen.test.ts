@@ -112,7 +112,7 @@ describe("POST /jobs/:id/reopen", () => {
     }
     expect((await deviceCall(d, "POST", `/queue/${id}/progress`, { text: "PR open", pr_url: pr })).status).toBe(200);
     expect((await deviceCall(d, "PUT", `/projects/${p.id}/sections`, { sections: [sec("a")] })).status).toBe(200);
-    expect((await deviceCall(d, "POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
+    expect((await personCall("POST", `/projects/${p.id}/state`, { state: "active" })).status).toBe(200);
     expect(await jobRow(id)).toMatchObject({ state: "done", pr_url: pr });
     const r = await reopen(d, id, [pr]);
     expect(r.status).toBe(409);
