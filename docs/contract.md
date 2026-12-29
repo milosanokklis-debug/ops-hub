@@ -3360,7 +3360,8 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
     One in `merged` fails at any size. Not enough data: under 20 done jobs and none in `merged`.
 - **Limits of the numbers.** The cost compares averages, not equal jobs, so larger managed jobs look dearer. Run costs are
   deleted after 30 days, so `cost_per_job` can go back to not enough data. The PM's share is read from the text of its log
-  (`manager: <action>: ...`, written by opsctl); an entry in another form counts as not settled.
+  (`manager: <action>: ...`, written by opsctl). A call to the owner and an entry that only writes something down
+  (`note`, `remember`, `forget`, `propose`) are no action on the job.
 - **Switch.** PUT /managed-mode with `{default_mode, confirm_not_ready?}`, only for the owner: any other person, a service
   token of another site and a console turn get 403, and there is no route for a device. Turning `managed` on while a
   condition is not met answers 409 `not_ready` unless `confirm_not_ready` is true; back to `classic` never asks. A change

@@ -11,6 +11,8 @@ export const TARGETS = {
   cost_days: 30,
   sample_jobs: 100,
 } as const;
+/** Entries that are no action on the job: a call to the owner, or something the PM only wrote down. */
+const NO_ACTION = /^manager: (escalate|PM limit|note|remember|forget|propose):/;
 /** The PM logs an action just after it, so its entry may follow the end of the case. */
 const LOG_GRACE_MS = 10 * 60_000;
 
@@ -47,7 +49,7 @@ function settledByPm(c: Case, log: Entry[], helpmees: Flag[]): boolean {
   if (helpmees.some((f) => f.set_at >= c.from && f.set_at <= c.to!)) return false;
   if (c.question !== undefined) return log.some((e) => e.text.startsWith("manager: answer: ") && e.text.includes(`question ${c.question} on job ${c.job_id}`));
   const until = iso(Date.parse(c.to!) + LOG_GRACE_MS);
-  return log.some((e) => e.job_id === c.job_id && !/^manager: (escalate|PM limit):/.test(e.text) && e.created_at >= c.from && e.created_at <= until);
+  return log.some((e) => e.job_id === c.job_id && !NO_ACTION.test(e.text) && e.created_at >= c.from && e.created_at <= until);
 }
 
 /** What ends the failure `f`: the job's next retry (its own claim, or a retry of a dead job) or its end. One index seek per type; a list of types reads more. */
