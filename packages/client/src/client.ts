@@ -14,6 +14,7 @@ import type {
   CheckFilter, CheckFixInput, CheckFixResult, CheckResultInput, ClaimedCheck, JobCheck, JobCheckStatus, OwnerTodo, OwnerTodoFilter, OwnerTodoInput,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectPatch, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
   FastFix, FastFixInput, FastFixStep,
+  ManagedMode, ProjectMode,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -364,6 +365,10 @@ export function personClient(o: PersonClientOptions) {
     /** since: an event id (later ids) or an ISO time (later events); type: one event type (v2). */
     listEvents: (q?: { since?: string; type?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
     putSettings: (s: Partial<Settings>) => send<Settings>("PUT", "/settings", s),
+    /** v3.118: whether AI-managed mode is ready to become the main one, and the default mode of new projects. */
+    getManagedMode: () => send<ManagedMode>("GET", "/managed-mode"),
+    /** v3.118: owner only. 409 not_ready when a condition of managed mode is not met and confirm_not_ready is not true. */
+    setDefaultMode: (default_mode: ProjectMode, o?: { confirm_not_ready?: boolean }) => send<ManagedMode>("PUT", "/managed-mode", { default_mode, ...o }),
     putSchedule: (s: ScheduleInput) => send<ScheduleSynced>("PUT", "/schedule", s),
     /** v3.12: one command per targeted device; a device's pending or running command is returned instead of a new one. */
     createCommands: (c: CommandInput) => send<Command[]>("POST", "/commands", c),

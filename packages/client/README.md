@@ -147,6 +147,13 @@ branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 newest 20 that have. A device writes them with `openFastFix` and `setFastFix`. An older hub sends no `fast_fixes` and
 answers 404 to both calls. Rules: `docs/contract.md` v3.115.
 
+## Managed mode (0.65.0, contract v3.118)
+
+`getManagedMode()` tells a person whether AI-managed mode is ready to become the main one (four conditions with their
+numbers) and the default mode of new projects. `setDefaultMode(mode, { confirm_not_ready? })` changes that default; only the
+owner may, and turning `managed` on early without the flag answers 409 `not_ready`. An older hub answers 404 to both. Rules:
+`docs/contract.md` v3.118.
+
 ## Ref deletions (0.61.0, contract v3.111)
 
 `branchRepairs(jobId)` and `branchRepair(id)` also return a `RefDeletion` (`kind: "delete"`): one branch or `deleted/...` tag a
