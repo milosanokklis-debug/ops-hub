@@ -15,5 +15,5 @@ it("v3.115: a device opens a fast fix record and moves it on", async () => {
   expect(made.id).toBe("f1");
   await c.setFastFix("f1", { state: "merged" });
   expect(seen).toEqual([["POST", "/d/v1/fast-fixes", input], ["POST", "/d/v1/fast-fixes/f1", { state: "merged" }]]);
-  expect(pkg.version).toBe("0.65.0");
+  expect(pkg.version).toBe("0.67.0");
 });

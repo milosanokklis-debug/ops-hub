@@ -652,13 +652,19 @@
       "name": "GET /v1/boards/seed-p1",
       "runs_per_day": 960,
       "max_rows_read": 45,
-      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22), and at most 20 log entries (v3.109). v3.109: bound 60 -> 45 to make room for the managers' entries."
+      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22), and at most 20 log entries (v3.109). v3.109: bound 60 -> 45 to make room for the managers' entries. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /v1/boards/general-work",
       "runs_per_day": 960,
       "max_rows_read": 62,
-      "note": "v3.104: one standing board, polled as above; it has more open and done jobs than a project (measured 48). v3.113: bound 75 -> 62 (measured 48, 1.3 times) to make room for the board chat."
+      "note": "v3.104: one standing board, polled as above; it has more open and done jobs than a project (measured 48). v3.113: bound 75 -> 62 (measured 48, 1.3 times) to make room for the board chat. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /v1/boards",
@@ -679,7 +685,10 @@
       "name": "GET /d/v1/boards/seed-p1",
       "runs_per_day": 390,
       "max_rows_read": 45,
-      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log). v3.116: plus 90 reads of a project's mode: for QA Kevin opsctl job pr-ready, review, qa-request and done (about 50), and the listener every 10 minutes while it holds a review job of a project that is not active (about 20); the Taskmaster's check of a job of such a project (about 20). Active projects' modes come with GET /projects."
+      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log). v3.116: plus 90 reads of a project's mode: for QA Kevin opsctl job pr-ready, review, qa-request and done (about 50), and the listener every 10 minutes while it holds a review job of a project that is not active (about 20); the Taskmaster's check of a job of such a project (about 20). Active projects' modes come with GET /projects. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /d/v1/jobs/job-100",

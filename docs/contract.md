@@ -119,7 +119,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
 | New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
-| New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.65.0; an older hub answers 404; see v3.118 | v3.118 |
+| New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
+| GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3362,6 +3363,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   deleted after 30 days, so `cost_per_job` can go back to not enough data. The PM's share is read from the text of its log
   (`manager: <action>: ...`, written by opsctl). The actions that can settle an error are `answer`, `approve`, `cancel`,
   `retry`, `restart`, `devops` and `clear-flag`; any other entry, such as a note or a reply to the owner, does not.
+  `devops` is the manager raising that flag itself, so such a flag counts as settled by the PM even when someone else clears it.
 - **Switch.** PUT /managed-mode with `{default_mode, confirm_not_ready?}`, only for the owner: any other person, a service
   token of another site and a console turn get 403, and there is no route for a device. Turning `managed` on while a
   condition is not met answers 409 `not_ready` unless `confirm_not_ready` is true; back to `classic` never asks. A change
@@ -3370,4 +3372,13 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   that an agent proposes stay `classic`. No existing project changes.
 - **Storage.** One `kv` row, `default_project_mode`; without it, or with an unknown value, the default is `classic`. No migration.
 - **D1 reads per day.** GET about 10 and PUT about 5, at most 2,500 rows each; one `kv` read per project created without `mode`.
-- **Client 0.65.0:** `getManagedMode`, `setDefaultMode`; types `ManagedMode`, `ReadinessCondition`, `ReadinessCost`, `ReadinessState`.
+- **Client 0.67.0:** `getManagedMode`, `setDefaultMode`; types `ManagedMode`, `ReadinessCondition`, `ReadinessCost`, `ReadinessState`.
+
+## Contract v3.119: a board's jobs carry their schedule
+
+- **Read.** Each job of GET /boards/:id (and GET /d/v1/boards/:id) adds `scheduled`, with the shape and meaning it has on
+  GET /jobs/:id (v3.57): null for a job without a schedule; `released_at` is set once the job was released. A held draft
+  is a job in state `draft` with `scheduled` and `released_at` null in it.
+- **Unchanged.** Which jobs a board lists, GET /boards and GET /jobs?fields=summary.
+- **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
+- **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.

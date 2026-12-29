@@ -141,13 +141,18 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Schedules on a board (0.66.0, contract v3.119)
+
+Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
+schedule has null. An older hub sends no `scheduled`. Rules: `docs/contract.md` v3.119.
+
 ## Fast fixes (0.64.0, contract v3.115)
 
 `getProject(id)` and `getBoard(id)` carry `fast_fixes`: the fast fixes of a managed project that have not ended, then the
 newest 20 that have. A device writes them with `openFastFix` and `setFastFix`. An older hub sends no `fast_fixes` and
 answers 404 to both calls. Rules: `docs/contract.md` v3.115.
 
-## Managed mode (0.65.0, contract v3.118)
+## Managed mode (0.67.0, contract v3.118)
 
 `getManagedMode()` tells a person whether AI-managed mode is ready to become the main one (four conditions with their
 numbers) and the default mode of new projects. `setDefaultMode(mode, { confirm_not_ready? })` changes that default; only the
