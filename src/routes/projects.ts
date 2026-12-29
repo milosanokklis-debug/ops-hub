@@ -8,6 +8,7 @@ import { assertHubRepos } from "../hub-repos";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
+import { loadDefaultMode, PROJECT_MODES, type ProjectMode } from "../project-mode";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { fastFixesQuery } from "./fast-fixes";
@@ -22,8 +23,6 @@ const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, 
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 /** v3.76: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
 const KINDS = ["coding", "workspace"] as const;
-/** v3.103: a managed project needs a goal before it starts; a classic one works as before. */
-const PROJECT_MODES = ["classic", "managed"] as const;
 const MAX_REPOS = 10;
 const MAX_SECTIONS = 50;
 const SECTION_KEY = /^[a-z0-9-]{1,40}$/;
@@ -33,7 +32,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: (typeof PROJECT_MODES)[number]; goal: string | null; limits: string | null; limits_draft: string | null }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: ProjectMode; goal: string | null; limits: string | null; limits_draft: string | null }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -102,7 +101,7 @@ async function proposeProject(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["title", "proposal", "repos", "idempotency_key"]);
   if (b.idempotency_key !== `hub-improver:${id}`) throw badBody(`idempotency_key must be hub-improver:${id}`);
-  return insertProject(c, "hub", b, `hub-improver:${id}`);
+  return insertProject(c, "hub", { ...b, mode: "classic" }, `hub-improver:${id}`);
 }
 
 const WORKSPACE_CLASSIC = "a workspace starts at once, so it cannot be managed";
@@ -123,12 +122,14 @@ async function insertProject(c: Ctx, lane: Lane, b: Record<string, unknown>, key
   const proposal = reqStr(b.proposal, "proposal", 100_000);
   const repos = b.repos === undefined ? [] : repoList(b.repos, MAX_REPOS, 0);
   if (kind === "workspace" && repos.length) throw badBody("a workspace has no repos");
-  const mode = b.mode === undefined ? "classic" : oneOf(b.mode, "mode", PROJECT_MODES);
-  if (kind === "workspace" && mode === "managed") throw badBody(WORKSPACE_CLASSIC);
+  const named = b.mode === undefined ? undefined : oneOf(b.mode, "mode", PROJECT_MODES);
+  if (kind === "workspace" && named === "managed") throw badBody(WORKSPACE_CLASSIC);
   const goal = b.goal === undefined ? null : goalBody(b.goal);
   if (c.caller.lane && lane !== c.caller.lane) throw wrongLane();
   await assertHubRepos(c.env.DB, lane, repos);
   const db = c.env.DB;
+  // v3.118: only a coding project whose creator names no mode follows the owner's default.
+  const mode = named ?? (kind === "workspace" ? "classic" : await loadDefaultMode(db));
   const id = crypto.randomUUID();
   const token = newToken();
   const m = meta(c, "project.created");
