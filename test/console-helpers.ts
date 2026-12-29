@@ -31,3 +31,16 @@ export async function consoleTurn(d: TestDevice, kind: "owner" | "event" = "owne
   await env.DB.prepare("UPDATE consoles SET turn_kind = ? WHERE lane = ?").bind(kind, d.lane).run();
   return ((await r.json()) as { token: string }).token;
 }
+
+/** env.DB that runs `change` right before the batch holding a statement that matches `sql`, as another request landing between the read and the write. */
+export function changedBefore(sql: RegExp, change: () => Promise<unknown>): D1Database {
+  let due = false;
+  return new Proxy(env.DB, {
+    get(t, p) {
+      if (p === "prepare") return (q: string) => { due ||= sql.test(q); return t.prepare(q); };
+      if (p === "batch") return async (stmts: D1PreparedStatement[]) => { if (due) { due = false; await change(); } return t.batch(stmts); };
+      const v = Reflect.get(t, p);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}

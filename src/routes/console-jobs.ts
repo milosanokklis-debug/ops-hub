@@ -9,7 +9,7 @@ import { setBoard, setPriority } from "./boards";
 import { wrongLane } from "./tasks";
 import { create, get } from "./jobs/create";
 import { list } from "./jobs/list";
-import { addSchedule, createProject, listProjects, listSchedules, patchSchedule, stopSchedule, turnNote, turnProject } from "./projects";
+import { addSchedule, consoleProject, createJob, createProject, listProjects, listSchedules, patchSchedule, stopSchedule, turnNote, turnProject } from "./projects";
 import { allowMerge, approve, cancel, closeUnmet, reject, retry, setAfterMerge, setDrive, submit } from "./jobs/lifecycle";
 import { answer } from "./jobs/questions";
 import { approveInfra } from "./jobs/infra";
@@ -91,6 +91,8 @@ export const consoleJobRoutes: Route[] = [
   { method: "POST", pattern: /^\/console\/project\/changes$/, bases: ["device"], handler: anyJob(turnNote) },
   { method: "GET", pattern: /^\/console\/projects$/, bases: ["device"], handler: anyJob(listProjects) },
   { method: "POST", pattern: /^\/console\/projects$/, bases: ["device"], handler: laneOnly(createProject) },
+  { method: "GET", pattern: /^\/console\/projects\/([^/]+)$/, bases: ["device"], handler: onProject(consoleProject) },
+  { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/jobs$/, bases: ["device"], handler: laneOnly(createJob) },
   { method: "POST", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(addSchedule) },
   { method: "GET", pattern: /^\/console\/projects\/([^/]+)\/schedules$/, bases: ["device"], handler: onProject(listSchedules) },
   { method: "PATCH", pattern: /^\/console\/projects\/([^/]+)\/schedules\/([^/]+)$/, bases: ["device"], handler: onProject(patchSchedule) },
