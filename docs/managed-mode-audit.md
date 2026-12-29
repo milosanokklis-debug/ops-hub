@@ -260,7 +260,7 @@ Run in each repo: `grep -rnwi classic` over the source folders. These are all hi
 | personal-planner/src/app/api/ops/managed-mode/route.ts:22 | Accepts the two modes | Readiness page |
 | personal-planner/src/lib/ops/pm-chat-shape.ts:16 | Comment: classic has no PM | Kanban page |
 
-Not a branch: ops-controller/plugins/kit-design/skills/shadcn/design-system.md:64 names a look of a component library. ops-controller/README.md:11 and ops-controller/CLAUDE.md:29 are docs.
+Not a branch: ops-controller/plugins/kit-design/skills/shadcn/design-system.md:64 names a look of a component library. ops-controller/README.md:11 and ops-controller/CLAUDE.md:29 are docs. packages/client/README.md documents the client package, and packages/client/test/managed-mode.test.ts and packages/client/test/managed-projects.test.ts are its tests; they change together with the types.
 
 Branches that act on "managed" without the word classic, so a removal must visit them too: src/loops/checks.ts:22, src/routes/fast-fixes.ts:77, src/routes/projects.ts:320-324, ops-controller/opsctl/listen/project_manager.py:107-147, ops-controller/opsctl/listener.py:241-264, personal-planner/src/lib/ops/plan-approval.ts:8.
 
