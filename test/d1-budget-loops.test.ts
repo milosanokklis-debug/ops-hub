@@ -99,7 +99,7 @@ async function seedPmLog(): Promise<void> {
   const old = "2026-11-01T10:00:00.000Z";
   await env.DB.batch([
     env.DB.prepare(`INSERT OR IGNORE INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
-      SELECT 'pm-log-' || value, 'work', 'P', 'p', 'auto', 'active', 'managed', 'g', '[]', 'pm-log-' || value, 'seed', ?1, ?1 FROM json_each(?2)`).bind(old, n(20)),
+      SELECT 'pm-log-' || value, 'work', 'P', 'p', 'auto', 'paused', 'managed', 'g', '[]', 'pm-log-' || value, 'seed', ?1, ?1 FROM json_each(?2)`).bind(old, n(20)),
     env.DB.prepare(`INSERT OR REPLACE INTO pm_state (board_id, device_id, at, body) SELECT id, ?1, ?2, '{"running":null,"waiting":null,"runs":0,"runs_day":null,"limit":20,"hold":null}' FROM projects WHERE lane = 'work'`).bind(work.id, old),
     env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1 FROM json_each(?2)").bind(old, n(200)),
     env.DB.prepare(`INSERT OR IGNORE INTO pm_log (lane, board_id, at, source, step, event, kind, line, run_key, outcome, started_at)
