@@ -12,8 +12,8 @@ async function waiting(stage: Stage, priority: number, second: number, repo = `o
   const at = `2000-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
   const v1 = stage === "ready";
   await env.DB.prepare(
-    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, agent, tier, mode, branch, auditor, priority, queue_rise, queue_restarted)
-     VALUES (?1, ?9, ?2, '.', 't', 'p', ?1, ?3, 0, ?4, ?4, ?5, ?6, 'opus', 'light', ?1, ?7, ?8, ?10, ?11)`,
+    `INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, attempts, created_at, updated_at, flow, agent, tier, mode, branch, auditor, priority, queue_rise, queue_restarted, standing_board)
+     VALUES (?1, ?9, ?2, '.', 't', 'p', ?1, ?3, 0, ?4, ?4, ?5, ?6, 'opus', 'light', ?1, ?7, ?8, ?10, ?11, 'general-' || ?9)`,
   ).bind(id, repo, stage === "audit" ? "approved" : stage, at, v1 ? "v1" : "v3", stage === "audit" ? "hub-audit" : "ops-builder", stage === "audit" ? "hub-audit" : null, priority,
     extra.lane ?? "hub", extra.rise ?? 0, extra.restarted ?? 0).run();
   return id;

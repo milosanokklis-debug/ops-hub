@@ -212,6 +212,21 @@ describe("who may change a job's priority or board (v3.104)", () => {
     expect(await refusal(await consoleCall(work, "POST", `/console/jobs/${personal}/board`, { board_id: "general-personal" }, owner))).toEqual([403, "wrong_lane"]);
   });
 
+  it("no agent changes a priority the owner set, on the job or at its creation; the owner still does", async () => {
+    const byAgent = (id: string) => deviceCall(work, "POST", `/jobs/${id}/priority`, { priority: 3 });
+    const set = await job();
+    expect((await priority(set, 1)).status).toBe(200);
+    const made = await personCall("POST", "/jobs", { lane: "work", repo: "o/r", path: ".", title: "t", prompt: "p", idempotency_key: `owner-p-${++n}`, priority: 1 });
+    const created = ((await made.json()) as { id: string }).id;
+    for (const id of [set, created]) {
+      expect(await refusal(await byAgent(id))).toEqual([403, "forbidden"]);
+      expect(await row(id)).toMatchObject({ priority: 1 });
+      expect((await priority(id, 2)).status).toBe(200);
+    }
+    const plain = await personCall("POST", "/jobs", { lane: "work", repo: "o/r", path: ".", title: "t", prompt: "p", idempotency_key: `owner-p-${++n}` });
+    expect((await byAgent(((await plain.json()) as { id: string }).id)).status).toBe(200);
+  });
+
   it("a project console sets the priority of its own project's jobs and moves none", async () => {
     const p = await managed();
     const [own, loose] = [await job({ project: p.id }), await job()];
