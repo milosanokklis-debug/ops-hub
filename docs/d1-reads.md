@@ -251,3 +251,18 @@ hours of seeded runs) 3,654 -> 3,300.
 | runs read-back | SCAN r USING INDEX agent_runs_started | SEARCH r USING INDEX sqlite_autoindex_agent_runs_1 (device_id=? AND run_key=?) |
 
 Production after is not measured here; `d1.top` shows it after the deploy.
+
+## A Job-planner's question on a PLAN job (hub job 6f312a72, v3.117)
+
+Only when the project's manager answers, never polled. Seed numbers, measured as above.
+
+| Key | Runs/day | Rows/run | Rows/day |
+|---|---:|---:|---:|
+| `POST /d/v1/questions/{id}/answer` | 200 (at most) | 103 (bound 130) | 20,600 (bound 26,000) |
+
+Runs: at most 20 manager runs per board and day, one answer each, on about 10 project boards (an assumption). The new check
+is one project row by primary key, at most 200 rows a day. The rest is the write that every answer does; it had no entry
+before.
+
+`ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
+(question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.

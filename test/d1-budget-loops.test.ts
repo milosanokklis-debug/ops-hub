@@ -244,6 +244,19 @@ async function requestFor(name: string): Promise<Request> {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
+  if (path === "/d/v1/questions/{id}/answer") {
+    // v3.117: the most rows such an answer reads: the job's last open question, so the job goes back to qualifying.
+    const [job, project] = ["plan-question", "plan-question-project"];
+    const at = new Date(NOW).toISOString();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+        VALUES (?1, 'work', 'Plan', 'p', 'plan', 'active', 'managed', 'g', '["o/repo1"]', ?1, 'seed', ?2, ?2)`).bind(project, at),
+      env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, drive, project_id, project_role)
+        VALUES (?1, 'work', 'o/repo1', '.', 'Plan', 'p', ?1, 'needs_answers', ?2, ?2, 'v3', 'plan', ?3, 'section')`).bind(job, at, project),
+      env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?1, ?1, 'Does not fit: q?', ?2, 'owner')").bind(job, at),
+    ]);
+    return deviceReq(work, method, `/questions/${job}/answer`, { answer: "build it" });
+  }
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
@@ -441,6 +454,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   it("v3.116: opsctl's reads of a project's mode are counted on the board read, and a managed project's check has its own entry", () => {
     expect(endpoints.find((e) => e.name === "GET /d/v1/boards/seed-p1")).toMatchObject({ runs_per_day: 390, note: expect.stringContaining("90 reads of a project's mode") });
     expect(endpoints.map((e) => e.name)).toContain("GET /d/v1/projects/seed-p1");
+  });
+
+  it("v3.117: a device's answer to a Job-planner's question on a PLAN job has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/questions/{id}/answer");
   });
 
   it("every tick loop has a budget entry", () => {
