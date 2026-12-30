@@ -142,10 +142,12 @@ export interface InfraReviewInput { reviewer: string; sha: string; pr: string; f
 export interface InfraReview extends Omit<InfraReviewInput, "approval"> { approval: InfraApproval | null }
 /** v3.32: a job's size against past done jobs. */
 export interface Estimate { bucket: "S" | "M" | "L" | "XL"; /** one line */ reason: string; /** at most 10 */ basis_job_ids: string[]; low_confidence: boolean; /** v3.35: both or neither, whole minutes 1 to 2880, min <= max */ min_minutes?: number; max_minutes?: number }
-/** v3.32: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null once the runs are pruned. */
+/** v3.32: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null when no builder run reported a duration. */
 export interface JobHistoryItem {
   id: string; repo: string; title: string; agent: string | null; tier: Tier | null; mode: Mode | null; steps: number | null;
   builder_minutes: number | null; wall_minutes: number | null; rejects: number; retries: number; estimate: Estimate | null; project_role: ProjectRole | null;
+  /** v3.120: only with detail or job; ended runs that reported no cost. Absent from an older hub. */
+  runs_without_cost?: number;
 }
 /** v3.32: repo is owner/name; limit 1 to 200, default 50. */
 export interface JobHistoryFilter { repo?: string; limit?: number }
@@ -550,7 +552,8 @@ export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: str
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
 export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
-export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
+/** cost_usd is the sum in USD of what the runs reported. */
+export interface ProjectUsage { runs: number; /** v3.120: ended runs that reported no cost. Absent from an older hub. */ runs_without_cost?: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {
   key: string; position: number; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[];
   tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
@@ -589,6 +592,8 @@ export interface Project {
   usage: ProjectUsage;
   /** Agent runs of change jobs (shown, never counted). */
   usage_manual: ProjectUsage;
+  /** v3.120: earlier runs were deleted before the hub kept their numbers, so the real totals are higher. Absent from an older hub. */
+  usage_incomplete?: boolean;
 }
 /** v3.115: `merged` waits for the permanent PR; `dropped`: the fast PR was closed unmerged. */
 export type FastFixState = "open" | "merged" | "closed" | "undone" | "dropped";
