@@ -51,7 +51,7 @@ function stepBody(c: Ctx, v: unknown): unknown[] {
   const runKey = str(b.run_key, "run_key", { optional: true, max: 100 }) ?? null;
   if (runKey && !/^[A-Za-z0-9._:-]+$/.test(runKey)) throw badBody("run_key has a character that is not allowed");
   return [
-    at, str(b.job_id, "job_id", { optional: true, max: 200 }) ?? null, step, reqStr(b.event, "event", 200), kindOf(b.kind, "kind"),
+    at, str(b.job_id, "job_id", { optional: true, nullable: true, max: 200 }) ?? null, step, reqStr(b.event, "event", 200), kindOf(b.kind, "kind"),
     reqStr(b.line, "line", MAX_LINE), runKey, allowed.length ? oneOf(b.outcome, "outcome", allowed) : null, startedAt,
   ];
 }

@@ -3437,6 +3437,7 @@ and the facts that show whether it works. The hub records; it judges nothing.
 - **POST /d/v1/boards/:id/pm-log** (device of the board's lane), `{ steps?, state? }`, at least one of them, answers `{ stored }`.
   - `steps`, at most 20: `{ step, event, kind, line, at, job_id?, run_key?, outcome?, started_at? }`. `step` is `queued`,
     `started`, `ended` or `dropped`. `event` is the listener's key of the event, `line` its one line (300 characters).
+    `job_id` is null or left out for an event that is about no job, like an owner message.
     `ended` needs an `outcome` of `done`, `failed`, `stopped` (stopped by a login or usage limit, the event goes back to
     waiting) or `unknown`; `dropped` one of `gone` (no longer true), `returned`, `capped`, `not_started`. Only `ended` has
     `started_at`, never after its `at`.
