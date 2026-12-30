@@ -177,7 +177,7 @@ To fit both under the unchanged `ci_headroom`, the bound of `GET /d/v1/jobs?open
 
 | Key | Runs/day | Rows/run | Plan |
 |---|---:|---:|---|
-| `loop:checks` | 288 | 28 (bound 42) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
+| `loop:checks` | 288 | 28 (bound 37) | SEARCH jobs USING INDEX jobs_closed per lane, for the finished and for the cancelled jobs; the due fixes and ticked to-dos on their partial indexes |
 | `POST /d/v1/checks/claim` | 600 (3 listeners, every 10 minutes, again after a job that is not ready) | 61 (bound 92) | SEARCH job_checks USING INDEX job_checks_ready per trigger, job_checks_lane_claimed for today's runs; jobs by primary key |
 | `POST /d/v1/checks/{id}/release` | 168 (a job that is not ready) | 11 (bound 17) | the check and its job by primary key |
 | `POST /d/v1/checks/{id}/result` | 72 (24 runs in each of 3 lanes) | 14 (bound 21) | the check, its job, PRs, fix jobs and to-dos by key |
@@ -205,7 +205,7 @@ Seed numbers, measured as above (the seed adds 200 unsettled PRs of cancelled jo
 | Key | Runs/day | Bound | Rows/day | Plan |
 |---|---:|---:|---:|---|
 | `GET /d/v1/prs?unfinished=1` | 432 (3 listeners every 10 minutes) | 165 | 71,280 | SEARCH job_prs USING INDEX job_prs_unsettled (lane=?), the newest 50; SEARCH jobs by primary key; for a plan job, events_subject_type |
-| `POST /d/v1/jobs/:id/reopen` | 36 | 393 | 14,148 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
+| `POST /d/v1/jobs/:id/reopen` | 36 | 350 | 12,600 | SEARCH jobs USING INDEX jobs_open for another job with the PR |
 | `POST /d/v1/jobs/:id/prs/settle` | 40 | 100 | 4,000 | primary keys and job_prs_job |
 
 To fit them under the unchanged `ci_headroom`, `GET /v1/runs/summary?lane=work&days=7` (measured 15,603) went from 23,405
@@ -218,7 +218,7 @@ One read per opened project, about 60 a day, never polled. Seed numbers, measure
 
 | Key | Runs/day | Rows/run | Rows/day | Plan |
 |---|---:|---:|---:|---|
-| `GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200` | 60 (usually 1 page an open, at most 5) | 201 (bound 302) | 12,060 | SEARCH jobs USING INDEX jobs_group_closed (lane=? AND <expr>=? AND <expr>>? AND <expr><?), no sort |
+| `GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200` | 60 (usually 1 page an open, at most 5) | 201 (bound 262) | 12,060 | SEARCH jobs USING INDEX jobs_group_closed (lane=? AND <expr>=? AND <expr>>? AND <expr><?), no sort |
 
 To fit it under the unchanged `ci_headroom`, the bound of `GET /v1/runs/summary?lane=work&days=7` (measured 15493) went
 from 25649 to 23405, about 1.5 times its measured rows.
@@ -251,3 +251,18 @@ hours of seeded runs) 3,654 -> 3,300.
 | runs read-back | SCAN r USING INDEX agent_runs_started | SEARCH r USING INDEX sqlite_autoindex_agent_runs_1 (device_id=? AND run_key=?) |
 
 Production after is not measured here; `d1.top` shows it after the deploy.
+
+## A Job-planner's question on a PLAN job (hub job 6f312a72, v3.117)
+
+Only when the project's manager answers, never polled. Seed numbers, measured as above.
+
+| Key | Runs/day | Rows/run | Rows/day |
+|---|---:|---:|---:|
+| `POST /d/v1/questions/{id}/answer` | 200 (at most) | 103 (bound 130) | 20,600 (bound 26,000) |
+
+Runs: at most 20 manager runs per board and day, one answer each, on about 10 project boards (an assumption). The new check
+is one project row by primary key, at most 200 rows a day. The rest is the write that every answer does; it had no entry
+before.
+
+`ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
+(question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.

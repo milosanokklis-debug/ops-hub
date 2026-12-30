@@ -142,10 +142,12 @@ export interface InfraReviewInput { reviewer: string; sha: string; pr: string; f
 export interface InfraReview extends Omit<InfraReviewInput, "approval"> { approval: InfraApproval | null }
 /** v3.32: a job's size against past done jobs. */
 export interface Estimate { bucket: "S" | "M" | "L" | "XL"; /** one line */ reason: string; /** at most 10 */ basis_job_ids: string[]; low_confidence: boolean; /** v3.35: both or neither, whole minutes 1 to 2880, min <= max */ min_minutes?: number; max_minutes?: number }
-/** v3.32: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null once the runs are pruned. */
+/** v3.32: one done job of GET /jobs/history. Minutes have one decimal; builder_minutes is null when no builder run reported a duration. */
 export interface JobHistoryItem {
   id: string; repo: string; title: string; agent: string | null; tier: Tier | null; mode: Mode | null; steps: number | null;
   builder_minutes: number | null; wall_minutes: number | null; rejects: number; retries: number; estimate: Estimate | null; project_role: ProjectRole | null;
+  /** v3.120: only with detail or job; ended runs that reported no cost. Absent from an older hub. */
+  runs_without_cost?: number;
 }
 /** v3.32: repo is owner/name; limit 1 to 200, default 50. */
 export interface JobHistoryFilter { repo?: string; limit?: number }
@@ -520,21 +522,38 @@ export type ProjectChangeKind = "doc" | "plan" | "section" | "job" | "scope" | "
 export type ProjectKind = "coding" | "workspace";
 /** v3.103: a managed project starts only with a goal; a classic one works as before. */
 export type ProjectMode = "classic" | "managed";
+/** v3.118: `not_enough_data` replaces a pass while a sample is too small. */
+export type ReadinessState = "pass" | "fail" | "not_enough_data";
+/** v3.118: one side of the cost comparison. `jobs` are those with a reported cost, `without_cost` those left out; `cost_per_job` is null without a done job. */
+export interface ReadinessCost { cost_usd: number; done_jobs: number; jobs: number; without_cost: number; cost_per_job: number | null }
+/** v3.118: the counting rules are in docs/contract.md. */
+export type ReadinessCondition =
+  | { key: "finished_work"; state: ReadinessState; projects: { id: string; title: string }[] }
+  | { key: "settled_by_pm"; state: ReadinessState; settled: number; ended: number; open: number; /** 0 to 1, null without an ended case */ share: number | null; /** closed jobs looked at */ jobs: number }
+  | { key: "cost_per_job"; state: ReadinessState; managed: ReadinessCost; classic: ReadinessCost }
+  | { key: "fast_fixes"; state: ReadinessState; open: number; merged: number; closed: number; undone: number; dropped: number };
+/** v3.118: GET and PUT /managed-mode. `ready` only when all four conditions pass; `done_jobs` counts the done jobs of all managed projects. */
+export interface ManagedMode {
+  default_mode: ProjectMode; ready: boolean; done_jobs: number;
+  targets: { projects: number; done_jobs: number; settled_share: number; ended_cases: number; cost_jobs: number; cost_days: number; sample_jobs: number };
+  conditions: ReadinessCondition[];
+}
 /** v3.108: the actions a managed project's manager takes; a key missing from a list has its default. */
 export type LimitKey = "money" | "delete_data" | "secrets" | "publish" | "goal" | "other_lane" | "answer" | "approve" | "priority" | "retry" | "restart" | "new_job" | "sections" | "doc" | "search_limit" | "clear_flag";
 /** v3.108: `ask` makes the action wait for the owner; `notes` are rules code cannot check. */
 export interface ProjectLimitsList { rules: Partial<Record<LimitKey, "allow" | "ask">>; notes: string[] }
-/** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time. `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
+/** v3.103: at least one. A device sets only `goal` and `limits`, while the project is planning; a person sets `mode` while planning and `goal` at any time, except that only the owner changes the goal of a started managed project (v3.113). `limits` (v3.108, managed projects): at least one part, at most 10 notes of 1 to 200 characters. The owner's becomes the limits; a device's is a draft, only while planning. */
 export interface ProjectPatch { /** 1 to 4000 characters */ goal?: string; mode?: ProjectMode; limits?: Partial<ProjectLimitsList> }
 /** Every project starts in PLAN drive; only a person changes it (setProjectDrive). v3.76: `kind` defaults to coding; a workspace takes no repos. */
-export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103, default classic; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
+export interface ProjectInput { lane: Lane; kind?: ProjectKind; title: string; proposal: string; /** 0 to 10 owner/name, the first is the planning job's repo; v3.58: optional, none leaves the repo to the Qualifier */ repos?: string[]; idempotency_key: string; /** v3.103; without it the owner's default mode (v3.118), classic until the owner changes it; a workspace is always classic */ mode?: ProjectMode; /** v3.103: 1 to 4000 characters */ goal?: string }
 /** v3.65: POST /queue/:id/project; `idempotency_key` must be `hub-improver:<job id>`, repos inside hub_repos. */
 export type ProposeProjectInput = Omit<ProjectInput, "lane" | "mode" | "goal">;
 export interface ProjectSectionInput { /** 1 to 40 of a-z, 0-9 and - */ key: string; title: string; /** becomes the section job's prompt */ summary: string; repo: string; related_repos?: string[]; /** keys of sections this one waits for */ depends_on?: string[] }
 export interface ProjectDocInput { doc: string; /** the doc_version the writer read; another one is 409 version_conflict */ base_version: number; note?: string }
 export interface ProjectJobInput { title: string; prompt: string; /** default: the project's first repo; none when the project has none (v3.58: the Qualifier picks it) */ repo?: string; related_repos?: string[]; /** default: the project's drive */ drive?: Drive; idempotency_key: string; /** v3.103, default 2 */ priority?: Priority }
 export interface ProjectChangeInput { kind: "note" | "scope" | "job"; text: string; job_id?: string; section_key?: string }
-export interface ProjectUsage { runs: number; cost_usd: number; input_tokens: number; output_tokens: number }
+/** cost_usd is the sum in USD of what the runs reported. */
+export interface ProjectUsage { runs: number; /** v3.120: ended runs that reported no cost. Absent from an older hub. */ runs_without_cost?: number; cost_usd: number; input_tokens: number; output_tokens: number }
 export interface ProjectSection {
   key: string; position: number; title: string; summary: string; repo: string; related_repos: string[]; depends_on: string[];
   tries: number; skipped_at: string | null; created_at: string; updated_at: string; state: SectionState;
@@ -567,19 +586,47 @@ export interface Project {
   jobs: (JobSummary & { project_role: ProjectRole; /** v3.68 */ last_activity_at?: string | null; /** v3.74: the section the job was made for, null for plan and change jobs. Absent from an older hub. */ section_key?: string | null; /** v3.77: the hub's auto-retries of the job (AUTO). Absent from an older hub. */ auto_retries?: number })[];
   /** The last 500 changes, oldest first. */
   changes: ProjectChange[];
+  /** v3.115: the ones not ended, then the newest 20 ended; [] in a classic project. Absent from an older hub. */
+  fast_fixes?: FastFix[];
   /** Agent runs of plan and section jobs (counted toward project_usage_cap_pct). */
   usage: ProjectUsage;
   /** Agent runs of change jobs (shown, never counted). */
   usage_manual: ProjectUsage;
+  /** v3.120: earlier runs were deleted before the hub kept their numbers, so the real totals are higher. Absent from an older hub. */
+  usage_incomplete?: boolean;
 }
+/** v3.115: `merged` waits for the permanent PR; `dropped`: the fast PR was closed unmerged. */
+export type FastFixState = "open" | "merged" | "closed" | "undone" | "dropped";
+/** v3.115: a small fix DevOps merged on green in a managed project, the PR that makes it permanent and any undo. */
+export interface FastFix {
+  id: string; project_id: string; job_id: string; lane: Lane; repo: string; reason: string;
+  fast_pr: string; /** The only head the listener merges. */ fast_sha: string;
+  permanent_pr: string | null; /** Null when the PR belongs to a normal job, which merges it. */ permanent_sha: string | null;
+  undo_pr: string | null; undo_sha: string | null; undo_reason: string | null;
+  state: FastFixState; starter: "devops" | "pm"; /** The caller, device:<id>. */ started_by: string;
+  created_at: string; updated_at: string; merged_at: string | null; permanent_at: string | null; undo_at: string | null; /** closed, undone or dropped */ ended_at: string | null;
+}
+export type FastFixInput = Pick<FastFix, "job_id" | "repo" | "reason" | "fast_pr" | "fast_sha" | "starter">;
+/** v3.115: one step per call. A permanent PR without a sha is a normal job's. */
+export type FastFixStep =
+  | { state: FastFixState }
+  | { fast_sha: string }
+  | { permanent_pr: string; permanent_sha?: string }
+  | { undo_pr: string; undo_sha: string; undo_reason: string };
 /** v3.104: a project's board, or one of the standing ones (mode, goal and state are null). */
 export interface BoardInfo { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: ProjectMode | null; goal: string | null; state: ProjectState | null }
 /** v3.104: state_since is when the job entered its state. */
-export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null }
+export interface BoardJob extends JobSummary { priority: Priority; board_id: string; created_at: string; state_since: string; pr_urls: string[]; project_role: ProjectRole | null; /** v3.119: as on Job; absent from an older hub */ scheduled?: JobSchedule | null }
 /** v3.104: jobs by state; a state without jobs is absent. Closed ones: the newest 20 done, and the newest 20 failed, dead or cancelled. */
-export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[] }
+export interface Board { board: BoardInfo; jobs: Partial<Record<JobState, BoardJob[]>>; /** v3.109: the newest 20, newest first; absent from an older hub */ log?: BoardEntry[]; /** v3.115: as on Project; absent from an older hub */ fast_fixes?: FastFix[] }
 /** v3.109: what a standing board's manager logged, or the owner's message to the manager of any board (read_at: when its run took it). */
 export interface BoardEntry { seq: number; board_id: string; kind: "log" | "message"; job_id: string | null; text: string; actor: string; created_at: string; read_at: string | null }
+/** v3.113: an owner message (reply_to null) or the manager's reply (kind "log") to one. The owner saves a proposal with patchProject; the hub never applies it. */
+export interface BoardChatEntry extends BoardEntry { reply_to: number | null; proposal: { goal?: string; limits?: ProjectLimitsList } | null }
+/** v3.113: message_seq is the owner message the item comes from; null: the manager's own note. */
+export interface BoardMemoryItem { id: number; kind: "decision" | "preference" | "open"; text: string; message_seq: number | null; actor: string; created_at: string }
+/** v3.113: messages: the newest 30, oldest first; memory: at most 30; results: the manager's newest 20 log entries, newest first. */
+export interface BoardChat { board: BoardInfo; messages: BoardChatEntry[]; memory: BoardMemoryItem[]; results: Pick<BoardEntry, "seq" | "job_id" | "text" | "actor" | "created_at">[] }
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */

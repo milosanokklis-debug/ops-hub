@@ -92,6 +92,78 @@ describe("v3.25 PLAN gates", () => {
   });
 });
 
+describe("v3.117 a Job-planner's two questions on a PLAN job of a managed project", () => {
+  /** A needs_answers PLAN job with one open owner question; `mode` null: a job without a project. */
+  async function asked(o: { text?: string; role?: string; mode?: "managed" | "classic" | null; state?: string } = {}): Promise<{ id: string; q: string }> {
+    const { text = "Does not fit: another product.", role = "section", mode = "managed", state = "needs_answers" } = o;
+    const id = await job(state, "plan");
+    if (mode) {
+      await env.DB.prepare("INSERT INTO projects (id, lane, title, proposal, state, repos, idempotency_key, created_by, created_at, updated_at, mode) VALUES (?1, 'work', 'P', 'p', 'active', '[]', ?1, 'person:o', '2026-12-01', '2026-12-01', ?2)").bind(`p-${id}`, mode).run();
+      await env.DB.prepare("UPDATE jobs SET project_id = ?, project_role = ? WHERE id = ?").bind(`p-${id}`, role, id).run();
+    }
+    const q = await question(id);
+    await env.DB.prepare("UPDATE questions SET text = ? WHERE id = ?").bind(text, q).run();
+    return { id, q };
+  }
+  const answerRow = (q: string) => env.DB.prepare("SELECT answer, answered_by FROM questions WHERE id = ?").bind(q).first();
+  const TWO = ["Does not fit: another product. Default: cancel it.", "More jobs: a login page. Default: yes."];
+
+  for (const role of ["section", "change"]) for (const text of TWO) {
+    it(`a lane device answers "${text.split(":")[0]}:" on a ${role} job`, async () => {
+      const { id, q } = await asked({ role, text });
+      const r = await deviceCall(w, "POST", `/questions/${q}/answer`, { answer: "It fits: go on." });
+      expect(r.status).toBe(200);
+      expect(await stateOf(id)).toBe("qualifying");
+      expect(await answerRow(q)).toEqual({ answer: "It fits: go on.", answered_by: `device:${w.id}` });
+      expect(((await r.json()) as Job).progress.some((e) => e.text.includes("project manager, v3.117"))).toBe(true);
+    });
+  }
+
+  const refused: [string, Parameters<typeof asked>[0]][] = [
+    ["another question", { text: "D1 or KV?" }],
+    ["the prefix later in the text", { text: "Which one? Does not fit: another product." }],
+    ["the prefix after a space", { text: " More jobs: a login page." }],
+    ["the prefix in other letters", { text: "does not fit: another product." }],
+    ["the plan job", { role: "plan" }],
+    ["a classic project", { mode: "classic" }],
+    ["a job without a project", { mode: null }],
+    ["a building job", { state: "building" }],
+  ];
+  for (const [what, o] of refused) {
+    it(`${what} stays the owner's: 403 and nothing changes`, async () => {
+      expect((await settings({ device_answer_work: true })).status).toBe(200);
+      const { id, q } = await asked(o);
+      const r = await deviceCall(w, "POST", `/questions/${q}/answer`, { answer: "x" });
+      expect(r.status).toBe(403);
+      expect(await errorOf(r)).toBe("forbidden");
+      expect(await stateOf(id)).toBe(o?.state ?? "needs_answers");
+      expect(await answerRow(q)).toEqual({ answer: null, answered_by: null });
+    });
+  }
+
+  it("an answer through MCP is not logged as the project manager's", async () => {
+    const { id, q } = await asked();
+    const r = await call(new Request("https://hub.test/p/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: "Bearer test-mcp-work" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "answer_question", arguments: { question_id: q, answer: "x" } } }),
+    }));
+    expect(r.status).toBe(200);
+    expect(await answerRow(q)).toEqual({ answer: "x", answered_by: "mcp:work" });
+    const logged = await env.DB.prepare("SELECT text FROM job_progress WHERE job_id = ? AND text LIKE '%project manager%'").bind(id).first();
+    expect(logged).toBeNull();
+  });
+
+  it("a console event turn and a device of another lane are 403", async () => {
+    const { id, q } = await asked();
+    const ev = await consoleTurn(w, "event");
+    expect((await consoleCall(w, "POST", `/console/jobs/${id}/questions/${q}/answer`, { answer: "x" }, ev)).status).toBe(403);
+    const other = await deviceCall(await makeDevice("personal"), "POST", `/questions/${q}/answer`, { answer: "x" });
+    expect(await errorOf(other)).toBe("wrong_lane");
+    expect(await stateOf(id)).toBe("needs_answers");
+    expect(await answerRow(q)).toEqual({ answer: null, answered_by: null });
+  });
+});
+
 describe("answer sources on a PLAN job's owner question", () => {
   // vitest.config.ts: OWNER_FORWARD_CLIENT_IDS planner.access, OWNER_FORWARD_AUD planner-aud, OWNER_EMAILS owner@example.edu.
   const SERVICE = { sub: "", common_name: "planner.access" };

@@ -29,7 +29,7 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 
 - admin: `GET PATCH /admin/auditors`, `PATCH /admin/auditors/:id`, `POST /admin/auditors/:id/selftest`, `POST /admin/auditors/:id/test`, `GET POST /admin/findings`, `POST /admin/findings/:id/fix`, `POST /admin/findings/:id/notes`, `GET /admin/health`, `GET POST /admin/sweeps`, `POST /admin/target-notes`, `GET /admin/usage`
 - agents: `GET /agents`
-- boards: `GET /boards`, `GET /boards/:id`, `POST[d] /boards/:id/log`, `POST /boards/:id/messages`, `GET[d] /boards/messages`, `POST[d] /boards/messages/:n/read`
+- boards: `GET /boards`, `GET /boards/:id`, `GET /boards/:id/chat`, `POST[d] /boards/:id/log`, `POST[d] /boards/:id/memory`, `POST[d] /boards/:id/memory/:n/remove`, `POST /boards/:id/messages`, `POST[d] /boards/:id/replies`, `GET[d] /boards/messages`, `POST[d] /boards/messages/:n/read`
 - branch-repairs: `GET /branch-repairs/:id`, `POST[p] /branch-repairs/:id/approve`, `POST[p] /branch-repairs/:id/decline`, `POST[d] /branch-repairs/:id/result`
 - changes: `GET /changes`
 - checks: `GET /checks`, `POST[d] /checks/:id/fix`, `POST[d] /checks/:id/release`, `POST[d] /checks/:id/result`, `POST[d] /checks/claim`
@@ -42,13 +42,16 @@ Paths follow a base. `[d]`: only a device may call that method. `[p]`: only a pe
 - conversations: `GET /conversations/:id`, `POST /conversations/:id/messages`
 - credentials: `POST[p] /credentials`, `GET[p] /credentials/:id`, `POST[p] /credentials/:id/cancel`, `POST[d] /credentials/:id/key`, `POST[d] /credentials/:id/result`, `POST[p] /credentials/:id/sealed`, `POST[d] /credentials/:id/take`
 - devices: `GET[p] POST[p] /devices`
+- efficiency-proposals: `GET[d] POST[d] /efficiency-proposals`, `POST[d] /efficiency-proposals/:id/decide`
 - events: `GET[p] /events`
+- fast-fixes: `POST[d] /fast-fixes`, `POST[d] /fast-fixes/:id`
 - feeds: `POST[d] /feeds/health`
 - heartbeat: `POST[d] /heartbeat`
 - infra: `GET /infra/grafana-usage`
 - intake: `GET /intake`
 - jobs: `GET POST /jobs`, `GET /jobs/:id`, `POST /jobs/:id/after-merge`, `POST[p] /jobs/:id/allow-merge`, `POST /jobs/:id/approve`, `POST /jobs/:id/board`, `GET[p] POST[d] /jobs/:id/branch-repairs`, `POST /jobs/:id/cancel`, `GET POST[p] /jobs/:id/chat`, `GET /jobs/:id/check`, `POST /jobs/:id/close-unmet`, `POST[p] /jobs/:id/drive`, `POST /jobs/:id/flags`, `POST /jobs/:id/flags/:id/clear`, `POST /jobs/:id/infra-approve`, `PUT[d] /jobs/:id/infra-review`, `POST[d] /jobs/:id/owner-todos`, `POST /jobs/:id/priority`, `GET POST /jobs/:id/proofs`, `POST /jobs/:id/prs/settle`, `POST /jobs/:id/reject`, `POST[d] /jobs/:id/reopen`, `POST /jobs/:id/retry`, `PATCH /jobs/:id/schedule`, `POST /jobs/:id/submit`, `GET /jobs/closed`, `GET /jobs/history`
 - kit-faults: `POST[d] /kit-faults`
+- managed-mode: `GET[p] PUT[p] /managed-mode`
 - notifications: `GET /notifications`, `GET /notifications/:id`
 - owner-todos: `GET /owner-todos`, `POST[p] /owner-todos/:id/dismiss`, `POST[p] /owner-todos/:id/done`
 - pc-agents: `GET /pc-agents`, `PUT /pc-agents/:id/:id`, `GET /pc-agents/:id/:id/history`, `POST /pc-agents/:id/:id/revert`, `POST /pc-agents/:id/:id/run`, `POST /pc-agents/:id/canvas/login`, `GET /pc-agents/requests/:id`, `POST[d] /pc-agents/runs/:id/result`, `POST[d] /pc-agents/seed`, `POST[d] /pc-agents/status`, `GET[d] /pc-agents/sync`

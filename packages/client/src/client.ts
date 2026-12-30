@@ -1,6 +1,6 @@
 import { importPrivateKey, signRequest } from "./sign.js";
 import type {
-  Board, BoardEntry, BoardOverview, Priority,
+  Board, BoardChat, BoardEntry, BoardOverview, Priority,
   Agent, AgentsInfo, ClaimStage,
   Estimate, GrafanaUsage, JobHistoryFilter, InfraReviewInput, JobProof, JobProofInput,
   JobHistoryItem,
@@ -13,6 +13,8 @@ import type {
   Drive, JobChatInput, JobChatMessage, JobChatSummary,
   CheckFilter, CheckFixInput, CheckFixResult, CheckResultInput, ClaimedCheck, JobCheck, JobCheckStatus, OwnerTodo, OwnerTodoFilter, OwnerTodoInput,
   ConsoleProject, Project, ProjectChangeInput, ProjectDocInput, ProjectInput, ProjectJobInput, ProjectPatch, ProjectSectionInput, ProjectState, ProjectSummary, ProposeProjectInput,
+  FastFix, FastFixInput, FastFixStep,
+  ManagedMode, ProjectMode,
 } from "./types.js";
 
 /** A non-2xx reply. error/detail come from the hub's JSON error body. */
@@ -142,6 +144,8 @@ function taskCalls(send: Send) {
     getBoard: (id: string) => send<Board>("GET", `/boards/${seg(id)}`),
     /** v3.109: the owner's message to the manager of a managed project or a standing board (anyone else is 403). */
     sendBoardMessage: (id: string, text: string) => send<BoardEntry>("POST", `/boards/${seg(id)}/messages`, { text }),
+    /** v3.113: the owner's conversation with the board's manager, the board's memory and what the manager did lately. */
+    getBoardChat: (id: string) => send<BoardChat>("GET", `/boards/${seg(id)}/chat`),
     /** A device only on a standing board or in a managed project (403 otherwise). */
     setJobPriority: (id: string, priority: Priority) => send<Job>("POST", `/jobs/${seg(id)}/priority`, { priority }),
     /** Moves an open job to another board of its lane; a plan or section job stays (409). A device as setJobPriority. */
@@ -197,6 +201,10 @@ export function deviceClient(o: DeviceClientOptions) {
   const send = sender();
   return {
     ...taskCalls(send),
+    /** v3.115: records a fast fix; a replay of the same fast PR returns the stored one. */
+    openFastFix: (f: FastFixInput) => send<FastFix>("POST", "/fast-fixes", f),
+    /** v3.115: the next step of a fast fix; one out of order is 409. */
+    setFastFix: (id: string, step: FastFixStep) => send<FastFix>("POST", `/fast-fixes/${seg(id)}`, step),
     /**
      * The oldest ready (v1) job in this device's lane under a 10-minute lease, or null when there is none.
      * v3.3: with a stage, the oldest qualifying job (state stays qualifying) or approved job (moves to building).
@@ -357,6 +365,10 @@ export function personClient(o: PersonClientOptions) {
     /** since: an event id (later ids) or an ISO time (later events); type: one event type (v2). */
     listEvents: (q?: { since?: string; type?: string }) => send<HubEvent[]>("GET", withQuery("/events", q)),
     putSettings: (s: Partial<Settings>) => send<Settings>("PUT", "/settings", s),
+    /** v3.118: whether AI-managed mode is ready to become the main one, and the default mode of new projects. */
+    getManagedMode: () => send<ManagedMode>("GET", "/managed-mode"),
+    /** v3.118: owner only. 409 not_ready when a condition of managed mode is not met and confirm_not_ready is not true. */
+    setDefaultMode: (default_mode: ProjectMode, o?: { confirm_not_ready?: boolean }) => send<ManagedMode>("PUT", "/managed-mode", { default_mode, ...o }),
     putSchedule: (s: ScheduleInput) => send<ScheduleSynced>("PUT", "/schedule", s),
     /** v3.12: one command per targeted device; a device's pending or running command is returned instead of a new one. */
     createCommands: (c: CommandInput) => send<Command[]>("POST", "/commands", c),

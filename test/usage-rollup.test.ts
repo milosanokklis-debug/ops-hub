@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { makeDevice } from "./helpers";
+import { deviceCall, makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
 const DAY = 86_400_000;
@@ -93,5 +93,18 @@ describe("v3.41 usage_daily rollup", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("v3.120 a late post", () => {
+  it("stores the run and its day's totals together, so a post repeated after a failure still counts", async () => {
+    const dev = await makeDevice("work");
+    const start = Date.now() - 3 * DAY;
+    const body = { run_key: "late", role: "builder", started_at: iso(start), ended_at: iso(start + 60_000), outcome: "done", cost_usd: 2 };
+    const batch = vi.spyOn(env.DB, "batch").mockRejectedValueOnce(new Error("D1 is overloaded"));
+    expect((await deviceCall(dev, "POST", "/runs", body)).status).toBe(500);
+    batch.mockRestore();
+    expect((await deviceCall(dev, "POST", "/runs", body)).status).toBe(200);
+    expect(await daily(iso(start).slice(0, 10))).toMatchObject([{ runs: 1, cost_usd: 2 }]);
   });
 });

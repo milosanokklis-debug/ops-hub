@@ -4,7 +4,7 @@ import { countingDb } from "../src/d1-budget";
 import { pruneHistory } from "../src/prune";
 import { pruneRuns } from "../src/routes/runs";
 import { STAMP_LAST_SEEN } from "./budget-seed";
-import { makeDevice } from "./helpers";
+import { deviceCall, makeDevice } from "./helpers";
 import { tick } from "./loop-helpers";
 
 const H = 3_600_000;
@@ -25,6 +25,15 @@ async function heartbeat(device: string, at: number): Promise<number> {
   return (r.results[0] as { id: number }).id;
 }
 const exists = async (table: string, id: number) => !!(await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).bind(id).first());
+
+describe("v3.120: runs too old to store", () => {
+  it("a new run is refused from 2 hours before the cleanup would take it", async () => {
+    const dev = await makeDevice("work");
+    const post = async (run_key: string, age: number) => (await deviceCall(dev, "POST", "/runs", { run_key, role: "builder", started_at: iso(Date.now() - age) })).status;
+    expect(await post("young", 30 * D - 3 * H)).toBe(200);
+    expect(await post("old", 30 * D - H)).toBe(410);
+  });
+});
 
 describe("hourly prune of renew events and heartbeats", () => {
   it("AC-4.1 renew events and heartbeats over 7 days old go; other events and each device's latest heartbeat stay", async () => {

@@ -1,6 +1,6 @@
 /** Seeds the D1 budget test with production-like table sizes (budget/d1-budget.json `seed`). */
 
-export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
+export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; job_usage: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
 
 export const DEVICES = ["seed-personal", "seed-work", "seed-hub"] as const;
 const LANES = ["personal", "work", "hub"] as const;
@@ -48,6 +48,10 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
     db.prepare(`${series(4 * PROJECTS)} INSERT INTO project_sections (id, project_id, key, position, title, summary, repo, job_id, tries, logged_state, created_at, updated_at)
       SELECT 'seed-s' || i, j.project_id, 's' || i, i, 'S', 's', 'o/repo1', j.id, 1, 'done', ?2, ?2
       FROM s JOIN jobs j ON j.id = 'job-' || CASE WHEN i <= 18 THEN i ELSE 100 * ((i - 19) / 2 + 1) + (i - 19) % 2 END`).bind(nowMs, at),
+    // v3.115: each managed project has 2 fast fixes that wait and 8 ended ones.
+    db.prepare(`${series(10)} INSERT INTO fast_fixes (id, project_id, job_id, lane, repo, reason, fast_pr, fast_sha, state, starter, started_by, created_at, updated_at, ended_at)
+      SELECT p.id || '-ff-' || i, p.id, (SELECT id FROM jobs WHERE project_id = p.id LIMIT 1), p.lane, 'o/repo1', 'r', p.id || '-pr-' || i, 'a', CASE WHEN i <= 2 THEN 'open' ELSE 'dropped' END,
+        'devops', 'seed', ?2, ?2, CASE WHEN i > 2 THEN ?2 END FROM s JOIN projects p ON p.mode = 'managed'`).bind(nowMs, at),
     // Two owner questions, two of BigBossSteven's and two HELPMEE flags are open.
     db.prepare(`${series(4)} INSERT INTO questions (id, job_id, text, asked_at, audience) SELECT 'seed-q' || i, 'job-' || (100 * i), 'q?', ?2, CASE WHEN i <= 2 THEN 'owner' ELSE 'steven' END FROM s`).bind(nowMs, dayAgo),
     db.prepare(`${series(2)} INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at) SELECT 'seed-f' || i, 'job-' || (300 * i), 'helpmee', 'r', 'seed', ?2 FROM s`).bind(nowMs, dayAgo),
@@ -55,6 +59,8 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
         model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms, updated_at)
       SELECT ${device}, ${lane}, 'run-' || i, 'builder', 'ops-builder', 'job-' || (1 + i % ${n.jobs}), 'o/repo' || (i % 12),
         ${ago(30 * DAY, n.agent_runs)}, ${ago(30 * DAY, n.agent_runs)}, 'done', 'opus', 100, 100, 1000, 10, 0.5, 5, 60000, ${ago(30 * DAY, n.agent_runs)} FROM s`).bind(nowMs),
+    // v3.120: every job has older runs that are cleaned up already.
+    db.prepare(`${series(n.job_usage)} INSERT INTO job_usage (job_id, runs, cost_usd, input_tokens, output_tokens) SELECT 'job-' || i, 4, 2, 400, 400 FROM s`),
     db.prepare(`${series(n.events)} INSERT INTO events (at, actor, type, subject_id, data)
       SELECT ${ago(14 * DAY, n.events)}, 'hub', CASE WHEN i % 2 = 0 THEN 'job.renewed' ELSE 'job.progress' END, 'job-' || (1 + i % ${n.jobs}), '{}' FROM s`).bind(nowMs),
     db.prepare(`${series(n.job_progress)} INSERT INTO job_progress (id, job_id, at, actor, text)
@@ -75,6 +81,13 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
   ]);
 }
 
+/** v3.120: the runs of one hour that are past the 30 days at endMs, at the seed's rate, each of another job. */
+export async function seedOldRuns(db: D1Database, endMs: number, n: SeedSizes): Promise<void> {
+  const runs = Math.ceil(n.agent_runs / (30 * 24));
+  await db.prepare(`${series(runs)} INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, ended_at, outcome, cost_usd, updated_at)
+    SELECT ${device}, ${lane}, 'old-' || i, 'builder', 'job-' || i, ${ago(HOUR, runs)}, ?2, 'done', 0.5, ?2 FROM s`).bind(endMs - 30 * DAY, new Date(endMs).toISOString()).run();
+}
+
 /** One hour of heartbeats, hourly rows and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */
 export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes): Promise<void> {
   const hb = Math.ceil(n.heartbeats / (7 * 24));
@@ -87,5 +100,30 @@ export async function seedHourIntake(db: D1Database, endMs: number, n: SeedSizes
     db.prepare(`${series(DEVICES.length)} INSERT OR IGNORE INTO heartbeat_hourly (device_id, hour, cpu_pct)
       SELECT ${device}, strftime('%Y-%m-%dT%H:00:00.000Z', (?1 - ${HOUR}) / 1000, 'unixepoch'), 10 FROM s`).bind(endMs),
     db.prepare(STAMP_LAST_SEEN),
+  ]);
+}
+
+/**
+ * v3.118: over 100 closed jobs a side for GET and PUT /managed-mode, each with 4 runs as in seedBudgetDb. Each managed job has one
+ * ended case (a question, a flag or a failure with its retry) and an entry of the PM. All of it is over a day old: the one-day usage summary counts its own runs.
+ * The events' actor is a console: any other leaves an unread console message, which the routes measured after this one would read.
+ */
+export async function seedManagedMode(db: D1Database, nowMs: number): Promise<void> {
+  const jobs = 40 * PROJECTS;
+  const end = nowMs - DAY;
+  const at = ago(20 * DAY, jobs);
+  const runAt = ago(20 * DAY, 4 * jobs);
+  const managed = "FROM jobs j JOIN projects p ON p.id = j.project_id AND p.mode = 'managed' WHERE j.id LIKE 'mm-%'";
+  const third = (n: number) => `${managed} AND substr(j.id, 4) / ${PROJECTS} % 3 = ${n}`;
+  await db.batch([
+    db.prepare(`${series(jobs)} INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, project_id, project_role)
+      SELECT 'mm-' || i, ${lane}, 'o/repo1', '.', 'Job', 'p', 'mm-' || i, CASE WHEN i % 10 = 0 THEN 'failed' ELSE 'done' END, ${at}, ${at}, ${at}, 'v3', 'seed-p' || (i % ${PROJECTS}), 'section' FROM s`).bind(end),
+    db.prepare(`${series(4 * jobs)} INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, ended_at, cost_usd, updated_at)
+      SELECT ${device}, ${lane}, 'mm-' || i, 'builder', 'mm-' || (1 + i % ${jobs}), ${runAt}, ${runAt}, 0.5, ${runAt} FROM s`).bind(end),
+    db.prepare(`INSERT INTO questions (id, job_id, text, answer, asked_at, answered_at) SELECT 'q-' || j.id, j.id, 'q?', 'a', j.created_at, j.closed_at ${third(0)}`),
+    db.prepare(`INSERT INTO job_flags (id, job_id, kind, reason, set_by, set_at, cleared_at) SELECT 'f-' || j.id, j.id, 'devops', 'r', 'seed', j.created_at, j.closed_at ${third(1)}`),
+    ...["job.failed", "job.claimed"].map((type) => db.prepare(`INSERT INTO events (at, actor, type, subject_id, data) SELECT j.closed_at, 'console:seed', '${type}', j.id, '{}' ${third(2)}`)),
+    db.prepare(`INSERT INTO events (at, actor, type, subject_id, data) SELECT j.closed_at, 'console:seed', 'job.done', j.id, '{}' ${managed}`),
+    db.prepare(`INSERT INTO project_changes (project_id, kind, job_id, text, actor, created_at) SELECT j.project_id, 'note', j.id, 'manager: retry: r (job x)', 'device:seed', j.closed_at ${managed}`),
   ]);
 }

@@ -2,14 +2,17 @@
 import { isOwner, type Lane } from "../auth";
 import { priorityBody } from "../boards";
 import { eventFor, newToken } from "../events";
-import { json, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
+import { limitsBody } from "../limits";
 import { logChange } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
-import { badBody, onlyKeys, reqStr, str } from "../validate";
+import { badBody, int, oneOf, onlyKeys, reqStr, str } from "../validate";
+import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
-import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES } from "./jobs/shared";
+import { auditRow, badState, DRIVE_STATES, parsedOrNull, forbidden, isDevice, JOB_DATA, meta, oneJob, ownerTurnOnly, PROJECT_JOB_OPEN, RUNNING_STATES, SCHED_COL } from "./jobs/shared";
 import { readLane } from "./lane-query";
+import { goalBody } from "./projects";
 import { wrongLane } from "./tasks";
 
 /** These spell the expressions and predicates of the jobs_board_* indexes (migration 0070), which SQLite uses only for a literal match: https://www.sqlite.org/expridx.html */
@@ -24,7 +27,16 @@ const LOG_LIMIT = 20;
 const ENTRY_COLS = "seq, board_id, kind, job_id, text, actor, created_at, read_at";
 const MAX_LOG = 4000;
 const MAX_MESSAGE = 10_000;
-const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_since, pr_urls, project_role`;
+/** v3.113: the owner's messages and the manager's replies; the literal WHERE of the index board_entries_chat (migration 0079). */
+const CHAT = "(kind = 'message' OR reply_to IS NOT NULL)";
+const CHAT_COLS = `${ENTRY_COLS}, reply_to, proposal`;
+const CHAT_LIMIT = 30;
+const RESULT_LIMIT = 20;
+const MEMORY_KINDS = ["decision", "preference", "open"] as const;
+const MEMORY_COLS = "id, kind, text, message_seq, actor, created_at";
+const MAX_MEMORY = 30;
+const MAX_MEMORY_TEXT = 300;
+const BOARD_JOB_COLS = `${SUMMARY_COLS}, created_at, ${STATE_SINCE} AS state_since, pr_urls, project_role, ${SCHED_COL}`;
 
 interface Board { id: string; lane: Lane; kind: "project" | "standing"; name: string; mode: "classic" | "managed" | null; goal: string | null; state: string | null }
 
@@ -43,9 +55,9 @@ async function loadBoard(db: D1Database, id: string, lane: Lane | null): Promise
   return { board, workspace: workspace === 1, approvesItself: approves === 1 };
 }
 
-interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null }
+interface BoardJobRow { state: string; flags: string; estimate: unknown; pr_urls: string | null; scheduled: string | null }
 
-/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages. */
+/** GET /boards/:id: the board with its open jobs, most urgent then oldest first, and its newest closed ones, by read state. v3.109: and its newest log entries and owner messages; v3.115: and its fast fixes. */
 async function getBoard(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   const db = c.env.DB;
@@ -53,17 +65,18 @@ async function getBoard(c: Ctx): Promise<Response> {
   const closed = (done: 0 | 1) => db.prepare(
     `SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND (state = 'done') = ${done} AND ${CLOSED} ORDER BY ${CLOSED_AT} DESC, id DESC LIMIT ${CLOSED_LIMIT}`,
   ).bind(board.id);
-  const [log, ...read] = await db.batch([
-    db.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE board_id = ? ORDER BY seq DESC LIMIT ${LOG_LIMIT}`).bind(board.id),
+  const [log, fastFixes, ...read] = await db.batch([
+    db.prepare(`SELECT ${ENTRY_COLS} FROM board_entries WHERE board_id = ? AND reply_to IS NULL ORDER BY seq DESC LIMIT ${LOG_LIMIT}`).bind(board.id),
+    fastFixesQuery(db, board.id),
     db.prepare(`SELECT ${BOARD_JOB_COLS} FROM jobs WHERE ${BOARD} = ? AND ${OPEN} ORDER BY priority, created_at, id`).bind(board.id),
     closed(1),
     closed(0),
   ]);
   const jobs: Record<string, unknown[]> = {};
   for (const r of read.flatMap((x) => x.results as BoardJobRow[])) {
-    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]") });
+    (jobs[r.state] ??= []).push({ ...r, flags: JSON.parse(r.flags), estimate: parsedOrNull(r.estimate), pr_urls: JSON.parse(r.pr_urls ?? "[]"), scheduled: parsedOrNull(r.scheduled) });
   }
-  return json({ board, jobs, log: log.results });
+  return json({ board, jobs, log: log.results, fast_fixes: fastFixes.results });
 }
 
 /** A standing board never ends, so its `done` counts this many days, not all time. */
@@ -84,7 +97,7 @@ async function listBoards(c: Ctx): Promise<Response> {
   const [boards, projects, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
       `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state,
-         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1) AS pm
+         (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND reply_to IS NULL AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1) AS pm
        FROM standing_boards WHERE ?1 IS NULL OR lane = ?1
        UNION ALL SELECT id, lane, 'project', title, mode, goal, state,
          (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM project_changes WHERE project_id = projects.id AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1)
@@ -240,15 +253,21 @@ async function logEntry(c: Ctx): Promise<Response> {
   return json(await addEntry(c, { board: board.id, kind: "log", job, text }), 201);
 }
 
+/** The board of the request when it has a manager, for writes to its chat and memory. */
+async function managerBoard(c: Ctx, lane: Lane | null): Promise<Board> {
+  const { board } = await loadBoard(c.env.DB, c.params[0], lane);
+  if (board.mode === "classic") throw badState("a classic project has no manager");
+  if (board.state === "archived") throw badState("the project is archived");
+  return board;
+}
+
 /** POST /boards/:id/messages: an instruction to the board's manager, so only the owner writes one. */
 async function sendMessage(c: Ctx): Promise<Response> {
   if (!isOwner(c.caller)) throw forbidden("only the owner writes to a board's manager");
   const b = jsonBody(c);
   onlyKeys(b, ["text"]);
   const text = entryText(b.text, MAX_MESSAGE);
-  const { board } = await loadBoard(c.env.DB, c.params[0], null);
-  if (board.mode === "classic") throw badState("a classic project has no manager to write to");
-  if (board.state === "archived") throw badState("the project is archived");
+  const board = await managerBoard(c, null);
   return json(await addEntry(c, { board: board.id, kind: "message", job: null, text }), 201);
 }
 
@@ -273,11 +292,96 @@ async function readMessage(c: Ctx): Promise<Response> {
   return json(await db.prepare(`UPDATE board_entries SET read_at = COALESCE(read_at, ?) WHERE seq = ? RETURNING ${ENTRY_COLS}`).bind(iso(c.now), seq).first());
 }
 
+async function ownerMessage(c: Ctx, board: Board, v: unknown, name: string): Promise<number> {
+  const seq = int(v, name);
+  if (!(await c.env.DB.prepare("SELECT 1 FROM board_entries WHERE seq = ? AND board_id = ? AND kind = 'message'").bind(seq, board.id).first())) throw badBody(`${name} must be an owner message of this board`);
+  return seq;
+}
+
+/** A new goal or limits in the shape PATCH /projects/:id takes. */
+function proposalBody(v: unknown, board: Board): string {
+  if (board.mode !== "managed") throw badBody("only a managed project has a goal and limits to propose");
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw badBody("proposal must be an object");
+  const { goal, limits } = v as Record<string, unknown>;
+  onlyKeys(v as Record<string, unknown>, ["goal", "limits"]);
+  if (goal === undefined && limits === undefined) throw badBody("proposal needs a goal or limits");
+  return JSON.stringify({ ...(goal === undefined ? {} : { goal: goalBody(goal) }), ...(limits === undefined ? {} : { limits: limitsBody(limits) }) });
+}
+
+interface ChatRow { proposal: string | null }
+const said = (row: ChatRow) => ({ ...row, proposal: parsedOrNull(row.proposal) });
+
+/** POST /boards/:id/replies: the manager's answer to one owner message. A proposal is only stored: the owner saves it with PATCH /projects/:id. */
+async function postReply(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["reply_to", "text", "proposal"]);
+  const text = entryText(b.text, MAX_LOG);
+  const board = await managerBoard(c, c.caller.lane);
+  const proposal = b.proposal === undefined ? null : proposalBody(b.proposal, board);
+  const replyTo = await ownerMessage(c, board, b.reply_to, "reply_to");
+  const row = await c.env.DB.prepare(
+    `INSERT INTO board_entries (board_id, kind, text, actor, created_at, reply_to, proposal) VALUES (?, 'log', ?, ?, ?, ?, ?) RETURNING ${CHAT_COLS}`,
+  ).bind(board.id, text, c.caller.actor, iso(c.now), replyTo, proposal).first<ChatRow>();
+  return json(said(row!), 201);
+}
+
+const noItem = () => notFound("no such memory item on this board");
+
+/** POST /boards/:id/memory: one item more, or new content for the item `replaces`, which keeps its id. */
+async function addMemory(c: Ctx): Promise<Response> {
+  const b = jsonBody(c);
+  onlyKeys(b, ["kind", "text", "message_seq", "replaces"]);
+  const kind = oneOf(b.kind, "kind", MEMORY_KINDS);
+  const text = entryText(b.text, MAX_MEMORY_TEXT);
+  const replaces = b.replaces === undefined ? null : int(b.replaces, "replaces");
+  const board = await managerBoard(c, c.caller.lane);
+  const message = b.message_seq === undefined ? null : await ownerMessage(c, board, b.message_seq, "message_seq");
+  const values = [board.id, kind, text, message, c.caller.actor, iso(c.now)];
+  const row = replaces === null
+    ? await c.env.DB.prepare(
+      `INSERT INTO board_memory (board_id, kind, text, message_seq, actor, created_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM board_memory WHERE board_id = ?1) < ${MAX_MEMORY} RETURNING ${MEMORY_COLS}`,
+    ).bind(...values).first()
+    : await c.env.DB.prepare(
+      `UPDATE board_memory SET kind = ?2, text = ?3, message_seq = ?4, actor = ?5, created_at = ?6 WHERE id = ?7 AND board_id = ?1 RETURNING ${MEMORY_COLS}`,
+    ).bind(...values, replaces).first();
+  if (!row && replaces !== null) throw noItem();
+  if (!row) throw new HttpError(409, "memory_full", `the board's memory holds ${MAX_MEMORY} items; replace or remove one`);
+  return json(row, 201);
+}
+
+/** POST /boards/:id/memory/:item/remove: returns the removed item. */
+async function removeMemory(c: Ctx): Promise<Response> {
+  onlyKeys(jsonBody(c), []);
+  const board = await managerBoard(c, c.caller.lane);
+  const gone = await c.env.DB.prepare(`DELETE FROM board_memory WHERE id = ? AND board_id = ? RETURNING ${MEMORY_COLS}`).bind(Number(c.params[1]), board.id).first();
+  if (!gone) throw noItem();
+  return json(gone);
+}
+
+/** GET /boards/:id/chat: the conversation oldest first, the board's memory, and what its manager did lately, newest first. */
+async function getChat(c: Ctx): Promise<Response> {
+  onlyKeys(Object.fromEntries(c.url.searchParams), []);
+  const db = c.env.DB;
+  const { board } = await loadBoard(db, c.params[0], c.caller.lane);
+  const from = board.kind === "project" ? "project_changes WHERE project_id = ?" : "board_entries WHERE board_id = ? AND kind = 'log' AND reply_to IS NULL";
+  const [messages, memory, results] = await db.batch([
+    db.prepare(`SELECT ${CHAT_COLS} FROM board_entries WHERE board_id = ? AND ${CHAT} ORDER BY seq DESC LIMIT ${CHAT_LIMIT}`).bind(board.id),
+    db.prepare(`SELECT ${MEMORY_COLS} FROM board_memory WHERE board_id = ? ORDER BY id`).bind(board.id),
+    db.prepare(`SELECT seq, job_id, text, actor, created_at FROM ${from} AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT ${RESULT_LIMIT}`).bind(board.id),
+  ]);
+  return json({ board, messages: (messages.results as ChatRow[]).reverse().map(said), memory: memory.results, results: results.results });
+}
+
 export const boardRoutes: Route[] = [
   { method: "GET", pattern: /^\/boards\/messages$/, bases: ["device"], handler: unreadMessages },
   { method: "POST", pattern: /^\/boards\/messages\/(\d{1,7})\/read$/, bases: ["device"], handler: readMessage },
   { method: "POST", pattern: /^\/boards\/([^/]+)\/messages$/, bases: ["device", "person"], handler: sendMessage },
   { method: "POST", pattern: /^\/boards\/([^/]+)\/log$/, bases: ["device"], handler: logEntry },
+  { method: "POST", pattern: /^\/boards\/([^/]+)\/replies$/, bases: ["device"], handler: postReply },
+  { method: "POST", pattern: /^\/boards\/([^/]+)\/memory$/, bases: ["device"], handler: addMemory },
+  { method: "POST", pattern: /^\/boards\/([^/]+)\/memory\/(\d{1,7})\/remove$/, bases: ["device"], handler: removeMemory },
+  { method: "GET", pattern: /^\/boards\/([^/]+)\/chat$/, bases: ["device", "person"], handler: getChat },
   { method: "GET", pattern: /^\/boards$/, bases: ["device", "person"], handler: listBoards },
   { method: "GET", pattern: /^\/boards\/([^/]+)$/, bases: ["device", "person"], handler: getBoard },
   { method: "POST", pattern: /^\/jobs\/([^/]+)\/priority$/, bases: ["device", "person"], handler: setPriority },

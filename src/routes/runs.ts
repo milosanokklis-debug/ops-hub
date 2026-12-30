@@ -1,7 +1,8 @@
 /** Contract v3.18: agent runs of a lane (counts, roles, ids and times only; never a prompt or result text). */
 import { iso } from "../time";
-import { json, notFound } from "../http";
+import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
+import { keepAndDeleteRuns, pastRollup, rollupLateRun, RUN_KEEP_MS, RUN_POST_MS } from "../usage";
 import { badBody, int, isoTime, oneOf, onlyKeys, str } from "../validate";
 import { FINISHED } from "./auditors";
 import { readLane } from "./lane-query";
@@ -19,8 +20,6 @@ const COUNTS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_wri
 const RUN_KEYS = ["run_key", "role", "agent", "job_id", "started_at", "ended_at", "outcome", "model", ...COUNTS, "cost_usd"];
 /** An open run counts as running while its row or its device's last heartbeat is newer than this. */
 export const RUN_STALE_MS = 10 * 60_000;
-/** Runs are kept this long (the timer prunes by started_at). */
-export const RUN_KEEP_MS = 30 * 24 * 3_600_000;
 
 function count(v: unknown, name: string): number | null {
   if (v === undefined || v === null) return null;
@@ -63,12 +62,17 @@ async function postRun(c: Ctx): Promise<Response> {
     if (job.lane !== c.caller.lane) throw wrongLane();
     repo = job.repo || null;
   }
+  const own = { deviceId: c.caller.deviceId!, runKey: key };
+  const numbers = { agent, role, job_id: jobId, repo, model, outcome, ...Object.fromEntries(COUNTS.map((k, i) => [k, counts[i]])), cost_usd: cost };
+  const late = pastRollup(started, c.now) && addsTo((await listRuns(c, own))[0], started, numbers);
   // One row per device and run_key: a later post fills in what it carries and never clears what is there,
-  // so a late start post cannot reopen an ended run.
-  await db.prepare(
+  // so a late start post cannot reopen an ended run. v3.120: a run past RUN_POST_MS is only updated, never added:
+  // it may be in its job's kept usage already.
+  const upsert = db.prepare(
     `INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, repo, started_at, ended_at, outcome, model,
        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, num_turns, duration_ms, cost_usd, updated_at, agent)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, COALESCE(?19, ?20))
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, COALESCE(?19, ?20)
+     WHERE ?7 >= ?21 OR EXISTS (SELECT 1 FROM agent_runs WHERE device_id = ?1 AND run_key = ?3)
      ON CONFLICT (device_id, run_key) DO UPDATE SET
        role = excluded.role, agent = COALESCE(?19, agent, ?20), job_id = COALESCE(excluded.job_id, job_id), repo = COALESCE(excluded.repo, repo),
        started_at = min(started_at, excluded.started_at), ended_at = COALESCE(excluded.ended_at, ended_at),
@@ -77,12 +81,18 @@ async function postRun(c: Ctx): Promise<Response> {
        cache_read_tokens = COALESCE(excluded.cache_read_tokens, cache_read_tokens), cache_write_tokens = COALESCE(excluded.cache_write_tokens, cache_write_tokens),
        num_turns = COALESCE(excluded.num_turns, num_turns), duration_ms = COALESCE(excluded.duration_ms, duration_ms),
        cost_usd = COALESCE(excluded.cost_usd, cost_usd), updated_at = excluded.updated_at`,
-  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent, DEFAULT_AGENT[role]).run();
-  const [row] = await listRuns(c, { deviceId: c.caller.deviceId!, runKey: key });
+  ).bind(c.caller.deviceId, c.caller.lane, key, role, jobId, repo, started, ended, outcome, model, ...counts, cost, iso(c.now), agent, DEFAULT_AGENT[role], iso(c.now - RUN_POST_MS));
+  const [{ meta }] = await db.batch([upsert, ...(late ? rollupLateRun(db, started, c.now) : [])]);
+  if (meta.changes === 0) throw new HttpError(410, "run_too_old", "the run started about 30 days ago or more and is not stored: its numbers cannot be added any more");
+  const [row] = await listRuns(c, own);
   return json(row);
 }
 
 interface RunRow { ended_at: string | null; outcome: string | null; running: number }
+
+/** True when a post changes what usage_daily counts of the stored run; false for a repeated post. */
+const addsTo = (stored: Record<string, unknown> | undefined, started: string, numbers: Record<string, unknown>): boolean =>
+  !stored || started < (stored.started_at as string) || Object.entries(numbers).some(([k, v]) => v !== null && v !== stored[k]);
 
 async function listRuns(c: Ctx, o: { lane?: string | null; since?: string | null; running?: boolean; limit?: number; deviceId?: string; runKey?: string; agent?: string | null }) {
   const stale = iso(c.now - RUN_STALE_MS);
@@ -169,10 +179,10 @@ async function summary(c: Ctx): Promise<Response> {
   });
 }
 
-/** Timer: runs older than 30 days go; an open run that is not running any more (job finished, device quiet) ends as unknown. */
+/** Timer: runs older than 30 days go into their job's kept usage; an open run that is not running any more (job finished, device quiet) ends as unknown. */
 export async function pruneRuns(db: D1Database, nowMs: number): Promise<void> {
   await db.batch([
-    db.prepare("DELETE FROM agent_runs WHERE started_at < ?").bind(iso(nowMs - RUN_KEEP_MS)),
+    ...keepAndDeleteRuns(db, iso(nowMs - RUN_KEEP_MS)),
     db.prepare(
       `UPDATE agent_runs SET ended_at = ?1, outcome = 'unknown', updated_at = ?1
        WHERE lane IN ('personal', 'work', 'hub') AND ended_at IS NULL

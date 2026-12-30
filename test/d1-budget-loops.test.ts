@@ -1,11 +1,11 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import budget from "../budget/d1-budget.json";
 import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode, seedOldRuns } from "./budget-seed";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
@@ -167,6 +167,21 @@ async function checkWrite(what: string): Promise<Request> {
   return deviceReq(work, "POST", `/checks/${id}/${what}`, { token: "budget", ...CHECK_WRITES[what] });
 }
 
+/** v3.114: three open proposals with four jobs of evidence each, beside 30 decided ones; seed-prop-1 is the one posted to. */
+async function efficiencyRequest(method: string, path: string): Promise<Request> {
+  const at = new Date(NOW).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_proposals (id, cause, board_id, title, state, decided_at, created_at)
+      SELECT 'seed-prop-' || value, 'slow:o/repo1:ops-builder:' || (value % 3), 'agent-improvement', 'Slow', CASE WHEN value <= 3 THEN 'open' ELSE 'dismissed' END,
+        CASE WHEN value > 3 THEN '2026-01-01T00:00:00.000Z' END, ?1 FROM json_each(?2)`).bind(at, JSON.stringify(Array.from({ length: 33 }, (_, i) => i + 1))),
+    env.DB.prepare(`INSERT OR IGNORE INTO efficiency_evidence (proposal_id, job_id, at, text, excess_minutes, excess_usd)
+      SELECT p.id, 'job-' || value, ?1, 'took 200 min', 140, 2.5 FROM efficiency_proposals p, json_each('[1, 2, 3, 4]')`).bind(at),
+  ]);
+  if (method === "GET") return deviceReq(hub, method, path);
+  if (path.endsWith("/decide")) return deviceReq(hub, method, path.replace("{id}", "seed-prop-2"), { decision: "accept", reason: "budget", fix_job_id: "job-1301" });
+  return deviceReq(work, method, path, { cause: "slow:o/repo1:ops-builder:1", board_id: "agent-improvement", title: "Slow", job_id: "job-100", evidence: "took 200 min", excess_minutes: 140, excess_usd: 2.5 });
+}
+
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
 /** v3.98: a done job with one PR merged and one open, beside 200 unsettled PRs of cancelled jobs. */
 async function seedHalfDone(): Promise<string> {
@@ -224,17 +239,36 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/v1/managed-mode") {
+    if (method === "GET") await seedManagedMode(env.DB, NOW);
+    return personReq(method, "/managed-mode", method === "PUT" ? { default_mode: "managed", confirm_not_ready: true } : undefined);
+  }
   if (path === "/v1/jobs/job-100/flags") return personReq(method, path.slice(3), { kind: "helpmee", reason: "budget" });
   if (path === "/d/v1/queue/claim") {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
+  if (path === "/d/v1/questions/{id}/answer") {
+    // v3.117: the most rows such an answer reads: the job's last open question, so the job goes back to qualifying.
+    const [job, project] = ["plan-question", "plan-question-project"];
+    const at = new Date(NOW).toISOString();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+        VALUES (?1, 'work', 'Plan', 'p', 'plan', 'active', 'managed', 'g', '["o/repo1"]', ?1, 'seed', ?2, ?2)`).bind(project, at),
+      env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, drive, project_id, project_role)
+        VALUES (?1, 'work', 'o/repo1', '.', 'Plan', 'p', ?1, 'needs_answers', ?2, ?2, 'v3', 'plan', ?3, 'section')`).bind(job, at, project),
+      env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?1, ?1, 'Does not fit: q?', ?2, 'owner')").bind(job, at),
+    ]);
+    return deviceReq(work, method, `/questions/${job}/answer`, { answer: "build it" });
+  }
+  if (name.endsWith("/runs (late end)")) return deviceReq(work, method, "/runs", { run_key: "late-run", role: "builder", job_id: "job-100", started_at: new Date(NOW - 72 * HOUR).toISOString(), ended_at: new Date(NOW).toISOString(), cost_usd: 1 });
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
     await seedChecks();
     return deviceReq(work, method, path.slice(5), { idle: true });
   }
+  if (path.includes("/efficiency-proposals")) return efficiencyRequest(method, path.slice(5));
   if (path.startsWith("/d/v1/checks/{id}/")) return checkWrite(path.split("/")[5]);
   if (path === "/d/v1/checks") await seedCheckLists();
   if (path.startsWith("/v1/owner-todos/{id}/")) return personReq(method, path.slice(3).replace("{id}", path.endsWith("/done") ? "todo-openjob-5" : "todo-openjob-8"), {});
@@ -279,6 +313,28 @@ async function requestFor(name: string): Promise<Request> {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
     return deviceReq(work, method, `/boards/messages/${message.seq}/read`, {});
   }
+  if (path.endsWith("/v1/boards/seed-p1/chat")) {
+    // The bound holds for a chat, a memory and a log past their limits, with other changes between the manager's.
+    const n = JSON.stringify(Array.from({ length: 60 }, (_, i) => i));
+    const at = "2026-12-01T10:00:00.000Z";
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM board_memory WHERE board_id = 'seed-p1'"),
+      env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at, read_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1, ?1 FROM json_each(?2)").bind(at, n),
+      env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'open', 't', 'x', ?1 FROM json_each(?2) WHERE value < 30").bind(at, n),
+      env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'manager: note: x', 'x', ?1 FROM json_each(?2)").bind(at, n),
+      env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'other', 'x', ?1 FROM json_each(?2)").bind(at, n),
+    ]);
+    return path.startsWith("/v1/") ? personReq(method, path.slice(3)) : deviceReq(work, method, path.slice(5));
+  }
+  if (path === "/d/v1/boards/general-work/replies" || path.startsWith("/d/v1/boards/general-work/memory")) {
+    const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
+    if (path.endsWith("/replies")) return deviceReq(work, method, path.slice(5), { reply_to: message.seq, text: "budget" });
+    await env.DB.prepare("DELETE FROM board_memory WHERE board_id = 'general-work'").run();
+    await env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'general-work', 'open', 't', 'x', '2026-12-01' FROM json_each(?)").bind(JSON.stringify(Array.from({ length: 29 }, (_, i) => i))).run();
+    const id = await env.DB.prepare("SELECT MAX(id) AS id FROM board_memory").first<number>("id");
+    if (path.endsWith("/remove")) return deviceReq(work, method, path.slice(5).replace("{id}", String(id)), {});
+    return deviceReq(work, method, path.slice(5), { kind: "decision", text: "budget", message_seq: message.seq, ...(name.endsWith("(replaces)") ? { replaces: id } : {}) });
+  }
   if (name.endsWith("(manager key)")) {
     await env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, closed_at, flow, standing_board)
       SELECT 'old-pm-' || value, 'work', 'o/repo1', '.', 'Old fix', 'p', 'pm:general-work:old-' || value, 'done', ?1, ?1, ?1, 'v3', 'general-work' FROM json_each(?2)`)
@@ -321,6 +377,11 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/d/v1/fast-fixes") {
+    const job = (await env.DB.prepare("SELECT id FROM jobs WHERE project_id = 'seed-p1' LIMIT 1").first<{ id: string }>())!.id;
+    return deviceReq(work, method, path.slice(5), { job_id: job, repo: "o/repo1", reason: "budget", fast_pr: "https://github.com/o/repo1/pull/9999", fast_sha: "a".repeat(40), starter: "devops" });
+  }
+  if (path === "/d/v1/fast-fixes/{id}") return deviceReq(work, method, "/fast-fixes/seed-p1-ff-1", { state: "merged" });
   if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
@@ -347,6 +408,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.99: the Board's project timeline has a budget entry at its opens", () => {
     expect(endpoints.find((e) => e.name.startsWith("GET /v1/jobs/closed?lane=work&group="))?.runs_per_day).toBe(60);
+  });
+
+  it("v3.118: both managed-mode routes have a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /v1/managed-mode", "PUT /v1/managed-mode"]));
   });
 
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
@@ -392,12 +457,37 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
+  it("the website's read of a board's chat has its own budget entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /v1/boards/seed-p1/chat")).toMatchObject({ runs_per_day: 300 });
+  });
+
+  it("v3.113: the board chat, a reply and a memory item have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/boards/seed-p1/chat", "POST /d/v1/boards/general-work/replies", "POST /d/v1/boards/general-work/memory", "POST /d/v1/boards/general-work/memory (replaces)", "POST /d/v1/boards/general-work/memory/{id}/remove"]));
+  });
+
+  it("v3.114: the efficiency reads and writes have budget entries", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
+      "GET /d/v1/jobs/history?detail=1", "GET /d/v1/jobs/history?job=job-100", "POST /d/v1/efficiency-proposals",
+      "GET /d/v1/efficiency-proposals?state=open", "POST /d/v1/efficiency-proposals/{id}/decide",
+    ]));
+  });
+
+  it("v3.116: opsctl's reads of a project's mode are counted on the board read, and a managed project's check has its own entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /d/v1/boards/seed-p1")).toMatchObject({ runs_per_day: 390, note: expect.stringContaining("90 reads of a project's mode") });
+    expect(endpoints.map((e) => e.name)).toContain("GET /d/v1/projects/seed-p1");
+  });
+
+  it("v3.117: a device's answer to a Job-planner's question on a PLAN job has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/questions/{id}/answer");
+  });
+
   it("every tick loop has a budget entry", () => {
     const names = hubLoops(env, NOW, () => {}).map(([n]) => `loop:${n}`);
     expect(loops.map((e) => e.name).sort()).toEqual(names.sort());
   });
 
   it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
+    if (e.name === "loop:runs") await seedOldRuns(env.DB, NOW, b.seed);
     await check(e, async (cenv) => {
       const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
       await loop[1]();
@@ -436,6 +526,50 @@ describe("D1 budget (budget/d1-budget.json)", () => {
       await waitOnExecutionContext(ctx);
       expect(res.status, `${e.name}: ${await res.clone().text()}`).toBeLessThan(300);
     });
+  });
+
+  it("v3.114: the bound of the one-day usage summary is 1.25 times a full 24 hours of seeded runs", async () => {
+    const e = endpoints.find((x) => x.name === "GET /v1/runs/summary?lane=work&days=1")!;
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // the seed ends at 00:00 UTC: later in the day the window holds fewer runs
+    try {
+      const { rows } = await measure(async (cenv) => {
+        const ctx = createExecutionContext();
+        expect((await worker.fetch(await requestFor(e.name), cenv, ctx)).status).toBe(200);
+        await waitOnExecutionContext(ctx);
+      });
+      console.log(`d1-budget ${e.name} at 00:00 UTC: ${rows} rows read`);
+      expect(rows).toBeGreaterThan(600);
+      expect(e.max_rows_read).toBeGreaterThanOrEqual(1.25 * rows);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("v3.114: the bound of loop:github covers a day with 150 completed runs on job branches, and its note states them", async () => {
+    const e = loops.find((x) => x.name === "loop:github")!;
+    const tick = async () => (await measure(async (cenv) => { await hubLoops(cenv, NOW + 60_000, () => {}).find(([n]) => n === "github")![1](); })).rows;
+    const idle = await tick();
+    const payload = { action: "completed", repository: { full_name: "o/side", default_branch: "main" }, workflow_run: { name: "CI", head_branch: "ops/job-100", conclusion: "success" } };
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE jobs SET related_repos = '["o/side"]', ci_runs = 0 WHERE id = 'job-100'`),
+      env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES ('budget-ci-run', 'workflow_run', ?, ?)").bind(JSON.stringify(payload), new Date(NOW).toISOString()),
+    ]);
+    const perRun = (await tick()) - idle;
+    expect(await env.DB.prepare("SELECT result FROM webhook_deliveries WHERE id = 'budget-ci-run'").first("result")).toBe("ci_runs");
+    expect(await env.DB.prepare("SELECT ci_runs FROM jobs WHERE id = 'job-100'").first("ci_runs")).toBe(1);
+    console.log(`d1-budget loop:github: ${idle} rows idle, ${perRun} more per completed run`);
+    expect(idle).toBe(0);
+    expect(1440 * idle + 150 * perRun).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
+    expect(e.note).toContain(`150 completed runs a day on job branches, ${perRun} rows each`);
+  });
+
+  // v3.116: the tick that queues a managed project's one check; last, so no entry above reads its project.
+  it("loop:projects stays within its one-off bound on the tick a managed project ends", async () => {
+    await seedAutoProject("managed-end");
+    await env.DB.prepare("UPDATE projects SET mode = 'managed', goal = 'g', verify_requested_at = NULL WHERE id = 'managed-end'").run();
+    const e = loops.find((l) => l.name === "loop:projects")!;
+    await check({ ...e, max_rows_read: e.one_off_max_rows_read! }, (cenv) => hubLoops(cenv, NOW, () => {}).find(([n]) => n === "projects")![1]());
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
   });
 
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {
