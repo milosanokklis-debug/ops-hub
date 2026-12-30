@@ -411,7 +411,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   });
 
   it("e9d46528: the website's history read for its ETAs has a budget entry", () => {
-    expect(endpoints.find((e) => e.name === "GET /v1/jobs/history?limit=100")).toMatchObject({ runs_per_day: 12 });
+    expect(endpoints.find((e) => e.name === "GET /v1/jobs/history?limit=50")).toMatchObject({ runs_per_day: 8 });
   });
 
   it("v3.97: every Taskmaster route has a budget entry", () => {
