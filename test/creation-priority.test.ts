@@ -126,6 +126,15 @@ describe("plan sections carry a priority", () => {
     expect(await stored("project_id = ? AND section_key = 'a'", p.id)).toEqual([2, null, 0]);
   });
 
+  it("AC3: an agent cannot drop a section the owner gave a priority, so it cannot add it back with its own", async () => {
+    const p = await active();
+    const byAgent = (sections: unknown[]) => deviceCall(work, "PUT", `/projects/${p.id}/sections`, { sections });
+    await put(p.id, [sec("a", [], { priority: 3 }), sec("b")]);
+    expect((await byAgent([sec("b")])).status).toBe(403);
+    expect(await priorities(await byAgent([sec("a")]))).toEqual([3]);
+    expect(await priorities(await put(p.id, [sec("b")]))).toEqual([2]);
+  });
+
   it("a bad one is 422 and changes nothing", async () => {
     const p = await active();
     await put(p.id, [sec("a", [], { priority: 1 })]);
