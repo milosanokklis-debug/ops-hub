@@ -135,17 +135,28 @@ describe("plan sections carry a priority", () => {
     expect(await priorities(await put(p.id, [sec("b")]))).toEqual([2]);
   });
 
-  it("AC3: a retried section starts with the priority the owner gave its failed job", async () => {
-    const p = await active();
-    const jobs = async () => (await db.prepare("SELECT id, state, priority, priority_by_owner FROM jobs WHERE project_id = ? AND section_key = 'a' ORDER BY rowid").bind(p.id).all<{ id: string; state: string }>()).results;
-    await put(p.id, [sec("a", [], { priority: 3 })]);
-    await projectsLoop(db, T);
-    const [{ id }] = await jobs();
-    expect((await personCall("POST", `/jobs/${id}/priority`, { priority: 0 })).status).toBe(200);
-    await db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").bind(id).run();
-    expect((await personCall("POST", `/projects/${p.id}/sections/a/retry`, {})).status).toBe(200);
-    await projectsLoop(db, T);
-    expect((await jobs())[1]).toMatchObject({ priority: 0, priority_by_owner: 1 });
+  describe("AC3: a retried section starts with the owner's latest priority", () => {
+    const retried = async (choose: (pid: string, id: string) => Promise<Response>[]) => {
+      const p = await active();
+      const jobs = async () => (await db.prepare("SELECT id, priority, priority_by_owner FROM jobs WHERE project_id = ? AND section_key = 'a' ORDER BY rowid").bind(p.id).all<{ id: string; priority: number; priority_by_owner: number }>()).results;
+      await put(p.id, [sec("a", [], { priority: 3 })]);
+      await projectsLoop(db, T);
+      const [{ id }] = await jobs();
+      for (const res of choose(p.id, id)) expect((await res).status).toBe(200);
+      await db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").bind(id).run();
+      expect((await personCall("POST", `/projects/${p.id}/sections/a/retry`, {})).status).toBe(200);
+      await projectsLoop(db, T);
+      const j = (await jobs())[1];
+      return [j.priority, j.priority_by_owner];
+    };
+
+    it("set on its failed job", async () => {
+      expect(await retried((_pid, id) => [personCall("POST", `/jobs/${id}/priority`, { priority: 0 })])).toEqual([0, 1]);
+    });
+
+    it("set on the section after its job started", async () => {
+      expect(await retried((pid) => [put(pid, [sec("a", [], { priority: 1 })])])).toEqual([1, 1]);
+    });
   });
 
   it("a bad one is 422 and changes nothing", async () => {
