@@ -40,14 +40,14 @@ function stands(words: string, text: string): boolean {
   return false;
 }
 
-/** The seq of the message of turn `t` in which the owner himself typed `words`; 403 when there is none. */
-async function typedInTurn(db: D1Database, t: ConsoleRow, words: string): Promise<number> {
+/** The seq of the message of turn `t` in which the owner himself typed `words`, not before `since`; 403 when there is none. */
+async function typedInTurn(db: D1Database, t: ConsoleRow, words: string, since: string): Promise<number> {
   const { results } = await db.prepare(
     `SELECT seq, json_extract(body, '$.text') AS text FROM console_messages
-     WHERE lane = ? AND terminal = ? AND seq > ? AND seq <= ? AND role = 'owner' AND from_owner = 1 ORDER BY seq DESC LIMIT ${MAX_TURN_MESSAGES}`,
-  ).bind(t.lane, t.terminal, t.turn_from_seq ?? t.consumed_seq, t.consumed_seq).all<{ seq: number; text: string }>();
+     WHERE lane = ? AND terminal = ? AND seq > ? AND seq <= ? AND role = 'owner' AND from_owner = 1 AND created_at >= ? ORDER BY seq DESC LIMIT ${MAX_TURN_MESSAGES}`,
+  ).bind(t.lane, t.terminal, t.turn_from_seq ?? t.consumed_seq, t.consumed_seq, since).all<{ seq: number; text: string }>();
   const m = results.find((x) => stands(words, collapse(x.text)));
-  if (!m) throw forbidden("the owner did not type these words in this turn (a message relayed by voice does not count)");
+  if (!m) throw forbidden("the owner did not type these words in this turn after the request was filed (a message relayed by voice does not count)");
   return m.seq;
 }
 
@@ -63,8 +63,8 @@ async function approve(c: Ctx): Promise<Response> {
   if (r.kind !== "delete") throw notFound("no such ref deletion: a branch move is decided on the website");
   const { words: given, ...shown } = jsonBody(c);
   const words = collapse(reqStr(given, "words", MAX_WORDS));
-  if (!words) throw badBody("words must be what the owner typed");
-  const message_seq = await typedInTurn(db, t, words);
+  if (!/[\p{L}\p{N}]/u.test(words)) throw badBody("words must be what the owner typed, with a letter or digit");
+  const message_seq = await typedInTurn(db, t, words, r.created_at);
   return start(cc, r, shown, { via: "console", words: redact(words), lane: t.lane, terminal: t.terminal, turn_id: t.turn_id!, message_seq, at: iso(c.now) });
 }
 

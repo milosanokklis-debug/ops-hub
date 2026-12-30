@@ -3244,11 +3244,13 @@ so is the approval on the site; both take the same path to the one command. A br
   commit, and 1 to 500 characters the owner typed. It works once, only while the request is `open`: a changed ref, tip or
   commit, a decided request, a stopping turn, a `done` job and `busy` are 409 and spend nothing. A branch move is 404.
 - **Whose words.** The hub marks a message as the owner's own when he (or his site) posted it without `via`. `words`, with
-  whitespace collapsed, must stand as whole words in one such message of this very turn. **A message relayed by voice
+  whitespace collapsed and with at least one letter or digit, must stand as whole words in one such message of this very
+  turn, sent when the request was already filed. One message may approve several such requests ("yes, delete both"), each
+  with its own call and its exact ref, tip and commit. **A message relayed by voice
   (`via: "concierge"`) never counts**, as for browser writes: he then types it in the console or uses the site.
 - **Refused with 403**, the request still open: an event turn; a turn with a message the Concierge sent; a turn whose words
   were relayed by voice, came from another service token, stand only in an event, an earlier turn or another terminal, or
-  arrived after the turn was claimed; another lane's console (`wrong_lane`); a project console (`wrong_project`); the
+  arrived after the turn was claimed; words older than the request; another lane's console (`wrong_lane`); a project console (`wrong_project`); the
   Concierge; a device or any other agent without a live turn of its lane's console, or with an expired, made-up or another
   device's token. Only on this route such a token is 403 `forbidden`, not 401. A bad device signature stays 401.
 - **What the hub cannot know.** It proves that the owner typed the words in this turn, not that they were about this ref.
