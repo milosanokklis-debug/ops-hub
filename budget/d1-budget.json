@@ -838,15 +838,15 @@
     },
     {
       "name": "GET /d/v1/console/ref-deletions",
-      "runs_per_day": 20,
+      "runs_per_day": 5,
       "max_rows_read": 95,
-      "note": "v3.112: the lane console lists its lane's open ref deletions when the owner asks about one, never polled (measured 63 + 50%): at most 20 through the partial index branch_repairs_open_deletions, each with its job and device by primary key, plus the turn's checks. Normally none or one."
+      "note": "v3.112: the lane console lists its lane's open ref deletions when the owner asks about one (a few a month, 5 a day is a busy day), never polled (measured 63 + 50%): at most 20 through the partial index branch_repairs_open_deletions, each with its job and device by primary key, plus the turn's checks. Normally none or one."
     },
     {
       "name": "POST /d/v1/console/ref-deletions/seed-deletion-0/approve",
-      "runs_per_day": 5,
+      "runs_per_day": 2,
       "max_rows_read": 47,
-      "note": "v3.112: the owner's approval through his lane console, a few a month, never polled (measured 31 + 50%): the turn, the request and its job by primary key, at most 200 messages of the turn by (lane, terminal, seq), then the website's approve statements."
+      "note": "v3.112: the owner's approval through his lane console, a few a month, never polled (measured 31 + 50%): the turn, the request and its job by primary key, the turn's own messages by (lane, terminal, seq), then the website's approve statements."
     },
     {
       "name": "GET /d/v1/jobs/history?detail=1",
