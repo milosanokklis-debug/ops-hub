@@ -119,7 +119,7 @@ describe("v3.26 a building job waiting on the owner keeps its attempts on lease 
   const post = (d: TestDevice, id: string, op: string, b?: unknown) => deviceCall(d, "POST", `/queue/${id}/${op}`, b);
 
   /** A v3 job building on d with attempts 2, an expired lease and one open question for the audience. */
-  async function waiting(d: TestDevice, audience: "owner" | "steven"): Promise<{ id: string; qid: string }> {
+  async function waiting(d: TestDevice, audience: "owner" | "steven", text = "ART DIRECTION (round 1): A | B | C"): Promise<{ id: string; qid: string }> {
     await env.DB.prepare("UPDATE jobs SET state = 'done', lease_expires_at = NULL, claimed_by = NULL WHERE state NOT IN ('done', 'dead', 'failed')").run();
     const n = `${++seq}-${crypto.randomUUID().slice(0, 8)}`;
     const j = (await (await personCall("POST", "/jobs", { lane: "work", repo: "owner/wait", path: `p/${n}`, title: "t", prompt: "p", idempotency_key: `wait-${n}`, flow: "v3" })).json()) as Job;
@@ -129,7 +129,7 @@ describe("v3.26 a building job waiting on the owner keeps its attempts on lease 
     expect((await personCall("POST", `/jobs/${j.id}/approve`, {})).status).toBe(200);
     const c = (await (await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).json()) as Job;
     expect([c.id, c.state]).toEqual([j.id, "building"]);
-    const asked = (await (await post(d, j.id, "ask", { text: "ART DIRECTION (round 1): A | B | C", audience })).json()) as Job & { questions: { id: string }[] };
+    const asked = (await (await post(d, j.id, "ask", { text, audience })).json()) as Job & { questions: { id: string }[] };
     await env.DB.prepare("UPDATE jobs SET attempts = 2, lease_expires_at = ? WHERE id = ?").bind(new Date(Date.now() - 1000).toISOString(), j.id).run();
     return { id: j.id, qid: asked.questions[0].id };
   }
@@ -143,6 +143,14 @@ describe("v3.26 a building job waiting on the owner keeps its attempts on lease 
     expect(await open(qid)).toEqual({ answer: null });
     const c = (await (await deviceCall(d, "POST", "/queue/claim", { stage: "approved" })).json()) as Job;
     expect([c.id, c.state, c.attempts]).toEqual([id, "building", 2]);
+    expect(await open(qid)).toEqual({ answer: null });
+  });
+
+  it("v3.122 a question that waits for the project manager keeps the attempts too", async () => {
+    const d = await makeDevice("work");
+    const { id, qid } = await waiting(d, "steven", "FOR THE PM (question)\nWhich plan?");
+    await expireLeases(env.DB, Date.now());
+    expect(await row(id)).toMatchObject({ state: "approved", attempts: 2, lease_expires_at: null });
     expect(await open(qid)).toEqual({ answer: null });
   });
 

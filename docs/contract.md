@@ -3423,8 +3423,11 @@ to the manager first, and only the manager hands it to the owner.
 - **What the hub itself sends.** For a managed project: no `helpmee` when auto-retry gives up (`auto_retries` still goes past
   the cap, which the listener sees as a new fault). On a board with a manager: no `Job dead` push, and a branch move that
   failed sets a `devops` flag instead of `helpmee`; the owner can still approve the move again.
+- **Lease.** A building job whose question waits for the manager keeps its attempts when the lease ends, as one with an open
+  owner question does (v3.26).
 - **Which standing board has a manager.** The hub holds no setting for it. A lane device says so in its heartbeat:
-  `units` has `"standing-board-pm": "active"`. Without a live device that says it, the hub keeps the old path and pushes.
+  `units` has `"standing-board-pm": "active"`. Without a live device that says it, the hub keeps the old path and pushes,
+  as it does for a v1 job, which no manager sees.
 - **Unchanged.** Classic projects, workspaces, plan jobs, v1 jobs, and any caller that never sends the mark. An older opsctl
   sends neither the mark nor the unit. An older hub answers the raise route with 404 and a qualifying job's marked question
   with 422; opsctl then asks the owner as before.

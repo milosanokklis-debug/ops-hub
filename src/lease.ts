@@ -1,8 +1,9 @@
 import { eventFor, newToken } from "./events";
+import { FOR_PM } from "./owner-path";
 import { AGENT_REMOVED, closeQuestions, JOB_DATA, KEEP_LIVE_REQUEST, MAX_ATTEMPTS } from "./routes/jobs/shared";
 
 const EXPIRED = "state IN ('claimed', 'questions', 'running', 'qualifying', 'building') AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?";
-const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FROM questions q WHERE q.job_id = jobs.id AND q.audience = 'owner' AND q.answer IS NULL))`;
+const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FROM questions q WHERE q.job_id = jobs.id AND (q.audience = 'owner' OR ${FOR_PM}) AND q.answer IS NULL))`;
 
 /**
  * Lease rule (contract v1): any job in claimed, questions or running whose lease has expired goes back to ready
@@ -11,6 +12,7 @@ const OWNER_WAIT = `(flow = 'v3' AND state = 'building' AND EXISTS (SELECT 1 FRO
  * approved, under the same attempts rule; their open questions stay unless the job went dead.
  * v3.26: a building job with an open owner question (the Builder waits on the owner) returns to approved with its
  * attempts unchanged, so a PC off while the owner thinks never kills it.
+ * v3.122: so does one whose question waits for the project manager (owner-path.ts).
  * v3.100: a building job whose agent was removed from the hub goes to qualifying instead of approved, or to
  * needs_answers while its owner question is open.
  * One batch, one event per changed job or question. True when a lease expired.

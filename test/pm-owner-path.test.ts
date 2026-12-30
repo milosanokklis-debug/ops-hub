@@ -190,6 +190,14 @@ describe("a board without a project manager keeps its path", () => {
     expect(await deadPush(id)).not.toBeNull();
   });
 
+  it("a job of the old flow on a standing board, which its manager does not see, still pushes when it is dead", async () => {
+    const id = await newJob("standing", "dead");
+    await env.DB.prepare("UPDATE jobs SET flow = 'v1', updated_at = ? WHERE id = ?").bind(new Date().toISOString(), id).run();
+    await deviceCall(dev, "POST", "/heartbeat", { running_jobs: 0, disk_free_gb: 5, units: { "standing-board-pm": "active" } });
+    await opsAlerts(env, Date.now());
+    expect(await deadPush(id)).not.toBeNull();
+  });
+
   it("only a marked question is raised, by a device of its lane", async () => {
     const id = await newJob("managed");
     await ask(id, "A plain one");
