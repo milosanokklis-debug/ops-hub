@@ -187,7 +187,7 @@ function autoRetry(db: D1Database, j: DeadJob, nowMs: number): D1PreparedStateme
     return [
       db.prepare(`UPDATE jobs SET auto_retries = auto_retries + 1, wtoken = ? WHERE id = ? AND ${guard}`).bind(token, j.id),
       ...setFlag(db, j.id, "helpmee", `auto-retry gave up after ${AUTO_RETRY_MAX} retries; last error: ${last}`, { at, actor: HUB, type: "flag.set" },
-        // v3.121: in a managed project the job is the manager's fault to settle; it raises what it cannot.
+        // v3.122: in a managed project the job is the manager's fault to settle; it raises what it cannot.
         `EXISTS (SELECT 1 FROM jobs WHERE id = ? AND wtoken = ?) AND NOT ${MANAGED_JOB}`, [j.id, token, j.id]),
     ];
   }

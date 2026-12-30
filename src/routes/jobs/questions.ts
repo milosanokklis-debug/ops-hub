@@ -74,7 +74,7 @@ export async function ask(c: Ctx): Promise<Response> {
       return { set: "state = 'questions', lease_expires_at = ?", binds: [fresh], extra: insert("owner") };
     }
     if (cur.state === "qualifying") {
-      // v3.121: on a board with a project manager its questions go to the manager, marked, and wait like the owner's.
+      // v3.122: on a board with a project manager its questions go to the manager, marked, and wait like the owner's.
       if (audience === "steven" && !marked(text)) throw new HttpError(422, "bad_body", "a qualifying job asks the owner only");
       // v3.5: the Qualifier's run ends here; the last answer puts the job back in the queue.
       return { set: "state = 'needs_answers', lease_expires_at = NULL, claimed_by = NULL", binds: [], guard: `NOT ${PLAN_UNREAD}`, extra: insert(audience ?? "owner") };
@@ -172,7 +172,7 @@ export async function answer(c: Ctx): Promise<Response> {
 }
 
 /**
- * v3.121: the project manager hands a question marked for it to the owner, with its note. The same row becomes an owner
+ * v3.122: the project manager hands a question marked for it to the owner, with its note. The same row becomes an owner
  * question, so the asking agent gets the owner's own answer; from then on the rules of owner questions hold.
  */
 export async function raise(c: Ctx): Promise<Response> {

@@ -1,4 +1,4 @@
-/** Contract v3.121: on a board with a project manager only the manager raises something to the owner. */
+/** Contract v3.122: on a board with a project manager only the manager raises something to the owner. */
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";

@@ -1,4 +1,4 @@
-/** Contract v3.121: on a board with a project manager only the manager raises something to the owner. */
+/** Contract v3.122: on a board with a project manager only the manager raises something to the owner. */
 import { loadSettings } from "./settings";
 import { iso } from "./time";
 

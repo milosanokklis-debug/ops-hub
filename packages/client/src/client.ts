@@ -98,7 +98,7 @@ function taskCalls(send: Send) {
     clearFlag: (id: string, kind: FlagKind) => send<Job>("POST", `/jobs/${seg(id)}/flags/${seg(kind)}/clear`),
     /** A person answers any question; a device steven questions of its lane (v3.5), owner questions of its lane's jobs with the lane's device_answer switch on (v3.11, v3.13), and owner questions of its lane's needs_answers jobs (Qualifier questions, v3.17). */
     answerQuestion: (id: string, answer: string) => send<Job>("POST", `/questions/${seg(id)}/answer`, { answer }),
-    /** v3.121: a device hands a question marked for the project manager to the owner. */
+    /** v3.122: a device hands a question marked for the project manager to the owner. */
     raiseQuestion: (id: string, note: string) => send<Job>("POST", `/questions/${seg(id)}/raise`, { note }),
     /** v3.25: a PLAN job's chat; after: read forward from a seq, before: back in history; default the latest 200, oldest first. A device reads its own lane. */
     jobChat: (id: string, q?: ConsoleMessagesQuery) => send<JobChatMessage[]>("GET", withQuery(`/jobs/${seg(id)}/chat`, q as Query)),

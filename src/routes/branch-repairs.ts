@@ -69,7 +69,7 @@ export async function claimedRepair(db: D1Database, commandId: string) {
 export async function nextAsk(db: D1Database, jobId: string, m: EventMeta, over: string | null): Promise<D1PreparedStatement[]> {
   const { results } = await db.prepare(`SELECT id, repo, why, ref, state FROM branch_repairs WHERE job_id = ?1 AND ${WAITS} AND EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND state != 'done') ORDER BY created_at, id`)
     .bind(jobId).all<{ id: string; repo: string; why: string; ref: string | null; state: string }>();
-  // v3.121: a move that failed on a board with a project manager waits for the manager (settled), not for the owner.
+  // v3.122: a move that failed on a board with a project manager waits for the manager (settled), not for the owner.
   const failedToo = !results.some((r) => r.state === "failed") || !(await hasPm(db, jobId, Date.parse(m.at)));
   const next = results.find((r) => reasonOf(r) !== over && (failedToo || r.state === "open"));
   return next ? setFlag(db, jobId, "helpmee", reasonOf(next), m, `EXISTS (SELECT 1 FROM branch_repairs WHERE id = ? AND ${WAITS})`, [next.id]) : [];
@@ -190,7 +190,7 @@ const followUp = (r: Row, backup: Backup | null) =>
 
 /**
  * The statements that follow a request's move to `state` (written in the same batch with updated_at `at`). A failed
- * branch repair can be tried again: its helpmee is set again when it is gone (v3.121: on a board with a project manager
+ * branch repair can be tried again: its helpmee is set again when it is gone (v3.122: on a board with a project manager
  * it is the manager's devops flag instead). Else the helpmee clears, the job's log
  * says what happened (with a devops flag when nothing came of it), and the next request's helpmee is set.
  */

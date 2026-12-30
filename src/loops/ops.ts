@@ -15,7 +15,7 @@ export async function opsAlerts(env: Env, nowMs: number): Promise<void> {
        JOIN heartbeats h ON h.id = (SELECT id FROM heartbeats WHERE device_id = d.id ORDER BY at DESC, id DESC LIMIT 1)
      WHERE h.at <= ? AND h.at > ?`,
   ).bind(iso(nowMs - s.heartbeat_stale_min * M), iso(nowMs - DAY)).all<{ id: string; name: string; at: string }>();
-  // v3.121: a board's project manager hears of a dead job from its listener; only a board without one pushes the owner.
+  // v3.122: a board's project manager hears of a dead job from its listener; only a board without one pushes the owner.
   const { results: dead } = await db.prepare(`SELECT id, title, attempts FROM jobs j WHERE state = 'dead' AND updated_at > ? AND NOT ${HAS_PM}`)
     .bind(iso(nowMs - DAY), iso(nowMs - s.heartbeat_stale_min * M)).all<{ id: string; title: string; attempts: number }>();
   const stmts: D1PreparedStatement[] = [];
