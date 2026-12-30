@@ -32,6 +32,9 @@ Deploy only through `npm run deploy` (`scripts/deploy.sh`): it refuses to deploy
 migrations, so a deploy can't ship code that needs a column the database lacks (2026-12-01: 0012/0013 were unapplied
 and `GET /jobs` returned 500). Apply the migrations (back up first), then rerun it.
 
+Cost totals (contract v3.120) need `migrations/0083_job_usage.sql`: deploy within 2 hours of applying it. Until the deploy the
+old Worker deletes runs older than 30 days without keeping their numbers; the migration kept those of the next 2 hours.
+
 Fewer reads and pruning (contract v3.34) need `migrations/0022_more_read_indexes.sql` (indexes only) and
 `migrations/0023_prune_renew_events.sql` (lets the hourly prune delete `job.renewed` events older than 7 days):
 apply 0022 and 0023, then deploy. Building the indexes reads each indexed table once. Without 0023 the prune loop
