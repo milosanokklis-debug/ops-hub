@@ -639,8 +639,15 @@
     {
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
+      "max_rows_read": 890,
+      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads. v3.120: the kept usage of each job is one job_usage PK lookup more, the runs are read once (measured 734). v3.123: bound 930 -> 890 (1.21 times 734) to make room for the console project entries.",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
+    },
+    {
+      "name": "GET /v1/jobs/history?limit=50",
+      "runs_per_day": 8,
       "max_rows_read": 930,
-      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads. v3.120: the kept usage of each job is one job_usage PK lookup more, the runs are read once (measured 734).",
+      "note": "e9d46528: the website's ETAs of jobs without a size: one kept read of all lanes every 6 hours, 4 a day, and one more per restart of the website (about 4 a day). The done jobs newest first up to limit 50 (measured 662 on the fresh seed, 731 after the other entries' writes, with the kept usage of v3.120; bound 930, 1.27 times 731). A failed read is not tried again sooner. allow_scan: as for GET /d/v1/jobs/history.",
       "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
