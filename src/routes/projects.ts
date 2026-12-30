@@ -419,18 +419,14 @@ async function section(c: Ctx): Promise<{ p: ProjectRow; s: SectionRow; state: S
   return { p, s, state: sectionStates(rows).get(key)! };
 }
 
-/** POST /projects/:id/sections/:key/retry: a failed section drops its job (which keeps its project_id) but keeps the priority the owner gave it; the tick restarts it. */
+/** POST /projects/:id/sections/:key/retry: a failed section drops its job (which keeps its project_id); the tick restarts it. */
 async function retry(c: Ctx): Promise<Response> {
   const { p, s, state } = await section(c);
   if (state !== "failed") throw badState(`only a failed section is retried; ${s.key} is ${state}`);
   const db = c.env.DB;
   const linked = "EXISTS (SELECT 1 FROM project_sections WHERE id = ? AND job_id = ?)";
   const ok = await write(c, p.id, "", [], linked, [s.id, s.job_id], "project.change", { kind: "section", text: `section ${s.key} retried (job ${s.job_id} failed)`, sectionKey: s.key, jobId: s.job_id }, (token) => [
-    db.prepare(
-      `UPDATE project_sections SET job_id = NULL, logged_state = NULL, updated_at = ?,
-         (priority, priority_by_owner) = (SELECT CASE WHEN j.priority_by_owner THEN j.priority ELSE project_sections.priority END, MAX(j.priority_by_owner, project_sections.priority_by_owner) FROM jobs j WHERE j.id = project_sections.job_id)
-       WHERE id = ? AND job_id = ? AND ${PROJECT_TOKEN}`,
-    ).bind(iso(c.now), s.id, s.job_id, token),
+    db.prepare(`UPDATE project_sections SET job_id = NULL, logged_state = NULL, updated_at = ? WHERE id = ? AND job_id = ? AND ${PROJECT_TOKEN}`).bind(iso(c.now), s.id, s.job_id, token),
   ]);
   if (!ok) throw badState(`section ${s.key} changed; read the project again`);
   return json(await full(db, await head(c, p.id)));

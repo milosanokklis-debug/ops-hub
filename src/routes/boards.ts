@@ -188,7 +188,13 @@ async function changeJob(c: Ctx, id: string, set: string, binds: unknown[], guar
   return json(await oneJob(db, id));
 }
 
-/** POST /jobs/:id/priority: the owner on any job, a lane device on a standing board or in a managed project. */
+/** Gives the plan section whose current job is `id` the owner's priority. */
+async function sectionPriority(db: D1Database, id: string, job: Placed, priority: number): Promise<void> {
+  if (job.project_role !== "section") return;
+  await db.prepare("UPDATE project_sections SET priority = ?, priority_by_owner = 1 WHERE project_id = ? AND job_id = ?").bind(priority, job.project_id, id).run();
+}
+
+/** POST /jobs/:id/priority: the owner on any job, a lane device on a standing board or in a managed project. The owner's goes to the job's plan section too, so a retry starts with it. */
 export async function setPriority(c: Ctx): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["priority"]);
@@ -201,14 +207,17 @@ export async function setPriority(c: Ctx): Promise<Response> {
   const byOwner = isOwner(c.caller) ? 1 : 0;
   if (job.priority === priority) {
     if (byOwner > job.priority_by_owner) await c.env.DB.prepare("UPDATE jobs SET priority_by_owner = 1 WHERE id = ? AND priority = ?").bind(id, priority).run();
+    if (byOwner) await sectionPriority(c.env.DB, id, job, priority);
     return json(await oneJob(c.env.DB, id));
   }
   if (!byOwner && job.priority_by_owner) throw forbidden("the owner set this job's priority; no agent changes it");
   if (["done", "failed"].includes(job.state)) throw badState("the priority of a closed job cannot change");
   const change = `priority ${job.priority} -> ${priority}`;
-  return changeJob(c, id, "priority = ?, priority_by_owner = ?, queue_rise = 0, queue_rise_kept = 0, waiting_since = ?", [priority, byOwner, iso(c.now)],
+  const changed = await changeJob(c, id, "priority = ?, priority_by_owner = ?, queue_rise = 0, queue_rise_kept = 0, waiting_since = ?", [priority, byOwner, iso(c.now)],
     `state NOT IN ('done', 'failed') AND priority = ? AND priority_by_owner = ? AND ${BOARD} = ?`, [job.priority, job.priority_by_owner, job.board_id],
     { type: "job.priority", audit: change, log: `job ${id} ${change}`, projects: [job.project_id] });
+  if (byOwner) await sectionPriority(c.env.DB, id, job, priority);
+  return changed;
 }
 
 /** POST /jobs/:id/board: moves an open job to another board of its lane. It keeps its state, so a running one runs on. */
