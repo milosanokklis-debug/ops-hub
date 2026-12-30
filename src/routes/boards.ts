@@ -95,7 +95,6 @@ async function listBoards(c: Ctx): Promise<Response> {
   onlyKeys(Object.fromEntries(c.url.searchParams), ["lane"]);
   const lane = readLane(c);
   const db = c.env.DB;
-  const live = "project_id IN (SELECT id FROM projects WHERE state <> 'archived')";
   const [boards, projectClosed, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
       `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state, NULL AS drive, NULL AS updated_at, NULL AS verify_requested_at,
@@ -113,7 +112,7 @@ async function listBoards(c: Ctx): Promise<Response> {
     ),
     db.prepare(
       `SELECT s.project_id, s.key, s.depends_on, s.skipped_at, s.job_id, j.state AS job_state
-       FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.${live}`,
+       FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.project_id IN (SELECT id FROM projects WHERE state <> 'archived')`,
     ),
     db.prepare(
       `SELECT ${BOARD} AS board_id, id AS job_id, title, state, project_role, ${STATE_SINCE} AS since FROM jobs WHERE ${OPEN}`,

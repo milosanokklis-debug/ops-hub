@@ -3447,8 +3447,9 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 
 - **Report.** Plain text for the owner in up to four parts, an empty one left out: `Needs you` (open owner questions,
   HELPMEEs and plans to approve, each with its one action), `Finished since <time>`, `Running`, and `Stuck` (why, and the
-  newest `manager:` entry on that job, or `no PM action logged yet`). Items stand under their project or standing board. A
-  part shows at most 5, then `- and N more`. A lane without any of it reads `Nothing to report.` The hub's code writes it.
+  newest `manager:` entry on that job among the board's newest 40, or `no PM action logged yet`). Items stand under their
+  project or standing board. A part shows at most 5, then `- and N more`. A lane without any of it reads `Nothing to
+  report.` The hub's code writes it.
 - **Stuck** is an open job with an active `stalled` or `devops` flag, and a failed or dead job that is still open work: one
   that a section of a planning or active project still names, or any other one closed in the last 7 days on a standing board
   or in such a project. What waits for the owner is only under `Needs you`. Cancelled, scheduled and paused work is not stuck.
