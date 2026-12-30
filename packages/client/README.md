@@ -141,6 +141,11 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## What a project's finish depends on, on its board (0.69.0, contract v3.121)
+
+Each project of `listBoards()` carries `drive`, `updated_at`, `verify_requested_at` and, in `progress.sections`, how many
+sections are in each state, as on `ProjectSummary`. An older hub sends none. Rules: `docs/contract.md` v3.121.
+
 ## Cost totals (0.68.0, contract v3.120)
 
 `usage` and `usage_manual` of `getProject(id)` cover every run, also past the 30 days that run rows are kept, and carry
@@ -170,7 +175,7 @@ owner may, and turning `managed` on early without the flag answers 409 `not_read
 `branchRepairs(jobId)` and `branchRepair(id)` also return a `RefDeletion` (`kind: "delete"`): one branch or `deleted/...` tag a
 job asks the owner to delete. `approveRefDeletion(id, { ref, tip, commit })` approves it once, `declineBranchRepair(id)`
 ends it. An older hub never returns one. Rules: `docs/contract.md` v3.111.
-From 0.69.0 (v3.112) its `approval` holds the owner's words when he approved it through his lane console; null means on the
+From 0.70.0 (v3.112) its `approval` holds the owner's words when he approved it through his lane console; null means on the
 site, and an older hub sends none.
 
 ## The chat with a board's manager (0.63.0, contract v3.113)

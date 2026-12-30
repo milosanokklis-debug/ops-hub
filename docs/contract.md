@@ -116,13 +116,14 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | POST /jobs/:id/approve; the minute loop; POST /jobs | A lane device approves AUTO jobs of an active managed project while its `approve` limit is not `ask`; with `ask` the loop approves none either. A `pm:` key counts toward 3 per standing board in 24 h, then 429 `manager_limit` | v3.109 |
 | New /credentials and /branch-repairs routes, /jobs/:id/branch-repairs; command kinds `credential` and `branch_repair`; connection kind `device_credential` | The owner gives a device a missing credential, sealed in his browser, and lets a job move its own branch back to a commit, both from the site. No existing shape changes; two `fix` texts now name the site's Connections page. Migration 0076; client 0.60.0; an older hub answers 404 and an older opsctl ignores the commands, so they time out; see v3.110 | v3.110 |
 | /branch-repairs routes and /jobs/:id/branch-repairs | New `kind: "delete"`: the owner approves the deletion of one branch or `deleted/...` tag, once, and the device keeps a private backup. A branch repair gains `kind: "move"`; nothing else of it changes. Migration 0077; client 0.61.0; an older hub answers 422; see v3.111 | v3.111 |
-| New GET /console/ref-deletions, POST /console/ref-deletions/:id/approve | A lane console lists its lane's open ref deletions and passes on the owner's approval of one, in an owner turn and with the words he typed in it. A ref deletion gains `approval`. Migration 0078; client 0.69.0; an older hub answers 404; see v3.112 | v3.112 |
+| New GET /console/ref-deletions, POST /console/ref-deletions/:id/approve | A lane console lists its lane's open ref deletions and passes on the owner's approval of one, in an owner turn and with the words he typed in it. A ref deletion gains `approval`. Migration 0078; client 0.70.0; an older hub answers 404; see v3.112 | v3.112 |
 | GET /jobs/history takes `detail=1` and `job=<id>`; new POST /efficiency-proposals, GET /efficiency-proposals?state=open, POST /efficiency-proposals/:id/decide | Waiting, CI runs, cost and tokens per job, and one proposal per cause of a slow or repeating job. Migrations 0080 and 0081; no client change; an older hub answers 422 to the parameters and 404 to the routes; see v3.114 | v3.114 |
 | New POST /fast-fixes, POST /fast-fixes/:id (device); GET /projects/:id and GET /boards/:id | New: the record of a fast fix in a managed project, its permanent PR and its undo. Both reads add `fast_fixes`. Migration 0082; client 0.64.0 | v3.115 |
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
 | GET /projects/:id, GET /jobs/history, POST /runs | Cost totals keep the runs that the 30-day cleanup deletes. New `runs_without_cost` and `usage_incomplete`. A run too old to store answers 410 `run_too_old`. Migration 0083; client 0.68.0; see v3.120 | v3.120 |
+| GET /boards | Each project board adds `drive`, `updated_at`, `verify_requested_at` and the count of its sections in each state, as on GET /projects. No new route, query or migration; client 0.69.0 | v3.121 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3262,7 +3263,7 @@ so is the approval on the site; both take the same path to the one command. A br
 - **Storage.** Migration 0078 only adds: `console_messages.from_owner` (0 for every older message), `consoles.turn_from_seq`
   (a turn holds the messages after it up to `consumed_seq`; a turn already running at the deploy has none and is refused),
   `branch_repairs.approval` and a partial index on the open deletions. No loop, poll or cron.
-- **Client 0.69.0:** `RefDeletion.approval`, type `ConsoleApproval`. The console routes have no client call: opsctl uses them.
+- **Client 0.70.0:** `RefDeletion.approval`, type `ConsoleApproval`. The console routes have no client call: opsctl uses them.
 
 ## Contract v3.113: the chat with a board's manager
 
@@ -3460,3 +3461,16 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   2,500 rows, about 5 a day. GET /projects/:id reads less than before. The limits in `budget/d1-budget.json` do not change.
 - **Client 0.68.0:** `ProjectUsage.runs_without_cost`, `Project.usage_incomplete`, `JobHistoryItem.runs_without_cost`, all optional:
   an older hub sends none.
+
+## Contract v3.121: the board list carries what a project's finish depends on
+
+- **Read.** Each project of GET /boards (and GET /d/v1/boards) adds `drive`, `updated_at` and `verify_requested_at`, with
+  the meaning they have on GET /projects; they are null on a standing board. `progress.sections` adds the number of
+  sections that are `active`, `failed`, `blocked`, `ready` and `skipped`, next to `done` and `total`, with the same
+  numbers as `sections` on GET /projects.
+- **Why.** The website's Overview polls this list and shows when each project should finish, without a read of GET /projects.
+- **Unchanged.** Which boards are listed, `done` and `total`, and GET /boards/:id.
+- **D1 reads.** No new query: the sections query returns its rows instead of two sums (measured 497 before and after, bound 520). The
+  website's GET /jobs/history?limit=50, 8 a day, has its own budget entry (measured 662 to 731, bound 930).
+- **Client 0.69.0:** `BoardOverview.drive`, `updated_at`, `verify_requested_at` and the states in `progress.sections`, all
+  optional: an older hub sends none.
