@@ -3452,7 +3452,8 @@ to the manager first, and only the manager hands it to the owner.
   object, waits for the project manager; the text after that line is the item as it was. A qualifying job may ask one too
   (without the mark it is still 422): the job is `needs_answers`, and an open one holds it there as an open owner question
   does. It sets no `helpmee`, queues no push and is not in `needs_owner` of GET /boards. Its event is `question.for_pm`, which
-  the lane console does not get: an event turn's reply is a push to the owner. The owner's approval of the handoff closes it.
+  the lane console does not get: an event turn's reply is a push to the owner. The owner's approval
+  of the handoff closes it and clears its flag; an approval by a device or a console leaves it open.
 - **Raise.** `POST /d/v1/questions/:id/raise` with `{note}` (at most 4,000 characters), from a device of the job's lane. The
   same row becomes an `owner` question: its text without the mark, then the note as `PM: <note>`. A text that a device
   compares word for word (kinds `direction`, `new-repo`, `sign-in`, `confirm`, or an art-direction text) stays exact. In the

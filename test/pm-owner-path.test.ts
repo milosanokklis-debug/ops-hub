@@ -92,6 +92,21 @@ describe.each(["managed", "standing"] as const)("an item for the project manager
     expect((await raise(j.questions[0].id, "n")).status).toBe(409);
   });
 
+  it("an item on a job that waits for approval: the owner's approval closes it with its flag, a device's leaves it to be raised", async () => {
+    await personCall("PUT", "/settings", { device_self_approve_work: true });
+    for (const by of ["owner", "device"]) {
+      const id = await newJob(kind);
+      await ask(id, "FOR THE PM (sign-in)\nSign in at example.com");
+      await env.DB.prepare("UPDATE jobs SET state = 'awaiting_approval', created_by = ?, handoff = 'h', agent = 'ops-builder', tier = 'sonnet', mode = 'light' WHERE id = ?")
+        .bind(`device:${dev.id}`, id).run();
+      const res = by === "owner" ? await personCall("POST", `/jobs/${id}/approve`, {}) : await deviceCall(dev, "POST", `/jobs/${id}/approve`, {});
+      expect(res.status, await res.clone().text()).toBe(200);
+      const j = await read(id);
+      expect([by, j.questions[0].answer !== null, flag(j, "question") === undefined]).toEqual([by, by === "owner", by === "owner"]);
+      expect((await raise(j.questions[0].id, "n")).status).toBe(by === "owner" ? 409 : 200);
+    }
+  });
+
   it("a qualifying job stays needs_answers while one of its questions still waits for the manager", async () => {
     const id = await newJob(kind, "qualifying");
     await ask(id, "FOR THE PM (question)\nA?");

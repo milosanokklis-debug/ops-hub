@@ -59,7 +59,8 @@ export async function approve(c: Ctx): Promise<Response> {
   ownerOnPlan(c, row?.drive, "approves");
   // v3.62: a person approves the latest stored handoff any time after the first qualify; devices and the console
   // keep awaiting_approval only, so they never approve a handoff the owner sent back.
-  const from = !c.caller.deviceId && !c.caller.console && row?.stored ? APPROVE_STATES : ["awaiting_approval"];
+  const person = !c.caller.deviceId && !c.caller.console;
+  const from = person && row?.stored ? APPROVE_STATES : ["awaiting_approval"];
   const open = row && from.includes(row.state);
   if (open && !row.ok) throw badState("the job has no valid agent, tier and mode; qualify it again");
   // v3.76: a workspace's local-builder job is the one job that runs without a repo.
@@ -67,14 +68,17 @@ export async function approve(c: Ctx): Promise<Response> {
   if (open && row.kind === "workspace" && (row.repo || row.agent !== "local-builder")) throw badState("a workspace job runs on local-builder with no repo; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again. v3.62: it ends a running Qualifier (its
   // lease goes, so its next renew is lease_lost) and closes the job's open owner questions,
-  // v3.122: and those that wait for the project manager.
+  // v3.122: and, when a person approves, those that wait for the project manager.
   const m = meta(c, "question.closed");
   return transition(c, id, from, "state = 'approved', attempts = 0, decision_note = ?, claimed_by = NULL, lease_expires_at = NULL", [note], "job.approved", audit, (token) => {
     const qtoken = newToken();
     return [
-      db.prepare(`UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE job_id = ? AND answer IS NULL AND (audience = 'owner' OR ${FOR_PM}) AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)`)
+      db.prepare(`UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE job_id = ? AND answer IS NULL AND (audience = 'owner'${person ? ` OR ${FOR_PM}` : ""}) AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)`)
         .bind(APPROVED_ANSWER, m.at, m.actor, qtoken, id, token, id),
       eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
+      ...clearFlag(db, id, "question", meta(c, "flag.cleared"),
+        `EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND wtoken = ? AND audience = 'steven')
+         AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [id, qtoken, id]),
     ];
   });
 }
