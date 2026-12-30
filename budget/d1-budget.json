@@ -1,10 +1,11 @@
 {
   "daily_limit": 5000000,
-  "ci_headroom": 0.71,
+  "ci_headroom": 0.72,
   "seed": {
     "heartbeats": 20000,
     "jobs": 5000,
     "agent_runs": 20000,
+    "job_usage": 5000,
     "events": 10000,
     "job_progress": 10000,
     "progress": 10000,
@@ -71,8 +72,8 @@
     {
       "name": "loop:usage",
       "runs_per_day": 96,
-      "max_rows_read": 2500,
-      "note": "rollup every 15 minutes (measured 2008 at minute 0, with the hourly prune) d0227580: bound 3012 -> 2700 (measured 2008, 1.3 times) to make room for the history and run post entries. v3.113: bound 2700 -> 2500 (measured 2008) to make room for the board chat."
+      "max_rows_read": 2300,
+      "note": "rollup every 15 minutes (measured 2008 at minute 0, with the hourly prune) d0227580: bound 3012 -> 2700 (measured 2008, 1.3 times) to make room for the history and run post entries. v3.113: bound 2700 -> 2500 (measured 2008) to make room for the board chat. 94ed4b1c: bound 2500 -> 2300 (measured 2008) to make room for the website's board chat."
     },
     {
       "name": "loop:heartbeats",
@@ -83,8 +84,8 @@
     {
       "name": "loop:runs",
       "runs_per_day": 24,
-      "max_rows_read": 8,
-      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table).",
+      "max_rows_read": 155,
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table). v3.120: bound 8 -> 155: the 28 runs an hour that reach 30 days are now seeded, and each is added to its job's kept usage before the delete: one read for each step and one job_usage PK lookup (measured 118).",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -101,7 +102,8 @@
       "name": "loop:projects",
       "runs_per_day": 288,
       "max_rows_read": 150,
-      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key.",
+      "one_off_max_rows_read": 250,
+      "note": "every 5 minutes; v3.48: plus the dead jobs of active AUTO projects through the partial index jobs_auto_retry (normally 0-1 rows, about 288 rows a day) 59ee94b5: bound 3 -> 150 (measured 119): the seed now has six projects with jobs and sections; it had none. allow_scan correlated:jobs: each section's job state by primary key. v3.116: measured 119, as before; the one tick on which a project ends (one_off, once per project; a managed one then queues its check) measured 208 with one more project of three sections.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -131,8 +133,8 @@
     {
       "name": "loop:checks",
       "runs_per_day": 288,
-      "max_rows_read": 42,
-      "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows."
+      "max_rows_read": 37,
+      "note": "v3.97, every 5 minutes: index seeks only. Per lane the jobs closed since the last run and those cancelled in the last 2 hours (jobs_closed), the due fix jobs and ticked to-dos (partial indexes, usually none), expired checks (lane, state) and two kv rows. v3.116: one projects row by primary key per newly finished job, to leave out managed projects; measured 28, as before. Bound 42 -> 37 (1.3 times) to make room for the read of a project's mode."
     },
     {
       "name": "loop:deliver",
@@ -237,8 +239,8 @@
     {
       "name": "GET /v1/jobs",
       "runs_per_day": 16,
-      "max_rows_read": 12500,
-      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 34593 -> 13000 (measured 9982, 1.3 times): jobs_created (migration 0070) serves the order without a sort, to make room for the board reads. v3.113: bound 13000 -> 12500 (measured 9982) to make room for the board chat.",
+      "max_rows_read": 10500,
+      "note": "planner, 8 visible hours a day: the Work Mode board and dashboard, the jobs page and its 30 s poll share one cached list, read in full every 1800 s. allow_scan: the contract lists every job. correlated:job_progress: the latest progress entry of each closed job, one (job_id, at) index seek each (v3.44). v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 34593 -> 13000 (measured 9982, 1.3 times): jobs_created (migration 0070) serves the order without a sort, to make room for the board reads. v3.113: bound 13000 -> 12500 (measured 9982) to make room for the board chat. v3.118: bound 12500 -> 10500 (measured 9982) to make room for the managed-mode routes.",
       "allow_scan": [
         "correlated:jobs",
         "correlated:job_progress",
@@ -248,8 +250,8 @@
     {
       "name": "GET /v1/projects?lane=work",
       "runs_per_day": 960,
-      "max_rows_read": 170,
-      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id). 59ee94b5: bound 8 -> 170 (measured 134): the seed now has two projects a lane with about 19 jobs each; it had none.",
+      "max_rows_read": 160,
+      "note": "planner Work Mode, 8 visible hours a day: board every 30 s allow_scan: each project's latest plan estimate, an index search on jobs (project_id). 59ee94b5: bound 8 -> 170 (measured 134): the seed now has two projects a lane with about 19 jobs each; it had none. 94ed4b1c: bound 170 -> 160 (measured 134) to make room for the website's board chat.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -334,14 +336,14 @@
     {
       "name": "GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200",
       "runs_per_day": 60,
-      "max_rows_read": 302,
-      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201)."
+      "max_rows_read": 262,
+      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201). v3.116: bound 302 -> 262 (1.3 times) to make room for the check at a managed project's end."
     },
     {
       "name": "GET /v1/jobs?open=1",
       "runs_per_day": 60,
-      "max_rows_read": 1320,
-      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 1502 -> 1320 (measured 1015, 1.3 times) to make room for the board reads.",
+      "max_rows_read": 1260,
+      "note": "c460cc0d: the planner's Board page, once per page load (about 60 a day), never polled. v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 59ee94b5: bound 1502 -> 1320 (measured 1015, 1.3 times) to make room for the board reads. v3.118: bound 1320 -> 1260 (measured 1015) to make room for the managed-mode routes.",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -470,11 +472,20 @@
       "note": "v3.86: a listener claims only while its job list shows an unclaimed job of the stage it can take (opsctl skips the claim with exclude_repos while every listed approved job is on an excluded repo): about 50 jobs a day, one qualifying and one approved claim each, counted 3x for races and empty claims (300). Measured the worst case: exclude_repos of 60 repos and every approved job of the lane (20 seeded) on them, so the LIMIT 1 walks all of them: 95 rows (device auth and usage check about 14, then about 4 per approved candidate through jobs_waiting, in priority then age order without a sort; v3.103). The exclude filter is written before the branch check so a skipped job never runs the per-repo NOT EXISTS (8485 rows on this seed otherwise). allow_scan correlated:jobs: the branch check runs per candidate as an indexed search of running jobs (jobs_state_updated), not a scan. The seeded backlog is created just before this request, so only the finish entry runs after it. About 30k rows a day."
     },
     {
+      "name": "GET /d/v1/projects/seed-p1",
+      "runs_per_day": 8,
+      "max_rows_read": 440,
+      "note": "v3.116: the listener reads a managed project in full when it claims a check of one of its jobs: one check at each project's end, its rechecks, and an hourly retry while the end is not live yet, about 8 a day. Measured 374: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own full reads, which are older than this entry (ops-hub issue 297). allow_scan: each section's job state by primary key. v3.120: the usage is now a column of the jobs read, one agent_runs_job and one job_usage PK seek per job: allow_scan correlated:agent_runs, correlated:job_usage (measured 297).",
+      "allow_scan": [
+        "correlated:jobs", "correlated:agent_runs", "correlated:job_usage"
+      ]
+    },
+    {
       "name": "POST /d/v1/projects/seed-auto/finish",
       "runs_per_day": 2,
       "max_rows_read": 90,
-      "allow_scan": ["correlated:jobs"],
-      "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day."
+      "allow_scan": ["correlated:jobs", "correlated:agent_runs", "correlated:job_usage"],
+      "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day. v3.120: the usage is now a column of the jobs read, one agent_runs_job and one job_usage PK seek per job: allow_scan correlated:agent_runs, correlated:job_usage (measured 73)."
     },
     {
       "name": "GET /d/v1/console/pending (hub lane, with the concierge)",
@@ -509,9 +520,9 @@
     {
       "name": "POST /d/v1/checks/claim",
       "runs_per_day": 600,
-      "max_rows_read": 80,
+      "max_rows_read": 79,
       "allow_scan": ["correlated:jobs"],
-      "note": "v3.97: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day. v3.110: bound 92 -> 80 (1.3 times) to make room for the owner-action entries."
+      "note": "v3.97: each of 3 listeners asks every 10 minutes while it runs no Taskmaster (432 a day), and again after a check that is not ready to test (counted as 168 more). Measured 61 rows with 200 waiting checks after 24 runs today: the daily count twice (job_checks_lane_claimed) and one seek per trigger (job_checks_ready), so the queue's length adds nothing. allow_scan correlated:jobs: the job's due fixes, each a primary-key lookup, only when a check is claimed. About 37k rows a day. v3.110: bound 92 -> 80 (1.3 times) to make room for the owner-action entries. v3.116: bound 80 -> 79 (1.3 times) to make room for the job reads of a managed project's check."
     },
     {
       "name": "POST /d/v1/checks/{id}/release",
@@ -586,8 +597,8 @@
     {
       "name": "POST /d/v1/jobs/{half-done}/reopen",
       "runs_per_day": 36,
-      "max_rows_read": 393,
-      "note": "v3.98: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 269 + 46%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key; the job's decision events through events_subject_type.",
+      "max_rows_read": 350,
+      "note": "v3.98: at most one reopen per listener pass and 2 per job, 20 in all; plus about 4 review jobs held by another device, each refused every 6 hours (measured 269 + 46%). allow_scan: the lane's open jobs once, through jobs_open, for one that already has the PR; a scheduled job's after-job by primary key; the job's decision events through events_subject_type. v3.116: bound 393 -> 350 (1.3 times) to make room for the check at a managed project's end.",
       "allow_scan": ["correlated:events", "correlated:jobs"]
     },
     {
@@ -629,26 +640,38 @@
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
       "max_rows_read": 930,
-      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads.",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads. v3.120: the kept usage of each job is one job_usage PK lookup more, the runs are read once (measured 734).",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "POST /d/v1/runs",
       "runs_per_day": 750,
-      "max_rows_read": 26,
-      "note": "d0227580: a run start or end post, about 750 a day: auth, the job by primary key, the upsert and the read-back through UNIQUE(device_id, run_key) (measured 17)."
+      "max_rows_read": 23,
+      "note": "d0227580: a run start or end post, about 750 a day: auth, the job by primary key, the upsert and the read-back through UNIQUE(device_id, run_key) (measured 17). v3.116: bound 26 -> 23 (1.3 times) to make room for the check at a managed project's end."
+    },
+    {
+      "name": "POST /d/v1/runs (late end)",
+      "runs_per_day": 5,
+      "max_rows_read": 2500,
+      "note": "v3.120: a run that ends or changes after its day's last rollup, about 5 a day (an assumption: sessions that run past the next midnight). The post above plus one rollup of that one day through agent_runs_started, one jobs PK lookup per run of it (measured 2032). A repeated post reads no day."
     },
     {
       "name": "GET /v1/boards/seed-p1",
       "runs_per_day": 960,
       "max_rows_read": 45,
-      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22), and at most 20 log entries (v3.109). v3.109: bound 60 -> 45 to make room for the managers' entries."
+      "note": "v3.104: one project board, the website polls it every 30 s for 8 visible hours a day. Its open jobs through jobs_board_open, the newest 20 done and newest 20 failed, dead or cancelled through jobs_board_closed (measured 22), and at most 20 log entries (v3.109). v3.109: bound 60 -> 45 to make room for the managers' entries. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /v1/boards/general-work",
       "runs_per_day": 960,
       "max_rows_read": 62,
-      "note": "v3.104: one standing board, polled as above; it has more open and done jobs than a project (measured 48). v3.113: bound 75 -> 62 (measured 48, 1.3 times) to make room for the board chat."
+      "note": "v3.104: one standing board, polled as above; it has more open and done jobs than a project (measured 48). v3.113: bound 75 -> 62 (measured 48, 1.3 times) to make room for the board chat. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /v1/boards",
@@ -667,15 +690,18 @@
     },
     {
       "name": "GET /d/v1/boards/seed-p1",
-      "runs_per_day": 300,
+      "runs_per_day": 390,
       "max_rows_read": 45,
-      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log)."
+      "note": "v3.109: opsctl pm show, once per manager run: at most 20 runs a board a day on about 15 boards. Rows as the website's board read (measured 23 with an empty log). v3.116: plus 90 reads of a project's mode: for QA Kevin opsctl job pr-ready, review, qa-request and done (about 50), and the listener every 10 minutes while it holds a review job of a project that is not active (about 20); the Taskmaster's check of a job of such a project (about 20). Active projects' modes come with GET /projects. allow_scan correlated:jobs (v3.119): the after-job of a job that waits on one, by primary key (scheduled.due_at); no row for any other job.",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     },
     {
       "name": "GET /d/v1/jobs/job-100",
-      "runs_per_day": 100,
-      "max_rows_read": 30,
-      "note": "v3.109: the listener reads a standing-board job once when it leaves the open list, to see whether it failed; about 100 a day (measured 20). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "runs_per_day": 140,
+      "max_rows_read": 26,
+      "note": "v3.109: the listener reads a standing-board job once when it leaves the open list, to see whether it failed; about 100 a day (measured 20). v3.116: the check at a managed project's end reads each other finished job of the project, 5 jobs for each of about 8 claims: 40 more a day; bound 30 -> 26 (1.3 times). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -703,6 +729,12 @@
       "runs_per_day": 800,
       "max_rows_read": 90,
       "note": "v3.113: the listener reads a board's chat before a manager run and opsctl pm show once in it, at most 2 reads per run, about 600 a day; opsctl pm reads it again for each reply, job order or memory change of an owner message, about 200 a day: at most 30 messages and replies, 30 memory items and 20 results, each through its own index. Measured 82 with every list full."
+    },
+    {
+      "name": "GET /v1/boards/seed-p1/chat",
+      "runs_per_day": 300,
+      "max_rows_read": 90,
+      "note": "94ed4b1c: the website's chat with a board's manager, read only while the chat is open and visible: every 30 s while a message waits for its reply (about 200 a day), else every 5 min (about 100 in 8 hours); the website caches it 30 s. The same read as the device's (measured 82 with every list full)."
     },
     {
       "name": "POST /d/v1/boards/general-work/replies",
@@ -758,17 +790,17 @@
     {
       "name": "GET /d/v1/console/projects/seed-p1",
       "runs_per_day": 10,
-      "max_rows_read": 400,
-      "note": "v3.117: a lane console reads one project before it adds a job, about 10 a day: its sections, jobs and runs by project index, and its last 50 changes (measured 366). allow_scan correlated:jobs: a section's job by primary key.",
+      "max_rows_read": 340,
+      "note": "v3.123: a lane console reads one project before it adds a job, about 10 a day: its sections, jobs and runs by project index, and its last 50 changes (measured 257). allow_scan as for GET /d/v1/projects/seed-p1: a section's job by primary key, and one agent_runs_job and one job_usage seek per job.",
       "allow_scan": [
-        "correlated:jobs"
+        "correlated:jobs", "correlated:agent_runs", "correlated:job_usage"
       ]
     },
     {
       "name": "POST /d/v1/console/projects/seed-p1/jobs",
       "runs_per_day": 10,
       "max_rows_read": 55,
-      "note": "v3.117: a lane console adds a job to a project, about 10 a day: the turn and the project by key, the guarded insert with its event and change log entry by wtoken, the job read back (measured 46; an AUTO job checks the project once more, by primary key). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "note": "v3.123: a lane console adds a job to a project, about 10 a day: the turn and the project by key, the guarded insert with its event and change log entry by wtoken, the job read back (measured 46; an AUTO job checks the project once more, by primary key). allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -820,14 +852,14 @@
       "runs_per_day": 3,
       "max_rows_read": 1300,
       "note": "v3.114: the baseline of similar jobs, read by each lane's listener once per UTC day and kept in its state. The history read above plus each job's cost and tokens from its runs through agent_runs_job (measured 974 for 50 jobs).",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "GET /d/v1/jobs/history?job=job-100",
       "runs_per_day": 40,
       "max_rows_read": 30,
       "note": "v3.114: one job's numbers, read when it ends or when its own slot already ran far past the baseline (measured 20).",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "POST /d/v1/efficiency-proposals",
@@ -847,6 +879,41 @@
       "runs_per_day": 10,
       "max_rows_read": 15,
       "note": "v3.114: once per proposal by its board's manager. Proposal and fix job by primary key (measured 8)."
+    },
+    {
+      "name": "POST /d/v1/fast-fixes",
+      "runs_per_day": 10,
+      "max_rows_read": 40,
+      "note": "v3.115: DevOps opens a fast fix in a managed project, a few a day: the job with its project by primary key, the project's sections, one insert and the project change it logs."
+    },
+    {
+      "name": "POST /d/v1/fast-fixes/{id}",
+      "runs_per_day": 40,
+      "max_rows_read": 35,
+      "note": "v3.115: about 4 steps per fast fix (merged, permanent PR, closed, or an undo): the row and its project by primary key, one update and the project change it logs."
+    },
+    {
+      "name": "GET /v1/managed-mode",
+      "runs_per_day": 10,
+      "max_rows_read": 2500,
+      "note": "v3.118: the website's readiness page, kept 10 minutes across tabs and never polled (measured 2479). The managed projects' jobs, then for the newest 100 closed ones their questions, flags, failures and runs, the managers' log entries, and the runs of the newest 100 classic jobs. correlated:events: the next step of each failure, one index seek per type. correlated:agent_runs: a job's runs through agent_runs_job. scan:jobs: the at most 100 classic jobs already picked.",
+      "allow_scan": ["correlated:events", "correlated:agent_runs", "scan:jobs"]
+    },
+    {
+      "name": "PUT /v1/managed-mode",
+      "runs_per_day": 5,
+      "max_rows_read": 2500,
+      "note": "v3.118: the owner switches the default mode, a few times ever; it counts the conditions again as GET does (measured 2490), with one kv read, one kv write and one event.",
+      "allow_scan": ["correlated:events", "correlated:agent_runs", "scan:jobs"]
+    },
+    {
+      "name": "POST /d/v1/questions/{id}/answer",
+      "runs_per_day": 200,
+      "max_rows_read": 130,
+      "note": "v3.117: the project's manager answers a Job-planner's question on a PLAN job: at most 20 manager runs a board a day, one answer each, on about 10 project boards (an assumption). Other device answers on this route (AUTO jobs, BigBossSteven's questions) are not counted; they had no entry before. The new check reads one project row by primary key (200 a day); the rest is the answer write every answer does (measured 103 on the job's last open question). ci_headroom 0.71 -> 0.72 approved by BigBossSteven (hub job 6f312a72, question 170b0624); projection ~3.57M of the 5M D1 limit. allow_scan correlated:jobs: a scheduled job's after-job by primary key in the job shape (scheduled.due_at).",
+      "allow_scan": [
+        "correlated:jobs"
+      ]
     }
   ]
 }

@@ -3,7 +3,7 @@ import { personCall } from "./helpers";
 export interface Project {
   id: string; lane: string; title: string; drive: string; state: string; doc: string; doc_version: number; repos: string[];
   sections: { key: string; state: string; start_requested_at: string | null; job: { id: string; state: string } | null }[];
-  jobs: { id: string; state: string; project_role: string }[];
+  jobs: { id: string; state: string; project_role: string; section_key: string | null }[];
   changes: { kind: string; text: string; section_key: string | null; job_id: string | null }[];
   usage: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number };
   usage_manual: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number };

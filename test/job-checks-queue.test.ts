@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { checksLoop } from "../src/loops/checks";
+import { checksLoop, queueFinish } from "../src/loops/checks";
 import { countRows } from "./helpers";
 
 const DAY = 86_400_000;
@@ -72,6 +72,30 @@ describe("the Taskmaster's queue (loop:checks)", () => {
     await env.DB.prepare("UPDATE jobs SET closed_at = ? WHERE id = 'later'").bind(ago(-700_000)).run();
     await checksLoop(env.DB, NOW + 900_000);
     expect(await checksOf("later")).toMatchObject([{ round: 1 }, { round: 2, trigger: "done", state: "waiting" }]);
+  });
+
+  it("v3.116: queues no first check for a job of a managed project, also in the backlog and after a run; rechecks stay", async () => {
+    for (const mode of ["managed", "classic"])
+      await env.DB.prepare("INSERT OR REPLACE INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at) VALUES (?1, 'hub', 'T', 'p', 'auto', 'active', ?1, 'g', '[]', ?1, 'person:x', ?2, ?2)")
+        .bind(mode, ago(0)).run();
+    for (const n of [1, 2, 3]) await job(`m${n}`, 60_000 * n, { project_id: "managed", project_role: "section" });
+    await job("m-old", DAY, { project_id: "managed", project_role: "change" });
+    await job("c1", 60_000, { project_id: "classic", project_role: "section" });
+    await job("c-old", DAY, { project_id: "classic", project_role: "section" });
+    await checksLoop(env.DB, NOW);
+    await checksLoop(env.DB, NOW + 300_000);
+    for (const id of ["m1", "m2", "m3", "m-old"]) expect(await checksOf(id), id).toEqual([]);
+    expect(await checksOf("c1")).toMatchObject([{ trigger: "done" }]);
+    expect(await checksOf("c-old")).toMatchObject([{ trigger: "backlog" }]);
+
+    // The check at the project's end sits on m1; m1 finishes again while it runs, then its fix job ends.
+    await env.DB.prepare("INSERT INTO job_checks (id, job_id, lane, round, trigger, state, outcome, queued_at, job_closed_at) VALUES ('end', 'm1', 'hub', 1, 'done', 'settled', 'problems', ?, 'before')").bind(ago(0)).run();
+    await queueFinish(env.DB, "m1", ago(0)).run();
+    expect(await checksOf("m1")).toHaveLength(1);
+    await job("m-fix", 0, { project_id: "managed", project_role: "change" });
+    await fix("m1", "m-fix");
+    await checksLoop(env.DB, NOW + 600_000);
+    expect(await checksOf("m1")).toMatchObject([{ round: 1 }, { round: 2, trigger: "fix_done", state: "waiting" }]);
   });
 
   it("requeues a job only when all its fix jobs have ended", async () => {

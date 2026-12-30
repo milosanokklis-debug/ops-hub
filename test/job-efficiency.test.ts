@@ -26,8 +26,8 @@ const run = (id: string, role: string, ms: number | null, cost: number | null, t
   ).bind(dev.id, crypto.randomUUID(), role, id, ms, cost, tokens, tokens, tokens).run();
 
 /** A workflow_run delivery, processed as the hub's timer does. */
-async function ciRun(branch: string, repo = "o/eff", action = "completed"): Promise<void> {
-  const payload = { action, repository: { full_name: repo, default_branch: "main" }, workflow_run: { name: "CI", head_branch: branch, conclusion: "success" } };
+async function ciRun(branch: string, repo = "o/eff", action = "completed", conclusion = "success"): Promise<void> {
+  const payload = { action, repository: { full_name: repo, default_branch: "main" }, workflow_run: { name: "CI", head_branch: branch, conclusion } };
   await env.DB.prepare("INSERT INTO webhook_deliveries (id, event, payload, received_at) VALUES (?, 'workflow_run', ?, ?)")
     .bind(crypto.randomUUID(), JSON.stringify(payload), new Date().toISOString()).run();
   await processDeliveries(env, Date.now());
@@ -68,6 +68,7 @@ describe("GET /jobs/history?detail=1 and ?job=<id> (v3.114)", () => {
     await ciRun(`ops/${ids.measured}`, "o/eff", "requested");
     await ciRun(`ops/${ids.measured}-2`);
     await ciRun("main");
+    await ciRun(`ops/${ids.measured}`, "o/eff", "completed", "skipped"); // a push to a draft PR
     expect(await ciRuns(ids.measured)).toBe(2);
     expect(await ciRuns(ids.pruned)).toBe(0);
     expect(await env.DB.prepare("SELECT updated_at FROM jobs WHERE id = ?").bind(ids.measured).first("updated_at")).toBe(UPDATED);

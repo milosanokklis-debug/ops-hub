@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { DEVICES, seedBudgetDb, seedHourIntake } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode, seedOldRuns } from "./budget-seed";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
@@ -239,11 +239,29 @@ async function requestFor(name: string): Promise<Request> {
     req.headers.set("X-Console-Token", token);
     return req;
   }
+  if (path === "/v1/managed-mode") {
+    if (method === "GET") await seedManagedMode(env.DB, NOW);
+    return personReq(method, "/managed-mode", method === "PUT" ? { default_mode: "managed", confirm_not_ready: true } : undefined);
+  }
   if (path === "/v1/jobs/job-100/flags") return personReq(method, path.slice(3), { kind: "helpmee", reason: "budget" });
   if (path === "/d/v1/queue/claim") {
     await seedApprovedBacklog();
     return deviceReq(work, method, path.slice(5), { stage: "approved", exclude_repos: Array.from({ length: 60 }, (_, i) => `o/repo${i}`) });
   }
+  if (path === "/d/v1/questions/{id}/answer") {
+    // v3.117: the most rows such an answer reads: the job's last open question, so the job goes back to qualifying.
+    const [job, project] = ["plan-question", "plan-question-project"];
+    const at = new Date(NOW).toISOString();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO projects (id, lane, title, proposal, drive, state, mode, goal, repos, idempotency_key, created_by, created_at, updated_at)
+        VALUES (?1, 'work', 'Plan', 'p', 'plan', 'active', 'managed', 'g', '["o/repo1"]', ?1, 'seed', ?2, ?2)`).bind(project, at),
+      env.DB.prepare(`INSERT INTO jobs (id, lane, repo, path, title, prompt, idempotency_key, state, created_at, updated_at, flow, drive, project_id, project_role)
+        VALUES (?1, 'work', 'o/repo1', '.', 'Plan', 'p', ?1, 'needs_answers', ?2, ?2, 'v3', 'plan', ?3, 'section')`).bind(job, at, project),
+      env.DB.prepare("INSERT INTO questions (id, job_id, text, asked_at, audience) VALUES (?1, ?1, 'Does not fit: q?', ?2, 'owner')").bind(job, at),
+    ]);
+    return deviceReq(work, method, `/questions/${job}/answer`, { answer: "build it" });
+  }
+  if (name.endsWith("/runs (late end)")) return deviceReq(work, method, "/runs", { run_key: "late-run", role: "builder", job_id: "job-100", started_at: new Date(NOW - 72 * HOUR).toISOString(), ended_at: new Date(NOW).toISOString(), cost_usd: 1 });
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
@@ -295,17 +313,18 @@ async function requestFor(name: string): Promise<Request> {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
     return deviceReq(work, method, `/boards/messages/${message.seq}/read`, {});
   }
-  if (path === "/d/v1/boards/seed-p1/chat") {
+  if (path.endsWith("/v1/boards/seed-p1/chat")) {
     // The bound holds for a chat, a memory and a log past their limits, with other changes between the manager's.
     const n = JSON.stringify(Array.from({ length: 60 }, (_, i) => i));
     const at = "2026-12-01T10:00:00.000Z";
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM board_memory WHERE board_id = 'seed-p1'"),
       env.DB.prepare("INSERT INTO board_entries (board_id, kind, text, actor, created_at, read_at) SELECT 'seed-p1', 'message', 'm', 'x', ?1, ?1 FROM json_each(?2)").bind(at, n),
       env.DB.prepare("INSERT INTO board_memory (board_id, kind, text, actor, created_at) SELECT 'seed-p1', 'open', 't', 'x', ?1 FROM json_each(?2) WHERE value < 30").bind(at, n),
       env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'manager: note: x', 'x', ?1 FROM json_each(?2)").bind(at, n),
       env.DB.prepare("INSERT INTO project_changes (project_id, kind, text, actor, created_at) SELECT 'seed-p1', 'note', 'other', 'x', ?1 FROM json_each(?2)").bind(at, n),
     ]);
-    return deviceReq(work, method, path.slice(5));
+    return path.startsWith("/v1/") ? personReq(method, path.slice(3)) : deviceReq(work, method, path.slice(5));
   }
   if (path === "/d/v1/boards/general-work/replies" || path.startsWith("/d/v1/boards/general-work/memory")) {
     const message = (await (await personCall("POST", "/boards/general-work/messages", { text: "budget" })).json()) as { seq: number };
@@ -352,6 +371,11 @@ async function requestFor(name: string): Promise<Request> {
         .bind(`seed-repair-${n}`, sha(n), sha(n + 3), hub.id, n ? "done" : "open", new Date(NOW).toISOString(), new Date(NOW).toISOString())));
     return personReq(method, path.slice(3));
   }
+  if (path === "/d/v1/fast-fixes") {
+    const job = (await env.DB.prepare("SELECT id FROM jobs WHERE project_id = 'seed-p1' LIMIT 1").first<{ id: string }>())!.id;
+    return deviceReq(work, method, path.slice(5), { job_id: job, repo: "o/repo1", reason: "budget", fast_pr: "https://github.com/o/repo1/pull/9999", fast_sha: "a".repeat(40), starter: "devops" });
+  }
+  if (path === "/d/v1/fast-fixes/{id}") return deviceReq(work, method, "/fast-fixes/seed-p1-ff-1", { state: "merged" });
   if (path === "/d/v1/connections") return deviceReq(work, method, path.slice(5), { connections: [{ name: `work-${crypto.randomUUID().slice(0, 8)}`, kind: "mcp_server", state: "connected", checked_at: new Date(NOW).toISOString() }] });
   if (path.endsWith("/canvas/login")) return personReq(method, path.slice(3), { label: "school" });
   if (path.startsWith("/d/v1/")) return deviceReq(work, method, path.slice(5), method === "POST" ? { running_jobs: 0, disk_free_gb: 100 } : undefined);
@@ -378,6 +402,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
 
   it("v3.99: the Board's project timeline has a budget entry at its opens", () => {
     expect(endpoints.find((e) => e.name.startsWith("GET /v1/jobs/closed?lane=work&group="))?.runs_per_day).toBe(60);
+  });
+
+  it("v3.118: both managed-mode routes have a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /v1/managed-mode", "PUT /v1/managed-mode"]));
   });
 
   it("v3.88: console finish and a HELPMEE flag have budget entries", () => {
@@ -423,6 +451,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
+  it("the website's read of a board's chat has its own budget entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /v1/boards/seed-p1/chat")).toMatchObject({ runs_per_day: 300 });
+  });
+
   it("v3.113: the board chat, a reply and a memory item have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/boards/seed-p1/chat", "POST /d/v1/boards/general-work/replies", "POST /d/v1/boards/general-work/memory", "POST /d/v1/boards/general-work/memory (replaces)", "POST /d/v1/boards/general-work/memory/{id}/remove"]));
   });
@@ -434,7 +466,16 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     ]));
   });
 
-  it("v3.117: a lane console's project read and new project job have budget entries at 10 a day", () => {
+  it("v3.116: opsctl's reads of a project's mode are counted on the board read, and a managed project's check has its own entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /d/v1/boards/seed-p1")).toMatchObject({ runs_per_day: 390, note: expect.stringContaining("90 reads of a project's mode") });
+    expect(endpoints.map((e) => e.name)).toContain("GET /d/v1/projects/seed-p1");
+  });
+
+  it("v3.117: a device's answer to a Job-planner's question on a PLAN job has a budget entry", () => {
+    expect(endpoints.map((e) => e.name)).toContain("POST /d/v1/questions/{id}/answer");
+  });
+
+  it("v3.123: a lane console's project read and new project job have budget entries at 10 a day", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect([runs["GET /d/v1/console/projects/seed-p1"], runs["POST /d/v1/console/projects/seed-p1/jobs"]]).toEqual([10, 10]);
   });
@@ -445,6 +486,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   });
 
   it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
+    if (e.name === "loop:runs") await seedOldRuns(env.DB, NOW, b.seed);
     await check(e, async (cenv) => {
       const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
       await loop[1]();
@@ -518,6 +560,15 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(idle).toBe(0);
     expect(1440 * idle + 150 * perRun).toBeLessThanOrEqual(e.runs_per_day * e.max_rows_read);
     expect(e.note).toContain(`150 completed runs a day on job branches, ${perRun} rows each`);
+  });
+
+  // v3.116: the tick that queues a managed project's one check; last, so no entry above reads its project.
+  it("loop:projects stays within its one-off bound on the tick a managed project ends", async () => {
+    await seedAutoProject("managed-end");
+    await env.DB.prepare("UPDATE projects SET mode = 'managed', goal = 'g', verify_requested_at = NULL WHERE id = 'managed-end'").run();
+    const e = loops.find((l) => l.name === "loop:projects")!;
+    await check({ ...e, max_rows_read: e.one_off_max_rows_read! }, (cenv) => hubLoops(cenv, NOW, () => {}).find(([n]) => n === "projects")![1]());
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
   });
 
   it("self-test: a loop reading every heartbeat fails a bound below its reads and is flagged as a full scan", async () => {
