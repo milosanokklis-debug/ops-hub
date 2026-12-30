@@ -2,6 +2,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deviceCall, makeDevice, personCall, type TestDevice } from "./helpers";
+import { consoleRow, resetConsoles } from "./console-helpers";
 import { opsAlerts } from "../src/loops/ops";
 import { projectsLoop } from "../src/projects";
 import { newProject, sec } from "./project-helpers";
@@ -41,6 +42,12 @@ const needs = async (id: string) => {
   const boards = (await (await personCall("GET", "/boards")).json()) as { id: string; needs_owner: { items: { job_id: string }[] } }[];
   return boards.find((b) => b.id === job.board_id)!.needs_owner.items.filter((n) => n.job_id === id).length;
 };
+/** What the lane console was sent about the job's questions, and since when an urgent event waits there. */
+const consoleSees = async (id: string) => ({
+  asked: (await env.DB.prepare("SELECT body FROM console_messages WHERE json_extract(body, '$.job_id') = ? ORDER BY seq").bind(id).all<{ body: string }>())
+    .results.map((m) => JSON.parse(m.body) as { type: string; text: string | null; urgent: boolean }).filter((m) => m.type.startsWith("question.")),
+  waits: !!(await consoleRow("work"))?.urgent_waiting_at,
+});
 const flag = (j: Job, kind: string) => j.flags.find((f) => f.kind === kind && !f.cleared_at)?.reason;
 const ask = async (id: string, text: string, audience = "steven") => deviceCall(dev, "POST", `/queue/${id}/ask`, { text, audience });
 const answer = async (q: string, text = "do this") => (await deviceCall(dev, "POST", `/questions/${q}/answer`, { answer: text })).status;
@@ -58,6 +65,31 @@ describe.each(["managed", "standing"] as const)("an item for the project manager
     expect([await pushes(id), await needs(id)]).toEqual([0, 0]);
     expect(await answer(j.questions[0].id)).toBe(200);
     expect((await read(id)).state).toBe(state === "qualifying" ? "qualifying" : "building");
+  });
+
+  it("the lane console hears of it only when the manager raises it", async () => {
+    for (const state of ["qualifying", "building"]) {
+      const id = await newJob(kind, state);
+      await resetConsoles();
+      await ask(id, "FOR THE PM (question)\nWhich colour?");
+      expect(await consoleSees(id), state).toEqual({ asked: [], waits: false });
+      expect((await raise((await read(id)).questions[0].id, "blue")).status).toBe(200);
+      expect(await consoleSees(id), state).toMatchObject({
+        asked: [{ type: "question.asked", text: "Which colour?\n\nPM: blue", urgent: state === "qualifying" }], waits: true,
+      });
+    }
+  });
+
+  it("an approved handoff closes what still waits for the manager", async () => {
+    const id = await newJob(kind, "qualifying");
+    await env.DB.prepare("UPDATE jobs SET handoff = 'h', agent = 'ops-builder', tier = 'sonnet', mode = 'light' WHERE id = ?").bind(id).run();
+    await ask(id, "FOR THE PM (question)\nWhich colour?");
+    expect((await read(id)).state).toBe("needs_answers");
+    const res = await personCall("POST", `/jobs/${id}/approve`, {});
+    expect(res.status, await res.clone().text()).toBe(200);
+    const j = await read(id);
+    expect([j.state, j.questions[0].answer]).toEqual(["approved", "(closed: the owner approved the handoff)"]);
+    expect((await raise(j.questions[0].id, "n")).status).toBe(409);
   });
 
   it("a qualifying job stays needs_answers while one of its questions still waits for the manager", async () => {
@@ -168,6 +200,13 @@ describe("auto-retry gave up", () => {
 });
 
 describe("a board without a project manager keeps its path", () => {
+  it("a question of a planned job still wakes the lane console", async () => {
+    const id = await newJob("classic", "qualifying");
+    await resetConsoles();
+    await ask(id, "Which colour?", "owner");
+    expect(await consoleSees(id)).toMatchObject({ asked: [{ type: "question.asked", text: "Which colour?", urgent: true }], waits: true });
+  });
+
   it("owner questions, a failed branch move and a dead job reach the owner", async () => {
     const id = await newJob("classic");
     expect((await ask(id, "Which?", "owner")).status).toBe(200);

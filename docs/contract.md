@@ -720,7 +720,7 @@ again). A running builder may raise its own job to `critical`; nobody lowers it 
 
 ### v3.9 Events
 Every v3 step writes an event: `job.created`, `job.submitted`, `job.claimed`, `job.renewed`, `job.asked`,
-`question.asked`, `question.answered`, `job.qualifying`, `job.qualified`, `job.approved`, `job.rejected`,
+`question.asked`, `question.for_pm` (v3.122), `question.answered`, `job.qualifying`, `job.qualified`, `job.approved`, `job.rejected`,
 `job.progress`, `job.mode`, `job.reported`, `job.done`, `job.failed`, `job.lease_expired`, `flag.set`, `flag.cleared`.
 Job events carry data `{state, attempts}` after the change.
 
@@ -3437,12 +3437,14 @@ to the manager first, and only the manager hands it to the owner.
 - **The mark.** A `steven` question whose first line is `FOR THE PM (<kind>)`, optionally followed on that line by one JSON
   object, waits for the project manager; the text after that line is the item as it was. A qualifying job may ask one too
   (without the mark it is still 422): the job is `needs_answers`, and an open one holds it there as an open owner question
-  does. It sets no `helpmee`, queues no push and is not in `needs_owner` of GET /boards.
+  does. It sets no `helpmee`, queues no push and is not in `needs_owner` of GET /boards. Its event is `question.for_pm`, which
+  the lane console does not get: an event turn's reply is a push to the owner. The owner's approval of the handoff closes it.
 - **Raise.** `POST /d/v1/questions/:id/raise` with `{note}` (at most 4,000 characters), from a device of the job's lane. The
   same row becomes an `owner` question: its text without the mark, then the note as `PM: <note>`. A text that a device
   compares word for word (kinds `direction`, `new-repo`, `sign-in`, `confirm`, or an art-direction text) stays exact. In the
   same batch the question flag clears when it was the last one, `helpmee` is set (not while the job is planned) with the
-  note first, and the job's log says who raised what. 409 when it is not an open marked question, or when another `helpmee`
+  note first, and the job's log says who raised what. The event is `question.asked`, so the lane console hears of it now (urgent
+  while the job is planned, v3.22). 409 when it is not an open marked question, or when another `helpmee`
   is active: raise it again when that one is cleared.
 - **Owner-only stays owner-only.** A device cannot answer a marked question of those kinds (403); it can only raise it.
   After that the rules of owner questions hold (v3.5, v3.11, v3.13, v3.17). Approvals, the art-direction rule, branch

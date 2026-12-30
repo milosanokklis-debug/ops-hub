@@ -3,6 +3,7 @@ import { HttpError, json } from "../../http";
 import { APPROVES_ITSELF } from "../../limits";
 import { jsonBody, type Ctx } from "../../router";
 import { badBody, oneOf, onlyKeys, prUrls, reqStr, str } from "../../validate";
+import { FOR_PM } from "../../owner-path";
 import { lanePermission, loadSettings } from "../../settings";
 import { AFTER_MERGE_OPEN, afterMergeKeys, AGENT_REMOVED, APPROVED, activity, type Audited, auditRow, BUILD_SET, badState, clearFlag, CLOSED_ANSWER, closeQuestions, conciergeLog, deviceId, DRIVES, DRIVE_STATES, forbidden, isDevice, JOB_DATA, jobHead, jobPrs, meta, oneJob, ownerOnPlan, ownerTurnOnly, resetJob, RETRYABLE, setFlag, transition } from "./shared";
 
@@ -65,12 +66,13 @@ export async function approve(c: Ctx): Promise<Response> {
   if (open && !row.repo && !(row.kind === "workspace" && row.agent === "local-builder")) throw new HttpError(409, "no_repo", "the job has no main repo; qualify it again with a repo");
   if (open && row.kind === "workspace" && (row.repo || row.agent !== "local-builder")) throw badState("a workspace job runs on local-builder with no repo; qualify it again");
   // v3.4: approval starts a new stage, so the attempts count starts again. v3.62: it ends a running Qualifier (its
-  // lease goes, so its next renew is lease_lost) and closes the job's open owner questions.
+  // lease goes, so its next renew is lease_lost) and closes the job's open owner questions,
+  // v3.122: and those that wait for the project manager.
   const m = meta(c, "question.closed");
   return transition(c, id, from, "state = 'approved', attempts = 0, decision_note = ?, claimed_by = NULL, lease_expires_at = NULL", [note], "job.approved", audit, (token) => {
     const qtoken = newToken();
     return [
-      db.prepare("UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE job_id = ? AND answer IS NULL AND audience = 'owner' AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)")
+      db.prepare(`UPDATE questions SET answer = ?, answered_at = ?, answered_by = ?, wtoken = ? WHERE job_id = ? AND answer IS NULL AND (audience = 'owner' OR ${FOR_PM}) AND ? IN (SELECT wtoken FROM jobs WHERE id = ?)`)
         .bind(APPROVED_ANSWER, m.at, m.actor, qtoken, id, token, id),
       eventFor(db, "questions", qtoken, m, "json_object('job_id', job_id)"),
     ];

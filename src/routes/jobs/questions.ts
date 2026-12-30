@@ -34,6 +34,8 @@ export async function ask(c: Ctx): Promise<Response> {
   onlyKeys(b, ["text", "audience"]);
   const text = reqStr(b.text, "text", 10_000);
   const audience = b.audience === undefined ? null : oneOf(b.audience, "audience", ["owner", "steven"] as const);
+  // The lane console reports a `question.asked` to the owner; what waits for the project manager gets that event when it is raised.
+  const asked = (aud: string) => meta(c, aud === "steven" && marked(text) ? "question.for_pm" : "question.asked");
   const [id] = c.params;
   const db = c.env.DB;
   const me = deviceId(c.caller);
@@ -49,7 +51,7 @@ export async function ask(c: Ctx): Promise<Response> {
     await db.batch([
       db.prepare(`INSERT INTO questions (id, job_id, text, asked_at, wtoken, audience) SELECT ?, id, ?, ?, ?, ? FROM jobs WHERE id = ? AND state = ?`)
         .bind(crypto.randomUUID(), text, iso(c.now), qtoken, aud, id, row.state),
-      eventFor(db, "questions", qtoken, meta(c, "question.asked"), "json_object('job_id', job_id)"),
+      eventFor(db, "questions", qtoken, asked(aud), "json_object('job_id', job_id)"),
       ...setFlag(db, id, aud === "steven" ? "question" : "helpmee", text, meta(c, "flag.set"),
         "EXISTS (SELECT 1 FROM questions WHERE wtoken = ?)", [qtoken]),
     ]);
@@ -65,7 +67,7 @@ export async function ask(c: Ctx): Promise<Response> {
       return [
         db.prepare(`INSERT INTO questions (id, job_id, text, asked_at, wtoken, audience) SELECT ?, id, ?, ?, ?, ? FROM jobs WHERE id = ? AND wtoken = ?`)
           .bind(crypto.randomUUID(), text, iso(c.now), qtoken, aud, id, token),
-        eventFor(db, "questions", qtoken, meta(c, "question.asked"), "json_object('job_id', job_id)"),
+        eventFor(db, "questions", qtoken, asked(aud), "json_object('job_id', job_id)"),
       ];
     };
     if (cur.flow !== "v3") {
@@ -197,7 +199,7 @@ export async function raise(c: Ctx): Promise<Response> {
       `UPDATE questions SET audience = 'owner', text = ?, wtoken = ? WHERE id = ? AND answer IS NULL AND audience = 'steven'
          AND (EXISTS (SELECT 1 FROM jobs WHERE id = ? AND ${planning}) OR NOT EXISTS (SELECT 1 FROM job_flags WHERE job_id = ? AND kind = 'helpmee' AND cleared_at IS NULL)) RETURNING id`,
     ).bind(m.exact ? m.text : `${m.text}\n\n${said}`, token, qid, q.job_id, q.job_id),
-    eventFor(db, "questions", token, meta(c, "question.raised"), "json_object('job_id', job_id)"),
+    eventFor(db, "questions", token, meta(c, "question.asked"), "json_object('job_id', job_id)"),
     ...clearFlag(db, q.job_id, "question", meta(c, "flag.cleared"),
       `${mine} AND NOT EXISTS (SELECT 1 FROM questions WHERE job_id = ? AND answer IS NULL AND audience = 'steven')`, [qid, token, q.job_id]),
     ...setFlag(db, q.job_id, "helpmee", `${said}\n\n${m.text}`, meta(c, "flag.set"),
