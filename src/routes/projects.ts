@@ -267,7 +267,10 @@ async function putSections(c: Ctx): Promise<Response> {
   const byOwner = isOwner(c.caller);
   for (const s of await loadSections(db, [p.id])) {
     const n = sections.find((x) => x.key === s.key);
-    if (!byOwner && s.priority_by_owner && n?.priority !== undefined && n.priority !== s.priority) throw forbidden(`the owner set the priority of section ${s.key}; no agent changes it`);
+    if (!byOwner && s.priority_by_owner) {
+      if (!n) throw forbidden(`the owner set the priority of section ${s.key}; only the owner removes it from the plan`);
+      if (n.priority !== undefined && n.priority !== s.priority) throw forbidden(`the owner set the priority of section ${s.key}; no agent changes it`);
+    }
     if (!s.job_id && s.tries === 0) continue;
     if (!n) throw badState(`section ${s.key} has started, so it stays in the plan`);
     if (n.repo !== s.repo || !sameSet(n.related_repos, s.related_repos) || !sameSet(n.depends_on, s.depends_on))

@@ -3427,7 +3427,7 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   403 `forbidden`. A job made without a priority, or with an agent's, stays changeable.
 - **Creation.** A section of PUT /projects/:id/sections and a project schedule (POST, PATCH) take an optional `priority`,
   which their jobs get. Without it: 2, or the one the section or schedule has. One that the owner
-  gives a section or a schedule is the owner's too, and so is its jobs'. POST /concierge/lanes/:lane/jobs takes `priority`.
+  gives a section or a schedule is the owner's too, and so is its jobs'. Only the owner removes such a section from the plan (403 `forbidden`). POST /concierge/lanes/:lane/jobs takes `priority`.
 - **Storage.** Migration 0083: `jobs.queue_rise`, `queue_rise_kept`, `queue_restarted`, `waiting_since`, `priority_by_owner`, and
   `priority` and `priority_by_owner` on `project_sections` and `project_schedules`. The trigger `jobs_queue_enter` starts each wait. `jobs_waiting` and
   `jobs_board_open` hold the new order. A hub Worker from before v3.120 works on the new tables and claims by `priority`.
