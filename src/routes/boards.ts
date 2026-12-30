@@ -4,7 +4,7 @@ import { priorityBody } from "../boards";
 import { eventFor, newToken } from "../events";
 import { HttpError, json, notFound } from "../http";
 import { limitsBody } from "../limits";
-import { logChange } from "../projects";
+import { logChange, sectionCounts, type SectionRow } from "../projects";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { iso } from "../time";
 import { badBody, int, oneOf, onlyKeys, reqStr, str } from "../validate";
@@ -96,10 +96,10 @@ async function listBoards(c: Ctx): Promise<Response> {
   const live = "project_id IN (SELECT id FROM projects WHERE state <> 'archived')";
   const [boards, projects, sections, openJobs, standingDone, asks] = await db.batch([
     db.prepare(
-      `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state,
+      `SELECT id, lane, 'standing' AS kind, name, NULL AS mode, NULL AS goal, NULL AS state, NULL AS drive, NULL AS updated_at, NULL AS verify_requested_at,
          (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM board_entries WHERE board_id = standing_boards.id AND kind = 'log' AND reply_to IS NULL AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1) AS pm
        FROM standing_boards WHERE ?1 IS NULL OR lane = ?1
-       UNION ALL SELECT id, lane, 'project', title, mode, goal, state,
+       UNION ALL SELECT id, lane, 'project', title, mode, goal, state, drive, updated_at, verify_requested_at,
          (SELECT json_object('at', created_at, 'actor', actor, 'text', text) FROM project_changes WHERE project_id = projects.id AND text GLOB 'manager:*' ORDER BY seq DESC LIMIT 1)
        FROM projects WHERE state <> 'archived' AND (?1 IS NULL OR lane = ?1)
        ORDER BY lane, kind DESC, name, id`,
@@ -109,8 +109,8 @@ async function listBoards(c: Ctx): Promise<Response> {
        FROM jobs WHERE ${live} AND project_role IS NOT 'plan' GROUP BY project_id`,
     ),
     db.prepare(
-      `SELECT s.project_id AS board_id, COUNT(*) AS total, COUNT(CASE WHEN s.skipped_at IS NULL AND j.state = 'done' THEN 1 END) AS done
-       FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.${live} GROUP BY s.project_id`,
+      `SELECT s.project_id, s.key, s.depends_on, s.skipped_at, s.job_id, j.state AS job_state
+       FROM project_sections s LEFT JOIN jobs j ON j.id = s.job_id WHERE s.${live}`,
     ),
     db.prepare(
       `SELECT ${BOARD} AS board_id, id AS job_id, title, state, project_role, ${STATE_SINCE} AS since FROM jobs WHERE ${OPEN}`,
@@ -128,7 +128,7 @@ async function listBoards(c: Ctx): Promise<Response> {
   const rows = <T>(r: D1Result<unknown>) => r.results as T[];
   const byBoard = (r: D1Result<unknown>) => new Map(rows<Counts>(r).map((x) => [x.board_id, x]));
   const projectJobs = byBoard(projects);
-  const sectionCounts = byBoard(sections);
+  const sectionRows = rows<Parameters<typeof sectionCounts>[0][number] & Pick<SectionRow, "project_id">>(sections);
   const doneJobs = byBoard(standingDone);
   const open = rows<OpenJob>(openJobs);
   const needs = [...rows<Need>(asks), ...open.filter((j) => j.state === "awaiting_approval").map((j): Need => ({ ...j, kind: "approval" }))]
@@ -139,8 +139,7 @@ async function listBoards(c: Ctx): Promise<Response> {
     const running = own.filter((j) => RUNNING_STATES.includes(j.state)).length;
     if (b.kind === "project") {
       const jobs = projectJobs.get(b.id);
-      const s = sectionCounts.get(b.id);
-      return { open: jobs?.open ?? 0, running, done: jobs?.done ?? 0, total: jobs?.total ?? 0, sections: { done: s?.done ?? 0, total: s?.total ?? 0 } };
+      return { open: jobs?.open ?? 0, running, done: jobs?.done ?? 0, total: jobs?.total ?? 0, sections: sectionCounts(sectionRows.filter((s) => s.project_id === b.id)) };
     }
     const done = doneJobs.get(b.id)?.done ?? 0;
     return { open: own.length, running, done, total: own.length + done };
