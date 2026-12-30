@@ -135,6 +135,19 @@ describe("plan sections carry a priority", () => {
     expect(await priorities(await put(p.id, [sec("b")]))).toEqual([2]);
   });
 
+  it("AC3: a retried section starts with the priority the owner gave its failed job", async () => {
+    const p = await active();
+    const jobs = async () => (await db.prepare("SELECT id, state, priority, priority_by_owner FROM jobs WHERE project_id = ? AND section_key = 'a' ORDER BY rowid").bind(p.id).all<{ id: string; state: string }>()).results;
+    await put(p.id, [sec("a", [], { priority: 3 })]);
+    await projectsLoop(db, T);
+    const [{ id }] = await jobs();
+    expect((await personCall("POST", `/jobs/${id}/priority`, { priority: 0 })).status).toBe(200);
+    await db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").bind(id).run();
+    expect((await personCall("POST", `/projects/${p.id}/sections/a/retry`, {})).status).toBe(200);
+    await projectsLoop(db, T);
+    expect((await jobs())[1]).toMatchObject({ priority: 0, priority_by_owner: 1 });
+  });
+
   it("a bad one is 422 and changes nothing", async () => {
     const p = await active();
     await put(p.id, [sec("a", [], { priority: 1 })]);
