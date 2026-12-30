@@ -1,4 +1,4 @@
--- Contract v3.121: one log per board of what its project manager (PM) was woken for, did and said, and the PM's state.
+-- Contract v3.122: one log per board of what its project manager (PM) was woken for, did and said, and the PM's state.
 -- pm_log is append-only. Two kinds of row: a step of an event that the listener reported (source event), and one that
 -- points at a board_entries row (entry_seq) or a project_changes row (change_seq), written by the triggers below.
 -- No AUTOINCREMENT: no row is ever deleted, so seq still only grows, and AUTOINCREMENT would add about 9 rows read to

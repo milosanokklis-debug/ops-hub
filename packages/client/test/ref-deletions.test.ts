@@ -29,5 +29,5 @@ it("v3.111: a ref deletion is read, approved and declined on the branch repair r
     ["POST", "/v1/branch-repairs/x1/approve", { ref: "refs/heads/a", tip: "a", commit: "b" }],
     ["POST", "/v1/branch-repairs/x1/decline", {}],
   ]);
-  expect(pkg.version).toBe("0.69.0");
+  expect(pkg.version).toBe("0.70.0");
 });

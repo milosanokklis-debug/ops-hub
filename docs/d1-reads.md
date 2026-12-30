@@ -267,7 +267,7 @@ before.
 `ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
 (question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.
 
-## The PM log (hub job acf4b434, v3.121)
+## The PM log (hub job acf4b434, v3.122)
 
 Seed numbers, measured as above, with 30 ended runs on the page and 21 managed projects in the lane.
 
@@ -282,5 +282,7 @@ Seed numbers, measured as above, with 30 ended runs on the page and 21 managed p
 Runs are assumptions: about 200 manager runs a day with four changes each; a log is open and visible for a few hours a day.
 The website polls the log and no longer the chat, so `GET /v1/boards/{id}/chat` goes from 300 to 60 a day: 21,600 rows of
 bound less. An owner message and a manager's log entry read 4 rows more for their row in the log (bounds 15 -> 20, 1,250
-rows). The rest, 7,990, comes from the free part of the budget. The five bounds are 1.2 to 1.26 times the measured reads, so
-that the log fits beside the cost totals of v3.120. `ci_headroom` and `daily_limit` did not change.
+rows). The two reads of `GET /v1/jobs/closed` go from 262 to 240 (7,920 rows of bound less): a page never reads more than
+limit + 1 jobs, 201. The rest comes from the free part of the budget. The five bounds are 1.2 to 1.26 times the measured
+reads, so that the log fits beside the cost totals of v3.120 and the project fields of v3.121. `ci_headroom` and
+`daily_limit` did not change.

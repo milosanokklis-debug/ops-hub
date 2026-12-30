@@ -141,6 +141,11 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## What a project's finish depends on, on its board (0.69.0, contract v3.121)
+
+Each project of `listBoards()` carries `drive`, `updated_at`, `verify_requested_at` and, in `progress.sections`, how many
+sections are in each state, as on `ProjectSummary`. An older hub sends none. Rules: `docs/contract.md` v3.121.
+
 ## Cost totals (0.68.0, contract v3.120)
 
 `usage` and `usage_manual` of `getProject(id)` cover every run, also past the 30 days that run rows are kept, and carry
@@ -152,12 +157,12 @@ hub kept their numbers, so the real totals are higher. An older hub sends neithe
 Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
 schedule has null. An older hub sends no `scheduled`. Rules: `docs/contract.md` v3.119.
 
-## The PM log (0.69.0, contract v3.121)
+## The PM log (0.70.0, contract v3.122)
 
 `getBoardPmLog(id, { before | after }?)` returns what a board's manager was woken for, did and said, newest first, with the
 facts of its health (`health.state` null: not recorded yet). `getLanePmLog({ lane, before | after })` returns the logs of all
 boards of a lane together. `before` is the last answer's `older`, `after` its `newest`. An older hub answers 404 to both.
-Rules: `docs/contract.md` v3.121.
+Rules: `docs/contract.md` v3.122.
 
 ## Fast fixes (0.64.0, contract v3.115)
 

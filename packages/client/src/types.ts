@@ -627,9 +627,9 @@ export interface BoardChatEntry extends BoardEntry { reply_to: number | null; pr
 export interface BoardMemoryItem { id: number; kind: "decision" | "preference" | "open"; text: string; message_seq: number | null; actor: string; created_at: string }
 /** v3.113: messages: the newest 30, oldest first; memory: at most 30; results: the manager's newest 20 log entries, newest first. */
 export interface BoardChat { board: BoardInfo; messages: BoardChatEntry[]; memory: BoardMemoryItem[]; results: Pick<BoardEntry, "seq" | "job_id" | "text" | "actor" | "created_at">[] }
-/** v3.121: `before` is a log's `older`, `after` its `newest`; at most one of them. */
+/** v3.122: `before` is a log's `older`, `after` its `newest`; at most one of them. */
 export type PmLogCursor = { before?: string; after?: never } | { after?: string; before?: never };
-/** v3.121: one line of a manager's log. A step (source event) has step, event and kind; the other sources have an actor. */
+/** v3.122: one line of a manager's log. A step (source event) has step, event and kind; the other sources have an actor. */
 export interface PmLogEntry {
   seq: number; board_id: string; /** Only in the lane log */ board_name?: string; at: string;
   source: "event" | "action" | "message" | "reply"; job_id: string | null; text: string; actor: string | null;
@@ -639,7 +639,7 @@ export interface PmLogEntry {
   started_at: string | null; /** Of an ended run: whether the manager logged an action or a reply while it ran */ acted: boolean | null;
   read_at: string | null; reply_to: number | null; proposal: BoardChatEntry["proposal"];
 }
-/** v3.121: facts only, null when not recorded; the reader works out the health from them. */
+/** v3.122: facts only, null when not recorded; the reader works out the health from them. */
 export interface PmHealth {
   state: {
     running: { event: string; kind: string; line: string; job_id: string | null; since: string } | null;
@@ -656,7 +656,9 @@ export interface LanePmLog extends PmLogPage { lane: Lane; boards: { id: string;
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */
-  progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } };
+  progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } & /** v3.121; absent from an older hub */ Partial<Record<SectionState, number>> };
+  /** v3.121: as on ProjectSummary; null on a standing board. Absent from an older hub. */
+  drive?: Drive | null; updated_at?: string | null; verify_requested_at?: string | null;
   /** items: the oldest 10 */
   needs_owner: { questions: number; helpmee: number; approvals: number; items: { job_id: string; title: string; kind: "question" | "helpmee" | "approval" }[] };
   /** The latest change of the project, or (v3.109) log entry of the standing board, that starts with "manager:". */

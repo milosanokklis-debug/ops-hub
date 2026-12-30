@@ -77,7 +77,7 @@ it("v3.113 getBoardChat reads the conversation with a board's manager, its memor
   expect(got).toEqual(chat);
 });
 
-it("v3.121 the PM log calls build the path with an encoded id, the lane and the cursor", async () => {
+it("v3.122 the PM log calls build the path with an encoded id, the lane and the cursor", async () => {
   const { f, seen } = fakeFetch();
   const c = personClient({ baseUrl, fetch: f });
   await c.getBoardPmLog("p 1");

@@ -1,4 +1,4 @@
-/** Contract v3.121: the log of a board's project manager (PM) and whether it works (migration 0085). */
+/** Contract v3.122: the log of a board's project manager (PM) and whether it works (migration 0085). */
 import type { Lane } from "../auth";
 import { json } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";

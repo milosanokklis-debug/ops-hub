@@ -92,7 +92,7 @@ const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:"));
 let work: TestDevice;
 let hub: TestDevice;
 
-/** v3.121: a full page of ended runs, each with one action, on seed-p1, 200 more entries on it and other boards' newer ones; its lane has 20 more boards with a PM. */
+/** v3.122: a full page of ended runs, each with one action, on seed-p1, 200 more entries on it and other boards' newer ones; its lane has 20 more boards with a PM. */
 async function seedPmLog(): Promise<void> {
   const n = (k: number) => JSON.stringify(Array.from({ length: k }, (_, i) => i));
   const at = (min: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', '2026-12-01T10:00:00Z', '+' || (${min}) || ' minutes')`;
@@ -441,6 +441,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/jobs/history", "POST /d/v1/runs"]));
   });
 
+  it("e9d46528: the website's history read for its ETAs has a budget entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /v1/jobs/history?limit=50")).toMatchObject({ runs_per_day: 8 });
+  });
+
   it("v3.97: every Taskmaster route has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
       "POST /d/v1/checks/claim", "POST /d/v1/checks/{id}/release", "POST /d/v1/checks/{id}/result", "POST /d/v1/checks/{id}/fix",
@@ -476,7 +480,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["POST /d/v1/jobs (manager key)", "POST /d/v1/boards/messages/{seq}/read"]));
   });
 
-  it("v3.121: the website reads a board's chat only on open and after a change; its polling is on the PM log", () => {
+  it("v3.122: the website reads a board's chat only on open and after a change; its polling is on the PM log", () => {
     const runs = Object.fromEntries(endpoints.map((e) => [e.name, e.runs_per_day]));
     expect(runs["GET /v1/boards/seed-p1/chat"]).toBe(60);
     expect(Object.keys(runs)).toEqual(expect.arrayContaining(["POST /d/v1/boards/general-work/pm-log", "GET /v1/boards/seed-p1/pm-log", "GET /v1/boards/seed-p1/pm-log?after={two-back}"]));

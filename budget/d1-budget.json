@@ -330,14 +330,14 @@
     {
       "name": "GET /v1/jobs/closed?lane=work&limit=200",
       "runs_per_day": 300,
-      "max_rows_read": 262,
-      "note": "c460cc0d: the planner's Board page, at most 5 pages on each of about 60 page loads a day, never polled. One jobs_closed index seek per page and limit + 1 jobs (measured 201). v3.109: bound 302 -> 262 (1.3 times) to make room for the managers' entries."
+      "max_rows_read": 240,
+      "note": "c460cc0d: the planner's Board page, at most 5 pages on each of about 60 page loads a day, never polled. One jobs_closed index seek per page and limit + 1 jobs (measured 201). v3.109: bound 302 -> 262 (1.3 times) to make room for the managers' entries. v3.122: bound 262 -> 240 (1.19 times; a page never reads more than limit + 1 jobs) to make room for the PM log."
     },
     {
       "name": "GET /v1/jobs/closed?lane=work&group=o/repo1&failed=1&limit=200",
       "runs_per_day": 60,
-      "max_rows_read": 262,
-      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201). v3.116: bound 302 -> 262 (1.3 times) to make room for the check at a managed project's end."
+      "max_rows_read": 240,
+      "note": "f7e841a7: the planner's project timeline, about 60 opens a day, usually one page (at most 5), never polled. One jobs_group_closed index seek per page and limit + 1 jobs (measured 201). v3.116: bound 302 -> 262 (1.3 times) to make room for the check at a managed project's end. v3.122: bound 262 -> 240 (1.19 times; a page never reads more than limit + 1 jobs) to make room for the PM log."
     },
     {
       "name": "GET /v1/jobs?open=1",
@@ -644,6 +644,13 @@
       "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
+      "name": "GET /v1/jobs/history?limit=50",
+      "runs_per_day": 8,
+      "max_rows_read": 930,
+      "note": "e9d46528: the website's ETAs of jobs without a size: one kept read of all lanes every 6 hours, 4 a day, and one more per restart of the website (about 4 a day). The done jobs newest first up to limit 50 (measured 662 on the fresh seed, 731 after the other entries' writes, with the kept usage of v3.120; bound 930, 1.27 times 731). A failed read is not tried again sooner. allow_scan: as for GET /d/v1/jobs/history.",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
+    },
+    {
       "name": "POST /d/v1/runs",
       "runs_per_day": 750,
       "max_rows_read": 23,
@@ -710,13 +717,13 @@
       "name": "POST /d/v1/boards/general-work/log",
       "runs_per_day": 200,
       "max_rows_read": 20,
-      "note": "v3.109: one entry per action of a standing board's manager, 5 boards, about 2 a run, 200 a day: the board by primary key and one insert (measured 12). v3.121: 16 with its row in the PM log."
+      "note": "v3.109: one entry per action of a standing board's manager, 5 boards, about 2 a run, 200 a day: the board by primary key and one insert (measured 12). v3.122: 16 with its row in the PM log."
     },
     {
       "name": "POST /v1/boards/general-work/messages",
       "runs_per_day": 50,
       "max_rows_read": 20,
-      "note": "v3.109: the owner writes to a board's manager, about 50 a day: the board by primary key and one insert (measured 12). v3.121: 16 with its row in the PM log."
+      "note": "v3.109: the owner writes to a board's manager, about 50 a day: the board by primary key and one insert (measured 12). v3.122: 16 with its row in the PM log."
     },
     {
       "name": "POST /d/v1/boards/messages/{seq}/read",
@@ -734,13 +741,13 @@
       "name": "GET /v1/boards/seed-p1/chat",
       "runs_per_day": 60,
       "max_rows_read": 90,
-      "note": "94ed4b1c, v3.121: the website's chat with a board's manager, read when it opens and after a change; the website polls the PM log instead (300 -> 60 a day). The same read as the device's (measured 82 with every list full)."
+      "note": "94ed4b1c, v3.122: the website's chat with a board's manager, read when it opens and after a change; the website polls the PM log instead (300 -> 60 a day). The same read as the device's (measured 82 with every list full)."
     },
     {
       "name": "POST /d/v1/boards/general-work/pm-log",
       "runs_per_day": 800,
       "max_rows_read": 6,
-      "note": "v3.121: the listener reports a manager's steps and state, only on a change: about 200 runs a day (20 a board, about 10 boards, an assumption) with about 4 changes each. The board, the unique index per step and the state row. Measured 5."
+      "note": "v3.122: the listener reports a manager's steps and state, only on a change: about 200 runs a day (20 a board, about 10 boards, an assumption) with about 4 changes each. The board, the unique index per step and the state row. Measured 5."
     },
     {
       "name": "POST /d/v1/boards/general-work/replies",
@@ -907,25 +914,25 @@
       "name": "GET /v1/boards/seed-p1/pm-log",
       "runs_per_day": 60,
       "max_rows_read": 84,
-      "note": "v3.121: the website's PM log of one board, on open and per Load older: 30 entries by index with their texts, the action check per ended run and the health facts. Measured 67 with a full page of ended runs."
+      "note": "v3.122: the website's PM log of one board, on open and per Load older: 30 entries by index with their texts, the action check per ended run and the health facts. Measured 67 with a full page of ended runs."
     },
     {
       "name": "GET /v1/boards/seed-p1/pm-log?after={two-back}",
       "runs_per_day": 400,
       "max_rows_read": 15,
-      "note": "v3.121: the open and visible PM log asks for what is new, every 30 s while a run or event waits (about 300 a day), else every 5 min (about 100 in 8 hours). Reads the new entries and the health facts only. Measured 12."
+      "note": "v3.122: the open and visible PM log asks for what is new, every 30 s while a run or event waits (about 300 a day), else every 5 min (about 100 in 8 hours). Reads the new entries and the health facts only. Measured 12."
     },
     {
       "name": "GET /v1/pm-log?lane=work",
       "runs_per_day": 20,
       "max_rows_read": 235,
-      "note": "v3.121: the log of all boards of a lane, on open and per Load older. As the board's, with the health facts of every board that has a manager. Measured 188 with 21 managed projects."
+      "note": "v3.122: the log of all boards of a lane, on open and per Load older. As the board's, with the health facts of every board that has a manager. Measured 188 with 21 managed projects."
     },
     {
       "name": "GET /v1/pm-log?lane=work&after={two-back}",
       "runs_per_day": 60,
       "max_rows_read": 130,
-      "note": "v3.121: the open and visible lane log asks for what is new; with the entry above at most 100 reads a day. Measured 104 with 21 managed projects."
+      "note": "v3.122: the open and visible lane log asks for what is new; with the entry above at most 100 reads a day. Measured 104 with 21 managed projects."
     }
   ]
 }
