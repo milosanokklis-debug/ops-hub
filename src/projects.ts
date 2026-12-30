@@ -7,7 +7,7 @@ import { iso } from "./time";
 import { AGENT_SQL, JOB_DATA, READ_STATE, resetJob, setFlag } from "./routes/jobs/shared";
 
 export type SectionState = "done" | "failed" | "active" | "ready" | "blocked" | "skipped";
-export const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
+const SECTION_STATES: SectionState[] = ["done", "active", "failed", "blocked", "ready", "skipped"];
 export type ProjectRole = "plan" | "section" | "change";
 /** Event data for a project change. */
 export const PROJECT_DATA = "json_object('state', state, 'drive', drive, 'doc_version', doc_version)";
@@ -46,6 +46,13 @@ export function sectionStates(rows: Pick<SectionRow, "key" | "depends_on" | "ski
     out.set(s.key, deps.every((d) => out.get(d) === "done" || out.get(d) === "skipped") ? "ready" : "blocked");
   }
   return out;
+}
+
+/** How many sections of one project are in each state. */
+export function sectionCounts(rows: Parameters<typeof sectionStates>[0]): { total: number } & Record<SectionState, number> {
+  const states = [...sectionStates(rows).values()];
+  const count = (k: SectionState) => states.filter((s) => s === k).length;
+  return { total: states.length, ...(Object.fromEntries(SECTION_STATES.map((k) => [k, count(k)])) as Record<SectionState, number>) };
 }
 
 /** The key of a section in `deps` that is part of a dependency cycle, or null. Every dependency is a known key. */

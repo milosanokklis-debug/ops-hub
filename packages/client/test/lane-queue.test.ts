@@ -7,7 +7,7 @@ const queue: LaneQueue = { lane: "work", total: 1, jobs: [{
   priority: 3, queue_priority: 1, queue_restarted: 0, waiting_since: "2026-12-01T10:00:00.000Z",
 }] };
 
-it("v3.121: reads a lane's queue; an older hub's 404 reaches the caller", async () => {
+it("v3.122: reads a lane's queue; an older hub's 404 reaches the caller", async () => {
   const seen: string[] = [];
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
@@ -18,5 +18,5 @@ it("v3.121: reads a lane's queue; an older hub's 404 reaches the caller", async 
   expect(await c.getLaneQueue("work")).toEqual(queue);
   await expect(c.getLaneQueue("hub")).rejects.toMatchObject({ status: 404 });
   expect(seen).toEqual(["GET /v1/lanes/work/queue", "GET /v1/lanes/hub/queue"]);
-  expect(pkg.version).toBe("0.69.0");
+  expect(pkg.version).toBe("0.70.0");
 });

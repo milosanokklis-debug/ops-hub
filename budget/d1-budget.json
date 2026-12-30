@@ -60,8 +60,8 @@
     {
       "name": "loop:lease",
       "runs_per_day": 1440,
-      "max_rows_read": 3,
-      "note": "every minute; a669afb0: the skip check seeks the partial index jobs_lease (expired leases only), not every leased job through jobs_state_updated (was 56 a run on the seed, now 1)"
+      "max_rows_read": 2,
+      "note": "every minute; a669afb0: the skip check seeks the partial index jobs_lease (expired leases only), not every leased job through jobs_state_updated (was 56 a run on the seed, now 1) 1c5cda64: bound 3 -> 2 (measured 1) to make room for the lane queue and the website's history read."
     },
     {
       "name": "loop:commands",
@@ -93,8 +93,8 @@
     {
       "name": "loop:prune",
       "runs_per_day": 24,
-      "max_rows_read": 962,
-      "note": "hourly, projected in steady state: one hour of heartbeats and job.renewed events crossing 7 days at the seed's rates (measured 641; a669afb0: 660). a669afb0: one set-based heartbeat DELETE a round, devices outer and heartbeats_device_at range-read below min(cutoff, devices.last_seen_at), so each device keeps its latest heartbeat with no per-row subquery; at most 3 rounds (MAX_ROUNDS in src/prune.ts), so the seed's stale backlog drains over a few runs, each bounded by one_off_max_rows_read (measured 7533 + 50%) and one_off_max_rounds.",
+      "max_rows_read": 848,
+      "note": "hourly, projected in steady state: one hour of heartbeats and job.renewed events crossing 7 days at the seed's rates (measured 641; a669afb0: 660). a669afb0: one set-based heartbeat DELETE a round, devices outer and heartbeats_device_at range-read below min(cutoff, devices.last_seen_at), so each device keeps its latest heartbeat with no per-row subquery; at most 3 rounds (MAX_ROUNDS in src/prune.ts), so the seed's stale backlog drains over a few runs, each bounded by one_off_max_rows_read (measured 7533 + 50%) and one_off_max_rounds. 1c5cda64: bound 962 -> 848 (measured 652, 1.3 times) to make room for the lane queue and the website's history read.",
       "one_off_max_rows_read": 11300,
       "one_off_max_rounds": 3
     },
@@ -376,8 +376,8 @@
     {
       "name": "GET /v1/jobs/job-100",
       "runs_per_day": 3840,
-      "max_rows_read": 23,
-      "note": "planner, 8 visible hours a day: a Work Mode job pane every 10 s plus the jobs page job view every 30 s v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job.",
+      "max_rows_read": 22,
+      "note": "planner, 8 visible hours a day: a Work Mode job pane every 10 s plus the jobs page job view every 30 s v3.57 correlated:jobs: a scheduled job's after-job by primary key (scheduled.due_at), only for rows waiting on another job. 1c5cda64: bound 23 -> 22 (measured 17, 1.29 times) to make room for the lane queue and the website's history read.",
       "allow_scan": ["correlated:jobs"]
     },
     {
@@ -481,7 +481,7 @@
       "name": "GET /v1/lanes/work/queue",
       "runs_per_day": 100,
       "max_rows_read": 57,
-      "note": "1c5cda64: the Kanban page's queue, read only while the owner has it open, about 100 times a day over all lanes. The list walks the lane's waiting jobs through jobs_waiting; they are counted apart only when the list is full at 100 (measured 44 on a backlog of 20 approved jobs, + 30%)."
+      "note": "1c5cda64: the Kanban page's queue, read only while the owner has it open, about 100 times a day over all lanes. The list walks the lane's waiting jobs through jobs_waiting; they are counted apart only when the list is full at 100 (measured 44 to 46 on a backlog of 20 approved jobs, + 25%)."
     },
     {
       "name": "GET /d/v1/projects/seed-p1",
@@ -653,6 +653,13 @@
       "runs_per_day": 80,
       "max_rows_read": 930,
       "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads. v3.120: the kept usage of each job is one job_usage PK lookup more, the runs are read once (measured 734).",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
+    },
+    {
+      "name": "GET /v1/jobs/history?limit=50",
+      "runs_per_day": 8,
+      "max_rows_read": 930,
+      "note": "e9d46528: the website's ETAs of jobs without a size: one kept read of all lanes every 6 hours, 4 a day, and one more per restart of the website (about 4 a day). The done jobs newest first up to limit 50 (measured 662 on the fresh seed, 731 after the other entries' writes, with the kept usage of v3.120; bound 930, 1.27 times 731). A failed read is not tried again sooner. allow_scan: as for GET /d/v1/jobs/history.",
       "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
