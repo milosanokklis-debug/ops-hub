@@ -57,6 +57,15 @@ describe("the listener's report (POST /boards/:id/pm-log)", () => {
     expect(await ok(await report(p.id, { steps: [queued(20)] })), "the event came again").toEqual({ stored: 1 });
   });
 
+  it("AC-1.1: the steps of an event that is about no job, as the listener sends them, are stored beside those of a job", async () => {
+    const b = await standing();
+    const message = { event: "message:b1:7", kind: "message", line: "The owner wrote to board b1.", job_id: null };
+    expect(await ok(await report(b, { steps: [queued(1, message), started(2, message), queued(3), ended(9, 2, message)] }))).toEqual({ stored: 4 });
+    const l = await log(b);
+    expect(l.entries.filter((e) => e.kind === "message").map((e) => [e.step, e.job_id])).toEqual([["ended", null], ["started", null], ["queued", null]]);
+    expect(l.health.last_run).toMatchObject({ ended_at: at(9), outcome: "done" });
+  });
+
   it("AC-1.2: a device of another lane gets 403, an unknown board 404, a person no route", async () => {
     const p = await managed();
     expect((await report(p.id, { steps: [queued(1)] }, hub)).status).toBe(403);
