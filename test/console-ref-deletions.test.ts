@@ -161,6 +161,11 @@ describe("the owner's approval of a ref deletion through his lane console (v3.11
       await finish(hub, await turn(hub));
       await refused(await approve(hub, r.id, (await turn(hub, "and now?")).token));
     });
+    it("a request filed after the owner typed the words", async () => {
+      const t = await turn(hub);
+      await env.DB.prepare("UPDATE branch_repairs SET created_at = ? WHERE id = ?").bind(new Date(Date.now() + 1000).toISOString(), r.id).run();
+      await refused(await approve(hub, r.id, t.token));
+    });
     it("words typed in another terminal", async () => {
       const t = await turn(hub, "hello");
       await env.DB.prepare("INSERT INTO console_messages (lane, terminal, role, kind, body, created_at, from_owner) VALUES ('hub', 2, 'owner', 'text', ?, 'x', 1)").bind(JSON.stringify({ text: WORDS })).run();
@@ -184,9 +189,9 @@ describe("the owner's approval of a ref deletion through his lane console (v3.11
   });
 
   it("only exactly what the owner was shown, in a turn that is not stopping, with a full body", async () => {
-    const t = await turn(hub);
+    const t = await turn(hub, `${WORDS} !`);
     for (const o of [{ ref: "refs/heads/made-up" }, { tip: sha("d") }, { commit: sha("d") }]) expect(await status(approve(hub, r.id, t.token, o)), JSON.stringify(o)).toBe(409);
-    for (const o of [{ words: "" }, { words: " \n " }, { words: "x".repeat(501) }, { words: undefined }, { words: 7 }, { commit: undefined }, { force: true }])
+    for (const o of [{ words: "" }, { words: " \n " }, { words: "!" }, { words: "x".repeat(501) }, { words: undefined }, { words: 7 }, { commit: undefined }, { force: true }])
       expect(await status(approve(hub, r.id, t.token, o)), JSON.stringify(o)).toBe(422);
     await env.DB.prepare("UPDATE consoles SET state = 'stopping' WHERE lane = 'hub'").run();
     expect(await status(approve(hub, r.id, t.token))).toBe(409);
