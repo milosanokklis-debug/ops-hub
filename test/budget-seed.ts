@@ -1,6 +1,6 @@
 /** Seeds the D1 budget test with production-like table sizes (budget/d1-budget.json `seed`). */
 
-export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
+export interface SeedSizes { heartbeats: number; jobs: number; agent_runs: number; job_usage: number; events: number; job_progress: number; progress: number; notifications: number; usage_daily: number; heartbeat_hourly: number }
 
 export const DEVICES = ["seed-personal", "seed-work", "seed-hub"] as const;
 const LANES = ["personal", "work", "hub"] as const;
@@ -59,6 +59,8 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
         model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, num_turns, duration_ms, updated_at)
       SELECT ${device}, ${lane}, 'run-' || i, 'builder', 'ops-builder', 'job-' || (1 + i % ${n.jobs}), 'o/repo' || (i % 12),
         ${ago(30 * DAY, n.agent_runs)}, ${ago(30 * DAY, n.agent_runs)}, 'done', 'opus', 100, 100, 1000, 10, 0.5, 5, 60000, ${ago(30 * DAY, n.agent_runs)} FROM s`).bind(nowMs),
+    // v3.120: every job has older runs that are cleaned up already.
+    db.prepare(`${series(n.job_usage)} INSERT INTO job_usage (job_id, runs, cost_usd, input_tokens, output_tokens) SELECT 'job-' || i, 4, 2, 400, 400 FROM s`),
     db.prepare(`${series(n.events)} INSERT INTO events (at, actor, type, subject_id, data)
       SELECT ${ago(14 * DAY, n.events)}, 'hub', CASE WHEN i % 2 = 0 THEN 'job.renewed' ELSE 'job.progress' END, 'job-' || (1 + i % ${n.jobs}), '{}' FROM s`).bind(nowMs),
     db.prepare(`${series(n.job_progress)} INSERT INTO job_progress (id, job_id, at, actor, text)
@@ -77,6 +79,13 @@ export async function seedBudgetDb(db: D1Database, nowMs: number, n: SeedSizes):
     // The Taskmaster's queue in steady state: its one-time backlog is seeded.
     db.prepare("INSERT INTO kv (key, value) VALUES ('checks_cursor', ?)").bind(at),
   ]);
+}
+
+/** v3.120: the runs of one hour that are past the 30 days at endMs, at the seed's rate, each of another job. */
+export async function seedOldRuns(db: D1Database, endMs: number, n: SeedSizes): Promise<void> {
+  const runs = Math.ceil(n.agent_runs / (30 * 24));
+  await db.prepare(`${series(runs)} INSERT INTO agent_runs (device_id, lane, run_key, role, job_id, started_at, ended_at, outcome, cost_usd, updated_at)
+    SELECT ${device}, ${lane}, 'old-' || i, 'builder', 'job-' || i, ${ago(HOUR, runs)}, ?2, 'done', 0.5, ?2 FROM s`).bind(endMs - 30 * DAY, new Date(endMs).toISOString()).run();
 }
 
 /** One hour of heartbeats, hourly rows and events (half job.renewed) ending at endMs, at the seed's rates (heartbeats over 7 days, events over 14). */

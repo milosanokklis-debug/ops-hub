@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode, seedOldRuns } from "./budget-seed";
 import { consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
@@ -261,6 +261,7 @@ async function requestFor(name: string): Promise<Request> {
     ]);
     return deviceReq(work, method, `/questions/${job}/answer`, { answer: "build it" });
   }
+  if (name.endsWith("/runs (late end)")) return deviceReq(work, method, "/runs", { run_key: "late-run", role: "builder", job_id: "job-100", started_at: new Date(NOW - 72 * HOUR).toISOString(), ended_at: new Date(NOW).toISOString(), cost_usd: 1 });
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
@@ -478,6 +479,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   });
 
   it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
+    if (e.name === "loop:runs") await seedOldRuns(env.DB, NOW, b.seed);
     await check(e, async (cenv) => {
       const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
       await loop[1]();
