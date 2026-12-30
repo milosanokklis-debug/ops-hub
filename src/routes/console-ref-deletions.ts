@@ -16,8 +16,6 @@ import { liveTurn } from "./console-turn";
 import { forbidden, jobHead, ownerTurnOnly } from "./jobs/shared";
 
 const MAX_WORDS = 500;
-/** A claim hands out at most this many messages (MAX_CLAIM in console-turn.ts). */
-const MAX_TURN_MESSAGES = 200;
 
 /** The live turn of the lane's console. No live lane turn (a device, another agent, the Concierge) is 403 here, not 401. */
 async function laneTurn(c: Ctx): Promise<ConsoleRow> {
@@ -44,8 +42,8 @@ function stands(words: string, text: string): boolean {
 async function typedInTurn(db: D1Database, t: ConsoleRow, words: string, since: string): Promise<number> {
   const { results } = await db.prepare(
     `SELECT seq, json_extract(body, '$.text') AS text FROM console_messages
-     WHERE lane = ? AND terminal = ? AND seq > ? AND seq <= ? AND role = 'owner' AND from_owner = 1 AND created_at >= ? ORDER BY seq DESC LIMIT ${MAX_TURN_MESSAGES}`,
-  ).bind(t.lane, t.terminal, t.turn_from_seq ?? t.consumed_seq, t.consumed_seq, since).all<{ seq: number; text: string }>();
+     WHERE lane = ? AND terminal = ? AND seq > ? AND seq <= ? AND role = 'owner' AND from_owner = 1 AND created_at >= ? ORDER BY seq DESC`,
+  ).bind(t.lane, t.terminal, t.turn_from_seq, t.consumed_seq, since).all<{ seq: number; text: string }>();
   const m = results.find((x) => stands(words, collapse(x.text)));
   if (!m) throw forbidden("the owner did not type these words in this turn after the request was filed (a message relayed by voice does not count)");
   return m.seq;
