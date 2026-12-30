@@ -65,7 +65,8 @@ describe("d0227580: GET /jobs/history reads only its done jobs' events and runs"
 describe("d0227580: POST /runs reads back only its own run", () => {
   it("reads the same rows after 2,000 other runs, seeking UNIQUE(device_id, run_key)", async () => {
     dev = await makeDevice("personal");
-    const post = () => measured("POST", "/runs", { run_key: "mine", role: "builder", started_at: AT });
+    const started = new Date().toISOString();
+    const post = () => measured("POST", "/runs", { run_key: "mine", role: "builder", started_at: started });
     await post();
     const before = await post();
     await env.DB.prepare(`${series(2000)} INSERT INTO agent_runs (device_id, lane, run_key, role, started_at, updated_at)

@@ -249,7 +249,8 @@ describe("v3.18 GET /runs/summary", () => {
 
   it("AC-3 the timer prunes runs that started more than 30 days ago, only at minute 0 of the hour", async () => {
     const w = await makeDevice("work");
-    await post(w, { run_key: "ancient", role: "builder", started_at: ago(31 * 1440) });
+    await post(w, { run_key: "ancient", role: "builder", started_at: ago(29 * 1440) });
+    await env.DB.prepare("UPDATE agent_runs SET started_at = ? WHERE device_id = ? AND run_key = 'ancient'").bind(ago(31 * 1440), w.id).run();
     await post(w, { run_key: "recent", role: "builder", started_at: ago(29 * 1440) });
     const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     await tick(hour + 7 * 60_000);

@@ -10,6 +10,7 @@ import { HttpError, json, notFound } from "../http";
 import { jsonBody, type Ctx, type Route } from "../router";
 import { loadDefaultMode, PROJECT_MODES, type ProjectMode } from "../project-mode";
 import { findCycle, jobInsert, PROJECT_DATA, loadSections, logChange, sectionsQuery, projectStep, sectionStates, SECTION_STATES, type Change, type SectionRow, type SectionState } from "../projects";
+import { jobUsageSql, type JobUsage } from "../usage";
 import { badBody, int, LANES, oneOf, onlyKeys, relatedRepos, repoList, repoName, reqStr, str } from "../validate";
 import { fastFixesQuery } from "./fast-fixes";
 import { SUMMARY_COLS } from "./jobs/list";
@@ -19,7 +20,7 @@ import { readLane } from "./lane-query";
 import { wrongLane } from "./tasks";
 import { openProjectConsole, projectConsoleStmt, view, type ConsoleRow } from "./console-shared";
 
-const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at, mode, goal, limits, limits_draft";
+const PROJECT_COLS = "id, lane, kind, title, proposal, doc, doc_version, drive, state, label, repos, idempotency_key, created_by, created_at, updated_at, verify_requested_at, verified_at, mode, goal, limits, limits_draft, usage_incomplete";
 const PROJECT_STATES = ["planning", "active", "paused", "done", "archived"] as const;
 /** v3.76: a coding project is planned in sections; a workspace has no repo and no plan, its console is its surface. */
 const KINDS = ["coding", "workspace"] as const;
@@ -32,7 +33,7 @@ const LOCKED = "(project_sections.job_id IS NOT NULL OR project_sections.tries >
 const DEVICE_MOVES = ["planning>active", "active>paused", "paused>active"];
 const PROJECT_TOKEN = "EXISTS (SELECT 1 FROM projects WHERE wtoken = ?)";
 
-interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: ProjectMode; goal: string | null; limits: string | null; limits_draft: string | null }
+interface ProjectRow { id: string; lane: Lane; kind: string; title: string; proposal: string; doc: string; doc_version: number; drive: string; state: string; label: string | null; repos: string; idempotency_key: string; created_by: string; created_at: string; updated_at: string; verify_requested_at: string | null; verified_at: string | null; mode: ProjectMode; goal: string | null; limits: string | null; limits_draft: string | null; usage_incomplete: number }
 
 /** The project; 404 when unknown, 403 wrong_lane when a device of the other lane asks. */
 async function head(c: Ctx, id: string): Promise<ProjectRow> {
@@ -50,22 +51,19 @@ const sectionView = (s: SectionRow, state: SectionState) => ({
 
 /** GET /projects/:id: the project with its sections, jobs, change log and (v3.115) fast fixes. */
 async function full(db: D1Database, p: ProjectRow) {
-  const [{ results: sections }, { results: jobs }, { results: changes }, { results: use }, { results: fast_fixes }] = await db.batch([
+  const [{ results: sections }, { results: jobs }, { results: changes }, { results: fast_fixes }] = await db.batch([
     sectionsQuery(db, [p.id]),
-    db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
+    db.prepare(`SELECT ${SUMMARY_COLS}, project_role, last_activity_at, section_key, auto_retries, ${jobUsageSql("jobs.id")} AS job_usage FROM jobs WHERE project_id = ? ORDER BY created_at, id`).bind(p.id),
     db.prepare(
       "SELECT * FROM (SELECT seq, kind, section_key, job_id, text, actor, created_at FROM project_changes WHERE project_id = ? ORDER BY seq DESC LIMIT 500) ORDER BY seq",
     ).bind(p.id),
-    db.prepare(
-      `SELECT j.project_role = 'change' AS manual, COUNT(*) AS runs, TOTAL(r.cost_usd) AS cost_usd, TOTAL(r.input_tokens) AS input_tokens, TOTAL(r.output_tokens) AS output_tokens
-     FROM agent_runs r JOIN jobs j ON j.id = r.job_id WHERE j.project_id = ? GROUP BY manual`,
-    ).bind(p.id),
     fastFixesQuery(db, p.id),
-  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string }>, D1Result, D1Result<{ manual: number; runs: number; cost_usd: number; input_tokens: number; output_tokens: number }>, D1Result];
+  ]) as [D1Result<SectionRow>, D1Result<{ flags: string; estimate: unknown; project_role: string; job_usage: string }>, D1Result, D1Result];
   const states = sectionStates(sections);
-  const usage = (manual: number) => {
-    const { manual: _m, ...u } = use.find((x) => x.manual === manual) ?? { manual, runs: 0, cost_usd: 0, input_tokens: 0, output_tokens: 0 };
-    return u;
+  const uses = jobs.map((j) => ({ manual: j.project_role === "change", ...(JSON.parse(j.job_usage) as JobUsage) }));
+  const usage = (manual: boolean) => {
+    const sum = (k: "runs" | "runs_without_cost" | "cost_usd" | "input_tokens" | "output_tokens") => uses.reduce((n, u) => n + (u.manual === manual ? u[k] ?? 0 : 0), 0);
+    return { runs: sum("runs"), runs_without_cost: sum("runs_without_cost"), cost_usd: sum("cost_usd"), input_tokens: sum("input_tokens"), output_tokens: sum("output_tokens") };
   };
   return {
     ...p, repos: JSON.parse(p.repos) as string[],
@@ -73,11 +71,13 @@ async function full(db: D1Database, p: ProjectRow) {
     sections: sections.map((s) => sectionView(s, states.get(s.key)!)),
     // v3.32: the planning job's estimate stands for the whole project (the latest planning job, if it was re-made).
     estimate: parsedOrNull(jobs.filter((j) => j.project_role === "plan").pop()?.estimate),
-    jobs: jobs.map((j) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: parsedOrNull(j.estimate) })),
+    jobs: jobs.map(({ job_usage: _, ...j }) => ({ ...j, flags: JSON.parse(j.flags) as string[], estimate: parsedOrNull(j.estimate) })),
     changes,
     fast_fixes,
-    usage: usage(0),
-    usage_manual: usage(1),
+    usage: usage(false),
+    usage_manual: usage(true),
+    // v3.120: runs were deleted before their numbers were kept, so the real totals are higher.
+    usage_incomplete: p.usage_incomplete === 1 || uses.some((u) => u.incomplete > 0),
   };
 }
 
