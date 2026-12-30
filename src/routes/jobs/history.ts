@@ -1,5 +1,6 @@
 import { HttpError, json } from "../../http";
 import type { Ctx } from "../../router";
+import { jobUsageSql, type JobUsage } from "../../usage";
 import { badBody, onlyKeys, reqStr, repoName } from "../../validate";
 import { parsedOrNull } from "./shared";
 
@@ -7,18 +8,18 @@ import { parsedOrNull } from "./shared";
 const ev = (types: string) => `FROM events e INDEXED BY events_subject_type WHERE e.subject_id = j.id AND e.type IN (${types})`;
 
 const FIRST_BUILD = `(SELECT MIN(e.at) ${ev("'job.claimed'")} AND json_extract(e.data, '$.state') IN ('building', 'claimed'))`;
-/** v3.114: created to the first build claim, the CI runs of its branch, and [cost, tokens] of all its runs (null: no run reported it, or the runs are pruned). */
+/** v3.114: created to the first build claim, and the CI runs of its branch. */
 const DETAIL = `,
-       ROUND((julianday(${FIRST_BUILD}) - julianday(j.created_at)) * 1440, 1) AS waiting_minutes, j.ci_runs,
-       (SELECT json_array(ROUND(SUM(r.cost_usd), 4), SUM(CASE WHEN COALESCE(r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_write_tokens) IS NOT NULL
-           THEN COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0) + COALESCE(r.cache_read_tokens, 0) + COALESCE(r.cache_write_tokens, 0) END))
-         FROM agent_runs r INDEXED BY agent_runs_job WHERE r.job_id = j.id) AS usage`;
+       ROUND((julianday(${FIRST_BUILD}) - julianday(j.created_at)) * 1440, 1) AS waiting_minutes, j.ci_runs`;
+
+const round = (n: number, digits: number) => Number(n.toFixed(digits));
 
 /**
  * GET /jobs/history (v3.32): the lane's done jobs, newest first, with what the Qualifier sizes a new job against.
- * builder_minutes sums the job's builder runs (null once the runs are pruned); wall_minutes runs from the first build
+ * builder_minutes sums the job's builder runs (null when none reported a duration); wall_minutes runs from the first build
  * claim (v1: claim) to the last done, so waits before the build do not count.
- * v3.114: detail=1 adds DETAIL; job=<id> returns that one job with it, in any state ([] when the lane has no such job).
+ * v3.114: detail=1 adds DETAIL and the cost and tokens of all its runs (null when no run reported one); v3.120: and the runs
+ * without a cost. job=<id> returns that one job with it, in any state ([] when the lane has no such job).
  */
 export async function history(c: Ctx): Promise<Response> {
   const q = Object.fromEntries(c.url.searchParams);
@@ -32,8 +33,7 @@ export async function history(c: Ctx): Promise<Response> {
   const { results } = await c.env.DB.prepare(
     `SELECT j.id, j.repo, j.title, j.agent, j.tier, j.mode,
        (SELECT MAX(p.of) FROM job_progress p WHERE p.job_id = j.id) AS steps,
-       (SELECT ROUND(SUM(r.duration_ms) / 60000.0, 1) FROM agent_runs r INDEXED BY agent_runs_job
-         WHERE r.job_id = j.id AND r.role = 'builder') AS builder_minutes,
+       ${jobUsageSql("j.id")} AS usage,
        ROUND((julianday((SELECT MAX(e.at) ${ev("'job.done'")}))
          - julianday(${FIRST_BUILD})) * 1440, 1) AS wall_minutes,
        (SELECT COUNT(*) ${ev("'job.rejected'")}) AS rejects,
@@ -42,9 +42,13 @@ export async function history(c: Ctx): Promise<Response> {
      FROM jobs j
      WHERE (?1 IS NULL OR j.lane = ?1) AND ${job === null ? "j.state = 'done'" : "j.id = ?4"} AND (?2 IS NULL OR j.repo = ?2)
      ORDER BY j.updated_at DESC, j.id DESC LIMIT ?3`,
-  ).bind(c.caller.lane, repo, limit, ...(job === null ? [] : [job])).all<{ estimate: unknown; usage?: string }>();
+  ).bind(c.caller.lane, repo, limit, ...(job === null ? [] : [job])).all<{ estimate: unknown; usage: string }>();
   return json(results.map(({ usage, ...r }) => {
-    const [cost_usd, tokens] = usage === undefined ? [] : (JSON.parse(usage) as (number | null)[]);
-    return { ...r, estimate: parsedOrNull(r.estimate), ...(detail && { cost_usd, tokens }) };
+    const u = JSON.parse(usage) as JobUsage;
+    const tokens = [u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens].filter((n) => n !== null);
+    return {
+      ...r, estimate: parsedOrNull(r.estimate), builder_minutes: u.builder_ms === null ? null : round(u.builder_ms / 60_000, 1),
+      ...(detail && { cost_usd: u.cost_usd === null ? null : round(u.cost_usd, 4), tokens: tokens.length ? tokens.reduce((a, n) => a + n) : null, runs_without_cost: u.runs_without_cost }),
+    };
   }));
 }

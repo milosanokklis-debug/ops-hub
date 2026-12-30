@@ -141,6 +141,12 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Cost totals (0.68.0, contract v3.120)
+
+`usage` and `usage_manual` of `getProject(id)` cover every run, also past the 30 days that run rows are kept, and carry
+`runs_without_cost`: the ended runs that reported no cost. `usage_incomplete` is true when earlier runs were deleted before the
+hub kept their numbers, so the real totals are higher. An older hub sends neither. Rules: `docs/contract.md` v3.120.
+
 ## Schedules on a board (0.66.0, contract v3.119)
 
 Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
@@ -224,8 +230,8 @@ PATH is the full path as sent, **including the `/d/v1` base and the query string
 `/d/v1/tasks?status=open`. An empty body hashes the empty string. `signRequest` and `canonicalString` do this;
 the hub uses the same `canonicalString`. The public key sent to `POST /v1/devices` is base64 of the raw 32 bytes.
 
-## Daily status report (0.68.0, contract v3.120)
+## Daily status report (0.69.0, contract v3.121)
 
 `Settings.report_times` is `{personal, work, hub, concierge}`: when each console writes its status report, `HH:MM` in the
 owner's time zone, or null for off. A change with `putSettings` names all four. The report is a console message with
-`report: true` in its body and no turn id. An older hub sends no `report_times`. Rules: `docs/contract.md` v3.120.
+`report: true` in its body and no turn id. An older hub sends no `report_times`. Rules: `docs/contract.md` v3.121.

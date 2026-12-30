@@ -1,4 +1,4 @@
-/** Contract v3.120: the daily status report in each console's terminal 1. The hub writes it, so it uses no model. */
+/** Contract v3.121: the daily status report in each console's terminal 1. The hub writes it, so it uses no model. */
 import type { ConsoleKey } from "../auth";
 import { DAY_MS, fingerprint, gatherFacts, isEmpty, LANE_MAX, LANE_SHARE, lastReport, lastReportKey, writeReport, type LaneFacts, type LastReport } from "../reports";
 import { loadSettings, type Settings } from "../settings";

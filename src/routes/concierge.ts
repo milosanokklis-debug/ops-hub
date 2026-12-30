@@ -72,7 +72,7 @@ const relay: Handler = async (c) => {
   return json(shapeMessage((ins.results as MessageRow[])[0]), 201);
 };
 
-/** The lane console's state and what it said after ?after=<seq>, so a relay can wait for its reply; a daily report (v3.120) is none. */
+/** The lane console's state and what it said after ?after=<seq>, so a relay can wait for its reply; a daily report (v3.121) is none. */
 const readConsole: Handler = async (c) => {
   const q = Object.fromEntries(c.url.searchParams);
   onlyKeys(q, ["after"]);
@@ -85,13 +85,13 @@ const readConsole: Handler = async (c) => {
   return json({ ...(await consoleView(c.env.DB, lane, 1, c.now)), messages: results.map(shapeMessage) });
 };
 
-/** v3.120: the lane's status report, as one part of the Concierge's report of every lane. */
+/** v3.121: the lane's status report, as one part of the Concierge's report of every lane. */
 const report: Handler = async (c) => {
   onlyKeys(Object.fromEntries(c.url.searchParams), []);
   return json(await requestedReport(c.env.DB, c.caller.lane!, "concierge", c.now));
 };
 
-/** v3.120: the time of the Concierge's own daily report; a lane's is set by that lane's console. */
+/** v3.121: the time of the Concierge's own daily report; a lane's is set by that lane's console. */
 const reportTime: Handler = async (c) => {
   const { turnId, owner } = await ownerTurn(c);
   const cc: Ctx = { ...c, caller: { ...c.caller, actor: "concierge" } };

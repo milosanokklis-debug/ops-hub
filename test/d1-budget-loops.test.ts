@@ -5,7 +5,7 @@ import { countingDb } from "../src/d1-budget";
 import { hashTurnToken } from "../src/auth";
 import worker from "../src/index";
 import { hubLoops } from "../src/tick";
-import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode } from "./budget-seed";
+import { DEVICES, seedBudgetDb, seedHourIntake, seedManagedMode, seedOldRuns } from "./budget-seed";
 import { conciergeToken, consoleCall, consoleTurn, resetConsoles } from "./console-helpers";
 import { makeDevice, personCall, personReq, deviceReq, type TestDevice } from "./helpers";
 
@@ -88,7 +88,7 @@ const b = budget as Budget;
 const loops = b.entries.filter((e) => e.name.startsWith("loop:"));
 const PRUNE = loops.find((e) => e.name === "loop:prune")!;
 const HOUR = 3_600_000;
-/** v3.120: the reports of all four consoles in one run of loop:report; that loop's own entry is a run with none due. */
+/** v3.121: the reports of all four consoles in one run of loop:report; that loop's own entry is a run with none due. */
 const DUE = b.entries.find((e) => e.name === "status reports (4 due)")!;
 const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:") && e !== DUE);
 let work: TestDevice;
@@ -185,7 +185,7 @@ async function efficiencyRequest(method: string, path: string): Promise<Request>
 }
 
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
-/** v3.120: every lane at its worst for a status report: 100 jobs finished today, and 5 stuck jobs on as many boards as the lane has, each with 60 entries of its manager on other jobs. */
+/** v3.121: every lane at its worst for a status report: 100 jobs finished today, and 5 stuck jobs on as many boards as the lane has, each with 60 entries of its manager on other jobs. */
 async function seedReports(): Promise<void> {
   const at = new Date(NOW - HOUR).toISOString();
   const n = (k: number) => JSON.stringify(Array.from({ length: k }, (_, i) => i));
@@ -275,6 +275,7 @@ async function requestFor(name: string): Promise<Request> {
     ]);
     return deviceReq(work, method, `/questions/${job}/answer`, { answer: "build it" });
   }
+  if (name.endsWith("/runs (late end)")) return deviceReq(work, method, "/runs", { run_key: "late-run", role: "builder", job_id: "job-100", started_at: new Date(NOW - 72 * HOUR).toISOString(), ended_at: new Date(NOW).toISOString(), cost_usd: 1 });
   if (path === "/d/v1/runs") return deviceReq(work, method, path.slice(5), { run_key: "budget-run", role: "builder", job_id: "job-100", started_at: new Date(NOW).toISOString() });
   if (path === "/d/v1/checks/claim") {
     await personCall("PUT", "/settings", { taskmaster_daily: 25 });
@@ -488,6 +489,7 @@ describe("D1 budget (budget/d1-budget.json)", () => {
   });
 
   it.each(loops.filter((e) => e !== PRUNE))("$name stays within its rows-read bound", async (e) => {
+    if (e.name === "loop:runs") await seedOldRuns(env.DB, NOW, b.seed);
     await check(e, async (cenv) => {
       const loop = hubLoops(cenv, NOW, () => {}).find(([n]) => `loop:${n}` === e.name)!;
       await loop[1]();
@@ -572,12 +574,12 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
   });
 
-  it("v3.120: a requested report and a change of its time have budget entries", () => {
+  it("v3.121: a requested report and a change of its time have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/console/report", "GET /d/v1/concierge/lanes/work/report", "POST /d/v1/console/report-time", "POST /d/v1/concierge/report-time"]));
   });
 
   // Near the end: its seed adds jobs, projects and entries to every lane.
-  it("v3.120: the reports of all four consoles stay within their bound, each lane at its worst, and so do the runs after them", async () => {
+  it("v3.121: the reports of all four consoles stay within their bound, each lane at its worst, and so do the runs after them", async () => {
     await seedReports();
     await resetConsoles();
     await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1")

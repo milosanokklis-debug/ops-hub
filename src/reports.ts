@@ -1,4 +1,4 @@
-/** Contract v3.120: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
+/** Contract v3.121: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
 import type { ConsoleKey, Lane } from "./auth";
 import { sha256Hex } from "./links";
 import { BOARD, BY_MANAGER, CLOSED, CLOSED_AT, OPEN, STATE_SINCE } from "./routes/boards";
@@ -19,7 +19,7 @@ const FINISHED_MAX = 50;
 /** A failed job that no section waits for is open work this long; nothing marks it as settled later. */
 const FAILED_DAYS = 7;
 /** A manager's entry on a stuck job is looked up in this many of its board's newest ones. */
-const ENTRIES = 50;
+const ENTRIES = 40;
 
 interface Item { id: string; board: string; title: string; since: string }
 interface NeedItem extends Item { kind: "question" | "helpmee" | "approval"; text: string }
@@ -42,20 +42,16 @@ const NOT_CANCELLED = "(j.state != 'failed' OR COALESCE(j.note, '') NOT LIKE 'ca
 /** What the report of `lane` says at `now`; finished jobs count from `since`. Every query names the lane. */
 export async function gatherFacts(db: D1Database, lane: Lane, since: number, now: number): Promise<LaneFacts> {
   type Row = { id: string; board_id: string; title: string; since: string };
-  const [boards, asks, open, flags, failed, done] = await db.batch([
+  const [boards, asks, open, failed, done] = await db.batch([
     db.prepare("SELECT id, title AS name, state FROM projects WHERE lane = ?1 UNION ALL SELECT id, name, NULL FROM standing_boards WHERE lane = ?1").bind(lane),
     // CROSS JOIN: read from the few open ones, not from every job of the lane.
     db.prepare(
       `SELECT 'question' AS kind, ${JOB}, substr(q.text, 1, 1000) AS text, q.asked_at AS since FROM questions q CROSS JOIN jobs j
          WHERE q.answer IS NULL AND q.audience = 'owner' AND j.id = q.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}
-       UNION ALL SELECT 'helpmee', ${JOB}, substr(f.reason, 1, 1000), f.set_at FROM job_flags f CROSS JOIN jobs j
-         WHERE f.cleared_at IS NULL AND f.kind = 'helpmee' AND j.id = f.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}`,
+       UNION ALL SELECT f.kind, ${JOB}, substr(f.reason, 1, 1000), f.set_at FROM job_flags f CROSS JOIN jobs j
+         WHERE f.cleared_at IS NULL AND f.kind IN ('helpmee', 'stalled', 'devops') AND j.id = f.job_id AND j.lane = ?1 AND ${NOT_CANCELLED}`,
     ).bind(lane),
     db.prepare(`SELECT id, ${BOARD} AS board_id, title, state, ${STATE_SINCE} AS since FROM jobs WHERE lane = ? AND ${OPEN}`).bind(lane),
-    db.prepare(
-      `SELECT f.job_id, f.kind, substr(f.reason, 1, 1000) AS reason, f.set_at FROM (SELECT id FROM jobs WHERE lane = ? AND ${OPEN}) j CROSS JOIN job_flags f
-       WHERE f.job_id = j.id AND f.cleared_at IS NULL AND f.kind IN ('stalled', 'devops') ORDER BY f.set_at`,
-    ).bind(lane),
     // A failed section job is open work while its section still names it; any other one for FAILED_DAYS.
     db.prepare(
       `SELECT ${JOB}, j.state, substr(j.note, 1, 1000) AS text, COALESCE(j.closed_at, j.updated_at) AS since FROM projects p JOIN project_sections s ON s.project_id = p.id JOIN jobs j ON j.id = s.job_id
@@ -76,19 +72,20 @@ export async function gatherFacts(db: D1Database, lane: Lane, since: number, now
   const item = (r: Row): Item => ({ id: r.id, board: board.get(r.board_id)?.name ?? "Other", title: r.title, since: r.since });
 
   const openJobs = open.results as (Row & { state: string })[];
+  const asked = asks.results as (Row & { kind: "question" | "helpmee" | "stalled" | "devops"; text: string })[];
   const waits = [
-    ...(asks.results as (Row & { kind: NeedItem["kind"]; text: string })[]).map((r): NeedItem => ({ ...item(r), kind: r.kind, text: r.text })),
+    ...asked.flatMap((r): NeedItem[] => (r.kind === "question" || r.kind === "helpmee" ? [{ ...item(r), kind: r.kind, text: r.text }] : [])),
     ...openJobs.filter((j) => j.state === "awaiting_approval").map((j): NeedItem => ({ ...item(j), kind: "approval", text: "" })),
   ].sort(byAge);
   const needs = [...new Map([...waits.filter((n) => n.kind !== "question"), ...waits.filter((n) => n.kind === "question").reverse()].map((n) => [n.id, n])).values()].sort(byAge);
   const waiting = new Set(needs.map((n) => n.id));
 
-  const flagOf = new Map((flags.results as { job_id: string; kind: "stalled" | "devops"; reason: string; set_at: string }[]).map((f) => [f.job_id, f]));
+  const flagOf = new Map(asked.flatMap((r) => (r.kind === "stalled" || r.kind === "devops" ? [[r.id, { kind: r.kind, text: r.text, since: r.since }] as const] : [])).sort(([, a], [, b]) => a.since.localeCompare(b.since)));
   const left = openJobs.filter((j) => !waiting.has(j.id));
   const troubled: (Row & { kind: StuckItem["kind"]; text: string })[] = [
     ...left.flatMap((j) => {
       const f = flagOf.get(j.id);
-      return f && board.get(j.board_id)?.state !== "paused" ? [{ ...j, kind: f.kind, text: f.reason, since: f.set_at }] : [];
+      return f && board.get(j.board_id)?.state !== "paused" ? [{ ...j, ...f }] : [];
     }),
     ...(failed.results as (Row & { state: "failed" | "dead"; text: string | null })[]).filter((j) => !waiting.has(j.id)).map((j) => ({ ...j, kind: j.state, text: j.text ?? "" })),
   ].sort((a, b) => byAge(b, a));

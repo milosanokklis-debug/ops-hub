@@ -36,7 +36,7 @@ export interface Settings {
   d1_guard_pct: number;
   /** v3.97: Taskmaster runs per lane and UTC day; 0 turns it off. */
   taskmaster_daily: number;
-  /** v3.120: when each console writes its daily status report; null turns it off. */
+  /** v3.121: when each console writes its daily status report; null turns it off. */
   report_times: Record<ConsoleKey, string | null>;
 }
 

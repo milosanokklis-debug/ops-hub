@@ -267,19 +267,19 @@ before.
 `ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
 (question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.
 
-## The status reports (hub job 8cbd278a, v3.120)
+## The status reports (hub job 8cbd278a, v3.121)
 
 Seed numbers, measured as above, with each lane at its worst: over 50 jobs finished since the last report, and 5 stuck jobs on
 5 boards whose manager wrote 60 entries on other jobs.
 
 | Key | Runs/day | Rows/run | Rows/day |
 |---|---:|---:|---:|
-| `loop:report` | 288 | 1, or 9 while a time is due (bound 4 on average) | bound 1,152 |
-| `status reports (4 due)` | 1 | 3,107 (bound 3,200) | bound 3,200 |
-| `GET /d/v1/console/report` | 6 | 600 (bound 620) | bound 3,720 |
-| `GET /d/v1/concierge/lanes/work/report` | 6 | 600 (bound 620) | bound 3,720 |
+| `loop:report` | 288 | 1, or 9 while a time is due (bound 3 on average) | bound 864 |
+| `status reports (4 due)` | 1 | 2,223 (bound 2,300) | bound 2,300 |
+| `GET /d/v1/console/report` | 6 | 398 (bound 410) | bound 2,460 |
+| `GET /d/v1/concierge/lanes/work/report` | 6 | 398 (bound 410) | bound 2,460 |
 | `POST /d/v1/console/report-time` and the Concierge's | 1 each | 16 and 28 (bound 30) | bound 60 |
 
 A lane is read through `jobs_open`, `jobs_closed`, `jobs_board_closed`, `questions_owner_open` and `project_changes_manager`,
-so closed work older than a week costs nothing. The projection goes from 3,575,552 to 3,587,404 rows a day; the cap stays
+so closed work older than a week costs nothing. The projection goes from 3,591,580 to 3,599,724 rows a day; the cap stays
 3,600,000.

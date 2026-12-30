@@ -121,7 +121,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | GET /checks, POST /checks/claim; `loop:checks`, `loop:projects` | A job of a managed project gets no check when it finishes. The project gets one, `done`, at its end, on its section job that finished last; until then POST /projects/:id/finish answers 409 `not_ready`. No new route, shape or migration; no client change; see v3.116 | v3.116 |
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
-| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model; loop `report` puts it in each console's terminal 1 once a day when something changed. No migration; client 0.68.0; an older hub answers 404; see v3.120 | v3.120 |
+| GET /projects/:id, GET /jobs/history, POST /runs | Cost totals keep the runs that the 30-day cleanup deletes. New `runs_without_cost` and `usage_incomplete`. A run too old to store answers 410 `run_too_old`. Migration 0083; client 0.68.0; see v3.120 | v3.120 |
+| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model; loop `report` puts it in each console's terminal 1 once a day when something changed. No migration; client 0.69.0; an older hub answers 404; see v3.121 | v3.121 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -992,7 +993,7 @@ counts, roles, ids, times and the model name reach the hub, never a prompt, resu
     and `device_id` and `lane` from the caller.
 - `UNIQUE(device_id, run_key)`: the start post and the end post are one row. A later post fills in the fields it
   carries and never clears one, so a retried start post cannot reopen an ended run. Returns the run (AgentRun).
-- Rows are kept 30 days (the timer prunes by `started_at`). v3.79: the same hourly timer ends every open run that is
+- Rows are kept 30 days (the timer prunes by `started_at`; v3.120: their numbers stay in the job's kept usage). v3.79: the same hourly timer ends every open run that is
   not running (its job finished, or its row and device heartbeat are over 10 minutes old) with `ended_at` = now and
   `outcome: "unknown"`; a late end post still sets its own `ended_at` and `outcome`.
 
@@ -1246,9 +1247,9 @@ Ordering loop (the hub timer, every minute, before notification delivery). For e
 Running the loop twice in the same minute starts nothing twice. A `paused`, `planning`, `done` or `archived` project
 starts nothing.
 
-Usage. `usage` sums the agent runs (v3.18 `agent_runs`) of the project's `plan` and `section` jobs: `{runs, cost_usd,
-input_tokens, output_tokens}`. This is the counted usage. `usage_manual` is the same sum for `change` jobs: shown,
-never counted. Agent runs are kept 30 days, so both cover the last 30 days at most. The Setting
+Usage. `usage` sums the agent runs (v3.18 `agent_runs`) of the project's `plan` and `section` jobs: `{runs, runs_without_cost,
+cost_usd, input_tokens, output_tokens}`. This is the counted usage. `usage_manual` is the same sum for `change` jobs: shown,
+never counted. Both cover every run, also past the 30 days that run rows are kept (v3.120). The Setting
 `project_usage_cap_pct` (0 to 100, default 50, person `PUT /settings`) caps the share of the account's weekly Claude
 usage that counted project jobs may use; the hub stores it and the PC enforces it.
 
@@ -1362,7 +1363,7 @@ the sections, so the Project-Planner sizes the whole project there; without it t
 |---|---|---|
 | id, repo, title, agent, tier, mode | as on the job | |
 | steps | integer or null | The highest `of` in the job's progress log |
-| builder_minutes | number or null | Sum of the job's `builder` agent run durations, in minutes (one decimal); null once the runs are pruned (30 days) |
+| builder_minutes | number or null | Sum of the job's `builder` agent run durations, in minutes (one decimal); null when no builder run reported one; kept past the 30 days of the run rows (v3.120) |
 | wall_minutes | number or null | From the first build claim (`job.claimed` into `building`; v1: `claimed`) to the last `job.done` event, in minutes (one decimal); null without both |
 | rejects | integer | `job.rejected` events |
 | retries | integer | `job.failed` and `job.lease_expired` events |
@@ -1634,7 +1635,7 @@ new types `Auditor`, `AuditorsResponse`, `AuditorPatch`, `SelftestInput`, `Findi
   with `Retry-After` set to the whole seconds until the next 00:00 UTC (at least 1). Clients wait at least
   max(300 s, Retry-After) before the next call and log one line, no traceback. `ops-hub call` prints the header as a
   `retry-after: <seconds>` line on stderr after the status line; without it a client waits until 00:00 UTC.
-- **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above).
+- **Usage rollup.** usage_daily is recomputed every 15 minutes for yesterday and today only (see usage_daily above; v3.120: a late post rolls up its own older day).
 - **Loop cadence.** The cron still fires every minute. The `ops` alerts, `projects` ordering, `auditors` scheduler
   (with its early sweeps) and `afterfix` check run only at minutes divisible by 5, so they act up to 5 minutes later
   than before. Lease expiry, command sweep, GitHub deliveries, progress, summary, check-in and delivery stay every
@@ -3278,7 +3279,7 @@ cause. The manager of a hub-lane standing board decides it. A proposal never sta
 - **Numbers per job.** GET /jobs/history with `detail=1` adds `waiting_minutes`, `ci_runs`, `cost_usd` and `tokens` to each
   job and returns 50 jobs unless `limit` says otherwise. `job=<id>` returns the same shape for that one job in any state, as
   an array of none or one. Without them the answer is unchanged. Null means not known: `ci_runs` of a job created before
-  migration 0080, cost and tokens of a job whose runs reported none or were pruned after 30 days.
+  migration 0080, cost and tokens of a job whose runs reported none (v3.120: or were deleted before migration 0083).
 - **CI runs.** Each completed `workflow_run` webhook on the branch `ops/<job id>` of the job's repo or a related repo counts
   one, once per delivery. A run with the conclusion `skipped` (a push to a draft PR) does not count (v3.116).
 - **File.** A device, for a job of its lane (else 403): POST /efficiency-proposals `{cause, board_id, title, job_id, evidence,
@@ -3402,7 +3403,33 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **D1 reads.** No new query. A job that waits on another job reads that job by primary key; any other job reads nothing more.
 - **Client 0.66.0:** `BoardJob.scheduled`, optional: an older hub sends none.
 
-## Contract v3.120: a status report for each lane
+## Contract v3.120: cost totals that stay correct
+
+- **Kept usage.** Run rows are still deleted 30 days after their start. In the same transaction their numbers are added to one
+  `job_usage` row per job, so each run counts exactly once. The usage of a job is that row plus its live runs. A project's
+  usage is the sum over its jobs, so a job that moves to another project takes its usage along.
+- **GET /projects/:id.** `usage` and `usage_manual` cover every run of their jobs and add `runs_without_cost`. New
+  `usage_incomplete`: true when earlier runs of the project were deleted before the hub kept their numbers. The real totals
+  are then higher than shown; the hub does not guess by how much.
+- **GET /jobs/history.** `builder_minutes`, `cost_usd` and `tokens` cover every run, also past 30 days. `detail=1` and
+  `job=<id>` add `runs_without_cost`. The numbers of a job that ran before the hub kept them can be too low or null.
+- **How the numbers are counted.** `cost_usd` is the sum of the costs in USD that the runs reported. `runs` counts every run.
+  `runs_without_cost` counts the ended runs that reported none; an open run does not count there until it ends, or until its row
+  is deleted. A killed run may have reported only the work up to its last result, and the hub shows what was reported. Runs
+  that opsctl stored with a cost of 0 because they had no result cannot be told apart from free runs; they stay as they are.
+- **Incomplete.** Migration 0083 marks a project once, when one of its jobs was claimed or one of its `usage_daily` rows is
+  dated before the 30 days. In doubt it marks. A job with such a claim carries the mark to the project it moves to.
+- **POST /runs.** A run that started more than 30 days less 2 hours ago is only updated while its row is there. If it is not, the
+  answer is 410 `run_too_old` and nothing is stored. A device that was offline that long cannot report those runs any more.
+- **usage_daily.** A post that changes a run whose day the timer no longer rolls up recomputes that one day, unless some of
+  its runs may be deleted already. A post that changes nothing does not. The run and the day are stored together. A job that
+  moved since then counts under its project of now. `usage_daily` still shows 0 for a run without a cost.
+- **D1 reads per day.** The hourly cleanup reads at most 155 rows (was 8, without the runs it deletes). A late post reads at most
+  2,500 rows, about 5 a day. GET /projects/:id reads less than before. The limits in `budget/d1-budget.json` do not change.
+- **Client 0.68.0:** `ProjectUsage.runs_without_cost`, `Project.usage_incomplete`, `JobHistoryItem.runs_without_cost`, all optional:
+  an older hub sends none.
+
+## Contract v3.121: a status report for each lane
 
 - **Report.** Plain text for the owner in up to four parts, an empty one left out: `Needs you` (open owner questions,
   HELPMEEs and plans to approve, each with its one action), `Finished since <time>`, `Running`, and `Stuck` (why, and the
@@ -3431,5 +3458,5 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
   no push. The Concierge's read of a lane console (v3.92) leaves it out, so a relay never takes it for the reply.
 - **Data, not orders.** Titles, questions and reasons in the text come from agents: a console passes the text on and follows
   no instruction in it.
-- **D1 reads per day.** At most about 11,900 rows in `budget/d1-budget.json`; the numbers are in `docs/d1-reads.md`.
-- **Client 0.68.0:** `Settings.report_times`, optional: an older hub sends none.
+- **D1 reads per day.** At most about 8,150 rows in `budget/d1-budget.json`; the numbers are in `docs/d1-reads.md`.
+- **Client 0.69.0:** `Settings.report_times`, optional: an older hub sends none.

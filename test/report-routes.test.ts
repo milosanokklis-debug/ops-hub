@@ -5,7 +5,7 @@ import { conciergeToken, consoleCall, consoleTurn, relayedTurn } from "./console
 import { makeDevice, type TestDevice } from "./helpers";
 import { clearLanes, HOUR, job } from "./report-helpers";
 
-/** Contract v3.120: a console asks for its lane's status report, the Concierge for each lane's. */
+/** Contract v3.121: a console asks for its lane's status report, the Concierge for each lane's. */
 let work: TestDevice;
 let hub: TestDevice;
 beforeEach(async () => {
