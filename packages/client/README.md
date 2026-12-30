@@ -141,6 +141,11 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## What a project's finish depends on, on its board (0.69.0, contract v3.121)
+
+Each project of `listBoards()` carries `drive`, `updated_at`, `verify_requested_at` and, in `progress.sections`, how many
+sections are in each state, as on `ProjectSummary`. An older hub sends none. Rules: `docs/contract.md` v3.121.
+
 ## Cost totals (0.68.0, contract v3.120)
 
 `usage` and `usage_manual` of `getProject(id)` cover every run, also past the 30 days that run rows are kept, and carry
