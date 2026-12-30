@@ -5,6 +5,7 @@
     "heartbeats": 20000,
     "jobs": 5000,
     "agent_runs": 20000,
+    "job_usage": 5000,
     "events": 10000,
     "job_progress": 10000,
     "progress": 10000,
@@ -83,8 +84,8 @@
     {
       "name": "loop:runs",
       "runs_per_day": 24,
-      "max_rows_read": 8,
-      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table).",
+      "max_rows_read": 155,
+      "note": "hourly: the 30-day delete plus closing open runs that stopped running (job finished or device quiet), through agent_runs_lane_ended, one jobs PK and one devices PK lookup (last_seen_at, a669afb0) per open run (measured 5 + 50%). allow_scan: the jobs lookup is an index search, once per open run (the open runs only, not the table). v3.120: bound 8 -> 155: the 28 runs an hour that reach 30 days are now seeded, and each is added to its job's kept usage before the delete: one read for each step and one job_usage PK lookup (measured 118).",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -479,24 +480,24 @@
     {
       "name": "GET /v1/lanes/work/queue",
       "runs_per_day": 100,
-      "max_rows_read": 200,
-      "note": "1c5cda64: the Kanban page's queue, read only while the owner has it open, about 100 times a day over all lanes. The list and the count both walk the lane's waiting jobs through jobs_waiting, about 3 rows a waiting job (measured 71 on a backlog of 20 approved jobs)."
+      "max_rows_read": 57,
+      "note": "1c5cda64: the Kanban page's queue, read only while the owner has it open, about 100 times a day over all lanes. The list walks the lane's waiting jobs through jobs_waiting; they are counted apart only when the list is full at 100 (measured 44 on a backlog of 20 approved jobs, + 30%)."
     },
     {
       "name": "GET /d/v1/projects/seed-p1",
       "runs_per_day": 8,
       "max_rows_read": 440,
-      "note": "v3.116: the listener reads a managed project in full when it claims a check of one of its jobs: one check at each project's end, its rechecks, and an hourly retry while the end is not live yet, about 8 a day. Measured 374: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own full reads, which are older than this entry (ops-hub issue 297). allow_scan: each section's job state by primary key.",
+      "note": "v3.116: the listener reads a managed project in full when it claims a check of one of its jobs: one check at each project's end, its rechecks, and an hourly retry while the end is not live yet, about 8 a day. Measured 374: the project with its sections, jobs, changes and usage. Not counted here: the project poll's own full reads, which are older than this entry (ops-hub issue 297). allow_scan: each section's job state by primary key. v3.120: the usage is now a column of the jobs read, one agent_runs_job and one job_usage PK seek per job: allow_scan correlated:agent_runs, correlated:job_usage (measured 297).",
       "allow_scan": [
-        "correlated:jobs"
+        "correlated:jobs", "correlated:agent_runs", "correlated:job_usage"
       ]
     },
     {
       "name": "POST /d/v1/projects/seed-auto/finish",
       "runs_per_day": 2,
       "max_rows_read": 90,
-      "allow_scan": ["correlated:jobs"],
-      "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day."
+      "allow_scan": ["correlated:jobs", "correlated:agent_runs", "correlated:job_usage"],
+      "note": "v3.77: the project-manager's finish after a green verify. It succeeds once per AUTO project (the project is done after it), and opsctl refuses it on a red verify, so a few a day across the lane at most (counted as 2); each manager verify run is capped by the listener at 12 manager runs a day per AUTO project. Reads: the device auth, the project row by key (head), the FINISHABLE guard in the UPDATE (project_sections through its (project_id, key) index, a jobs primary-key lookup per section, jobs through jobs_project), the change insert, then full(): the project, its sections, its jobs through jobs_project and its last 500 changes. Measured 70 rows on a 3-section project with 4 jobs; it grows with a project's sections, jobs and changes. allow_scan correlated:jobs: the guard's subqueries run for the one project row matched by id, each an indexed search (jobs by id, jobs_project), not a scan. Last entry: the seeded project is created just before this request, so no earlier entry reads it. About 180 rows a day. v3.120: the usage is now a column of the jobs read, one agent_runs_job and one job_usage PK seek per job: allow_scan correlated:agent_runs, correlated:job_usage (measured 73)."
     },
     {
       "name": "GET /d/v1/console/pending (hub lane, with the concierge)",
@@ -651,14 +652,20 @@
       "name": "GET /d/v1/jobs/history",
       "runs_per_day": 80,
       "max_rows_read": 930,
-      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads.",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "note": "d0227580: the Qualifier and planning sizing a job, about 80 calls a day. The done jobs newest first up to limit 50 (measured 671 to 715). allow_scan: per done job, index seeks on job_progress (job_id), agent_runs_job and events_subject_type. 59ee94b5: bound 1050 -> 930 (measured 715, 1.3 times) to make room for the board reads. v3.120: the kept usage of each job is one job_usage PK lookup more, the runs are read once (measured 734).",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "POST /d/v1/runs",
       "runs_per_day": 750,
       "max_rows_read": 23,
       "note": "d0227580: a run start or end post, about 750 a day: auth, the job by primary key, the upsert and the read-back through UNIQUE(device_id, run_key) (measured 17). v3.116: bound 26 -> 23 (1.3 times) to make room for the check at a managed project's end."
+    },
+    {
+      "name": "POST /d/v1/runs (late end)",
+      "runs_per_day": 5,
+      "max_rows_read": 2500,
+      "note": "v3.120: a run that ends or changes after its day's last rollup, about 5 a day (an assumption: sessions that run past the next midnight). The post above plus one rollup of that one day through agent_runs_started, one jobs PK lookup per run of it (measured 2032). A repeated post reads no day."
     },
     {
       "name": "GET /v1/boards/seed-p1",
@@ -839,14 +846,14 @@
       "runs_per_day": 3,
       "max_rows_read": 1300,
       "note": "v3.114: the baseline of similar jobs, read by each lane's listener once per UTC day and kept in its state. The history read above plus each job's cost and tokens from its runs through agent_runs_job (measured 974 for 50 jobs).",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "GET /d/v1/jobs/history?job=job-100",
       "runs_per_day": 40,
       "max_rows_read": 30,
       "note": "v3.114: one job's numbers, read when it ends or when its own slot already ran far past the baseline (measured 20).",
-      "allow_scan": ["correlated:agent_runs", "correlated:events", "correlated:job_progress"]
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
       "name": "POST /d/v1/efficiency-proposals",

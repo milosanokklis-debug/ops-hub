@@ -90,14 +90,12 @@ export async function laneQueue(c: Ctx): Promise<Response> {
   const lane = c.params[0] as Lane;
   if (c.caller.lane && c.caller.lane !== lane) throw wrongLane();
   const waiting = `FROM jobs WHERE lane = ? AND ${QUEUED}`;
-  const [rows, count] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `SELECT id, title, ${REPO_COL}, ${BOARD_COL}, state, CASE WHEN state = 'approved' AND auditor IS NOT NULL THEN 'audit' ELSE state END AS stage,
-         priority, ${QUEUE_COLS} ${waiting} ORDER BY ${QUEUE_ORDER} LIMIT ${QUEUE_LIMIT}`,
-    ).bind(lane),
-    c.env.DB.prepare(`SELECT COUNT(*) AS total ${waiting}`).bind(lane),
-  ]) as [D1Result<{ stage: string }>, D1Result<{ total: number }>];
+  const { results: rows } = await c.env.DB.prepare(
+    `SELECT id, title, ${REPO_COL}, ${BOARD_COL}, state, CASE WHEN state = 'approved' AND auditor IS NOT NULL THEN 'audit' ELSE state END AS stage,
+       priority, ${QUEUE_COLS} ${waiting} ORDER BY ${QUEUE_ORDER} LIMIT ${QUEUE_LIMIT}`,
+  ).bind(lane).all<{ stage: string }>();
+  const total = rows.length < QUEUE_LIMIT ? rows.length : await c.env.DB.prepare(`SELECT COUNT(*) AS total ${waiting}`).bind(lane).first<number>("total");
   const last: Record<string, number> = {};
-  const jobs = rows.results.map((j) => ({ ...j, position: (last[j.stage] = (last[j.stage] ?? 0) + 1) }));
-  return json({ lane, total: count.results[0].total, jobs });
+  const jobs = rows.map((j) => ({ ...j, position: (last[j.stage] = (last[j.stage] ?? 0) + 1) }));
+  return json({ lane, total, jobs });
 }

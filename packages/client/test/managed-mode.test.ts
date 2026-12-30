@@ -20,5 +20,5 @@ it("v3.118: a person reads whether managed mode is ready, and the owner sets the
     ["PUT", "/v1/managed-mode", { default_mode: "managed", confirm_not_ready: true }],
     ["PUT", "/v1/managed-mode", { default_mode: "classic" }],
   ]);
-  expect(pkg.version).toBe("0.68.0");
+  expect(pkg.version).toBe("0.69.0");
 });

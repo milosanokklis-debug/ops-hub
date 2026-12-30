@@ -141,6 +141,12 @@ reads `{sealed, command, device, name}` as JSON on stdin and prints the value as
 `branchRepairs(jobId)`, `approveBranchRepair(id, { tip, target })` and `declineBranchRepair(id)` are the owner's side of a
 branch repair. An older hub answers 404. Rules: `docs/contract.md` v3.110.
 
+## Cost totals (0.68.0, contract v3.120)
+
+`usage` and `usage_manual` of `getProject(id)` cover every run, also past the 30 days that run rows are kept, and carry
+`runs_without_cost`: the ended runs that reported no cost. `usage_incomplete` is true when earlier runs were deleted before the
+hub kept their numbers, so the real totals are higher. An older hub sends neither. Rules: `docs/contract.md` v3.120.
+
 ## Schedules on a board (0.66.0, contract v3.119)
 
 Each job of `getBoard(id)` carries `scheduled`, as on `Job`: a held draft has it with `released_at` null, a job without a
@@ -202,7 +208,7 @@ is the sign-in page; send the code that page shows with `sendClaudeLoginCode(id,
 met; `Job.not_met` keeps them. For a person, or a console turn of the owner. An older hub answers 404. Rules:
 `docs/contract.md` v3.106.
 
-## Lane queue (0.68.0, contract v3.120)
+## Lane queue (0.69.0, contract v3.121)
 
 `getLaneQueue(lane)` returns the lane's waiting jobs in claim order: `{ lane, total, jobs }`, at most 100 jobs, each with its
 `stage`, `position` in that stage, `priority` as set, `queue_priority`, `queue_restarted` and `waiting_since`. `Job`,

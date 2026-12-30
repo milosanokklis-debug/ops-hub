@@ -10,7 +10,7 @@ import { usagePaused } from "../settings";
 import { infraEstimateBody, keepApproval } from "./infra";
 import { AFTER_MERGE_CLEAR, AFTER_MERGE_OPEN, AFTER_MERGE_PROVEN, afterMergeKeys, AGENTS, AGENT_SQL, badState, MODES, closeQuestions, deviceId, JOB_DATA, jobHead, jobPrs, LEASE_MS, leaseLost, leaseOp, MAX_ATTEMPTS, mergedPrs, meta, noUnreadChat, oneJob, PLAN_UNREAD, prUrlsParam, recordPrs, RUNNING, STAGES } from "./shared";
 
-/** The predicate of the jobs_waiting index (migration 0083), spelled out: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes */
+/** The predicate of the jobs_waiting index (migration 0084), spelled out: https://www.sqlite.org/partialindex.html#queries_using_partial_indexes */
 const WAITING = "j.state IN ('ready', 'qualifying', 'approved')";
 
 export async function claim(c: Ctx): Promise<Response> {
