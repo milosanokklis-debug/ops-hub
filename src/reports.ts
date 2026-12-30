@@ -1,4 +1,4 @@
-/** Contract v3.121: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
+/** Contract v3.122: a lane's status report. Code gathers the facts and writes the text, so a report costs no model. */
 import type { ConsoleKey, Lane } from "./auth";
 import { sha256Hex } from "./links";
 import { BOARD, BY_MANAGER, CLOSED, CLOSED_AT, OPEN, STATE_SINCE } from "./routes/boards";

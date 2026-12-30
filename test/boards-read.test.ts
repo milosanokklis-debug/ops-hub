@@ -164,8 +164,8 @@ describe("GET /boards (v3.104)", () => {
     await section(p.id, "c", null, at(2));
     await section(p.id, "d", null);
     expect(await one(p.id)).toEqual({
-      id: p.id, lane: "work", kind: "project", name: "Overview", mode: "managed", goal: "G", state: "planning",
-      progress: { open: 3, running: 1, done: 1, total: 5, sections: { done: 1, total: 4 } },
+      id: p.id, lane: "work", kind: "project", name: "Overview", mode: "managed", goal: "G", state: "planning", drive: "plan", updated_at: expect.any(String), verify_requested_at: null,
+      progress: { open: 3, running: 1, done: 1, total: 5, sections: { total: 4, done: 1, active: 1, failed: 0, blocked: 0, ready: 1, skipped: 1 } },
       needs_owner: { questions: 0, helpmee: 0, approvals: 0, items: [] },
       pm: null,
     });
@@ -174,6 +174,35 @@ describe("GET /boards (v3.104)", () => {
     expect(await one(classic.id)).toMatchObject({ mode: "classic", progress: { open: 0, running: 0, done: 0, total: 0, sections: { done: 0, total: 0 } } });
     await db.prepare("UPDATE projects SET state = 'archived' WHERE id = ?").bind(classic.id).run();
     expect(await one(classic.id)).toBeUndefined();
+  });
+
+  it("e9d46528 a project board says the same about its drive, times and section states as GET /projects; a standing board says null", async () => {
+    const p = await emptied({ title: "Facts" });
+    await job("f-done", { project: p.id, role: "section", state: "done", closed: at(1) });
+    await job("f-failed", { project: p.id, role: "section", state: "failed", closed: at(1) });
+    await job("f-cancelled", { project: p.id, role: "section", state: "failed", note: "cancelled: no", closed: at(1) });
+    await job("f-dead", { project: p.id, role: "section", state: "dead" });
+    await job("f-run", { project: p.id, role: "section" });
+    await section(p.id, "done", "f-done");
+    await section(p.id, "failed", "f-failed");
+    await section(p.id, "cancelled", "f-cancelled");
+    await section(p.id, "dead", "f-dead");
+    await section(p.id, "run", "f-run");
+    await section(p.id, "skipped", null, at(2));
+    await section(p.id, "ready", null);
+    await section(p.id, "blocked", null);
+    const needs = (key: string, on: string[]) => db.prepare("UPDATE project_sections SET depends_on = ? WHERE id = ?").bind(JSON.stringify(on), `${p.id}-${key}`).run();
+    await needs("ready", ["done", "skipped"]);
+    await needs("blocked", ["done", "run"]);
+    await db.prepare("UPDATE projects SET drive = 'auto', state = 'active', updated_at = ?2, verify_requested_at = ?3 WHERE id = ?1").bind(p.id, at(4), at(5)).run();
+
+    const board = await one(p.id);
+    expect(board).toMatchObject({ drive: "auto", updated_at: at(4), verify_requested_at: at(5) });
+    expect(board.progress.sections).toEqual({ total: 8, done: 1, active: 1, failed: 3, blocked: 1, ready: 1, skipped: 1 });
+    const project = (await list(personCall("GET", "/projects"))).find((x) => x.id === p.id)!;
+    expect(board.progress.sections).toEqual(project.sections);
+    expect({ drive: project.drive, updated_at: project.updated_at, verify_requested_at: project.verify_requested_at }).toEqual({ drive: "auto", updated_at: at(4), verify_requested_at: at(5) });
+    expect(await one("general-work")).toMatchObject({ drive: null, updated_at: null, verify_requested_at: null });
   });
 
   it("a standing board's done counts only the last 7 days", async () => {

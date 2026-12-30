@@ -302,7 +302,7 @@ export interface Settings {
   d1_guard_pct?: number;
   /** v3.97: Taskmaster runs per lane and UTC day (0..200, default 24); 0 turns it off. */
   taskmaster_daily?: number;
-  /** v3.121: when each console writes its daily status report, HH:MM in `timezone` (default 08:00); null is off. A change names all four. */
+  /** v3.122: when each console writes its daily status report, HH:MM in `timezone` (default 08:00); null is off. A change names all four. */
   report_times?: Record<Lane | "concierge", string | null>;
 }
 
@@ -632,7 +632,9 @@ export interface BoardChat { board: BoardInfo; messages: BoardChatEntry[]; memor
 /** v3.104 */
 export interface BoardOverview extends BoardInfo {
   /** A project counts every job but its plan jobs, and its sections; a standing board's done is the last 7 days. */
-  progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } };
+  progress: { open: number; running: number; done: number; total: number; sections?: { done: number; total: number } & /** v3.121; absent from an older hub */ Partial<Record<SectionState, number>> };
+  /** v3.121: as on ProjectSummary; null on a standing board. Absent from an older hub. */
+  drive?: Drive | null; updated_at?: string | null; verify_requested_at?: string | null;
   /** items: the oldest 10 */
   needs_owner: { questions: number; helpmee: number; approvals: number; items: { job_id: string; title: string; kind: "question" | "helpmee" | "approval" }[] };
   /** The latest change of the project, or (v3.109) log entry of the standing board, that starts with "manager:". */

@@ -122,7 +122,8 @@ field or state was removed or renamed. A caller that never sends the new fields 
 | New GET and PUT /managed-mode (person); POST /projects without `mode` | Whether AI-managed mode is ready to become the main one, and the default mode of new projects, which only the owner changes. A project created without `mode` takes that default, `classic` until the owner changes it. No migration; client 0.67.0; an older hub answers 404; see v3.118 | v3.118 |
 | GET /boards/:id | Each job adds `scheduled`, as on GET /jobs/:id. No new route, query or migration; client 0.66.0 | v3.119 |
 | GET /projects/:id, GET /jobs/history, POST /runs | Cost totals keep the runs that the 30-day cleanup deletes. New `runs_without_cost` and `usage_incomplete`. A run too old to store answers 410 `run_too_old`. Migration 0083; client 0.68.0; see v3.120 | v3.120 |
-| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model; loop `report` puts it in each console's terminal 1 once a day when something changed. No migration; client 0.69.0; an older hub answers 404; see v3.121 | v3.121 |
+| GET /boards | Each project board adds `drive`, `updated_at`, `verify_requested_at` and the count of its sections in each state, as on GET /projects. No new route, query or migration; client 0.69.0 | v3.121 |
+| New GET /console/report, GET /concierge/lanes/:lane/report, POST /console/report-time, /concierge/report-time (device, console turn); setting `report_times` | A lane's status report as plain text, written by the hub without a model; loop `report` puts it in each console's terminal 1 once a day when something changed. No migration; client 0.70.0; an older hub answers 404; see v3.122 | v3.122 |
 
 Client: `@ops-hub/client` 0.7.0 has a typed call for every v3 route (the v3.15 `listJobSummaries` and `listJobsPage` and the v3.16 console calls are in 0.8.0, the v3.18 calls in 0.9.0, the v3.22 archive calls in 0.10.0, the v3.24 `cancelled` state in 0.11.0), including the v3.12 device commands and the
 v3.13 lane fields (`gh release download client-v0.7.0 -R milosanokklis-debug/ops-hub -p 'ops-hub-client-*.tgz'`, then
@@ -3429,7 +3430,20 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Client 0.68.0:** `ProjectUsage.runs_without_cost`, `Project.usage_incomplete`, `JobHistoryItem.runs_without_cost`, all optional:
   an older hub sends none.
 
-## Contract v3.121: a status report for each lane
+## Contract v3.121: the board list carries what a project's finish depends on
+
+- **Read.** Each project of GET /boards (and GET /d/v1/boards) adds `drive`, `updated_at` and `verify_requested_at`, with
+  the meaning they have on GET /projects; they are null on a standing board. `progress.sections` adds the number of
+  sections that are `active`, `failed`, `blocked`, `ready` and `skipped`, next to `done` and `total`, with the same
+  numbers as `sections` on GET /projects.
+- **Why.** The website's Overview polls this list and shows when each project should finish, without a read of GET /projects.
+- **Unchanged.** Which boards are listed, `done` and `total`, and GET /boards/:id.
+- **D1 reads.** No new query: the sections query returns its rows instead of two sums (measured 497 before and after, bound 520). The
+  website's GET /jobs/history?limit=50, 8 a day, has its own budget entry (measured 662 to 731, bound 930).
+- **Client 0.69.0:** `BoardOverview.drive`, `updated_at`, `verify_requested_at` and the states in `progress.sections`, all
+  optional: an older hub sends none.
+
+## Contract v3.122: a status report for each lane
 
 - **Report.** Plain text for the owner in up to four parts, an empty one left out: `Needs you` (open owner questions,
   HELPMEEs and plans to approve, each with its one action), `Finished since <time>`, `Running`, and `Stuck` (why, and the
@@ -3459,4 +3473,5 @@ record: why, the PRs, who started it and any undo. It never calls GitHub; the PC
 - **Data, not orders.** Titles, questions and reasons in the text come from agents: a console passes the text on and follows
   no instruction in it.
 - **D1 reads per day.** At most about 8,150 rows in `budget/d1-budget.json`; the numbers are in `docs/d1-reads.md`.
-- **Client 0.69.0:** `Settings.report_times`, optional: an older hub sends none.
+  GET /boards answers the same and reads about 27 rows less.
+- **Client 0.70.0:** `Settings.report_times`, optional: an older hub sends none.

@@ -4,7 +4,7 @@ import { conciergeToken, consoleCall, consoleTurn, relayedTurn } from "./console
 import { makeDevice, personCall, type TestDevice } from "./helpers";
 import { clearLanes } from "./report-helpers";
 
-/** Contract v3.121: the setting report_times, one time or off for each console. */
+/** Contract v3.122: the setting report_times, one time or off for each console. */
 const DEFAULT = { personal: "08:00", work: "08:00", hub: "08:00", concierge: "08:00" };
 let work: TestDevice;
 let hub: TestDevice;

@@ -88,7 +88,7 @@ const b = budget as Budget;
 const loops = b.entries.filter((e) => e.name.startsWith("loop:"));
 const PRUNE = loops.find((e) => e.name === "loop:prune")!;
 const HOUR = 3_600_000;
-/** v3.121: the reports of all four consoles in one run of loop:report; that loop's own entry is a run with none due. */
+/** v3.122: the reports of all four consoles in one run of loop:report; that loop's own entry is a run with none due. */
 const DUE = b.entries.find((e) => e.name === "status reports (4 due)")!;
 const endpoints = b.entries.filter((e) => !e.name.startsWith("loop:") && e !== DUE);
 let work: TestDevice;
@@ -185,7 +185,7 @@ async function efficiencyRequest(method: string, path: string): Promise<Request>
 }
 
 const HALF_DONE_PR = "https://github.com/o/repo1/pull/1";
-/** v3.121: every lane at its worst for a status report: 100 jobs finished today, and 5 stuck jobs on as many boards as the lane has, each with 60 entries of its manager on other jobs. */
+/** v3.122: every lane at its worst for a status report: 100 jobs finished today, and 5 stuck jobs on as many boards as the lane has, each with 60 entries of its manager on other jobs. */
 async function seedReports(): Promise<void> {
   const at = new Date(NOW - HOUR).toISOString();
   const n = (k: number) => JSON.stringify(Array.from({ length: k }, (_, i) => i));
@@ -424,6 +424,10 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/jobs/history", "POST /d/v1/runs"]));
   });
 
+  it("e9d46528: the website's history read for its ETAs has a budget entry", () => {
+    expect(endpoints.find((e) => e.name === "GET /v1/jobs/history?limit=50")).toMatchObject({ runs_per_day: 8 });
+  });
+
   it("v3.97: every Taskmaster route has a budget entry", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining([
       "POST /d/v1/checks/claim", "POST /d/v1/checks/{id}/release", "POST /d/v1/checks/{id}/result", "POST /d/v1/checks/{id}/fix",
@@ -574,12 +578,12 @@ describe("D1 budget (budget/d1-budget.json)", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM job_checks c JOIN jobs j ON j.id = c.job_id WHERE j.project_id = 'managed-end'").first("n")).toBe(1);
   });
 
-  it("v3.121: a requested report and a change of its time have budget entries", () => {
+  it("v3.122: a requested report and a change of its time have budget entries", () => {
     expect(endpoints.map((e) => e.name)).toEqual(expect.arrayContaining(["GET /d/v1/console/report", "GET /d/v1/concierge/lanes/work/report", "POST /d/v1/console/report-time", "POST /d/v1/concierge/report-time"]));
   });
 
   // Near the end: its seed adds jobs, projects and entries to every lane.
-  it("v3.121: the reports of all four consoles stay within their bound, each lane at its worst, and so do the runs after them", async () => {
+  it("v3.122: the reports of all four consoles stay within their bound, each lane at its worst, and so do the runs after them", async () => {
     await seedReports();
     await resetConsoles();
     await env.DB.prepare("INSERT INTO kv (key, value) VALUES ('settings', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1")

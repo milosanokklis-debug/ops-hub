@@ -267,7 +267,7 @@ before.
 `ci_headroom` goes from 0.71 to 0.72 for it (cap 3.55M -> 3.60M, projection about 3.57M), approved by BigBossSteven
 (question 170b0624). `daily_limit` stays at 5,000,000 and no other bound changed.
 
-## The status reports (hub job 8cbd278a, v3.121)
+## The status reports (hub job 8cbd278a, v3.122)
 
 Seed numbers, measured as above, with each lane at its worst: over 50 jobs finished since the last report, and 5 stuck jobs on
 5 boards whose manager wrote 60 entries on other jobs.
@@ -281,5 +281,6 @@ Seed numbers, measured as above, with each lane at its worst: over 50 jobs finis
 | `POST /d/v1/console/report-time` and the Concierge's | 1 each | 16 and 28 (bound 30) | bound 60 |
 
 A lane is read through `jobs_open`, `jobs_closed`, `jobs_board_closed`, `questions_owner_open` and `project_changes_manager`,
-so closed work older than a week costs nothing. The projection goes from 3,591,580 to 3,599,724 rows a day; the cap stays
-3,600,000.
+so closed work older than a week costs nothing. The projection goes from 3,599,020 to 3,578,364 rows a day, because
+`GET /v1/boards` now reads each open project job once instead of twice (493 to 466 rows, bound 520 to 490, 960 a day). The cap
+stays 3,600,000.

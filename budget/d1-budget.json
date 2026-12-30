@@ -128,13 +128,13 @@
       "name": "loop:report",
       "runs_per_day": 288,
       "max_rows_read": 3,
-      "note": "v3.121 every 5 minutes: the settings row; while a console's report time is due (3 hours a day, 36 runs) also the once-a-day claims and the consoles not reported yet. The average over the day; the reports themselves are the entry status reports (4 due)."
+      "note": "v3.122 every 5 minutes: the settings row; while a console's report time is due (3 hours a day, 36 runs) also the once-a-day claims and the consoles not reported yet. The average over the day; the reports themselves are the entry status reports (4 due)."
     },
     {
       "name": "status reports (4 due)",
       "runs_per_day": 1,
       "max_rows_read": 2300,
-      "note": "v3.121: the run of loop:report that sends the daily report of all four consoles, five queries for each of six lanes and one for each board with a stuck job, each lane at its worst: over 50 jobs finished, 5 stuck jobs on 5 boards with the newest 40 entries of each board's manager (measured 2223, about 370 a lane)."
+      "note": "v3.122: the run of loop:report that sends the daily report of all four consoles, five queries for each of six lanes and one for each board with a stuck job, each lane at its worst: over 50 jobs finished, 5 stuck jobs on 5 boards with the newest 40 entries of each board's manager (measured 2223, about 370 a lane)."
     },
     {
       "name": "loop:afterfix",
@@ -656,6 +656,13 @@
       "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
     },
     {
+      "name": "GET /v1/jobs/history?limit=50",
+      "runs_per_day": 8,
+      "max_rows_read": 930,
+      "note": "e9d46528: the website's ETAs of jobs without a size: one kept read of all lanes every 6 hours, 4 a day, and one more per restart of the website (about 4 a day). The done jobs newest first up to limit 50 (measured 662 on the fresh seed, 731 after the other entries' writes, with the kept usage of v3.120; bound 930, 1.27 times 731). A failed read is not tried again sooner. allow_scan: as for GET /d/v1/jobs/history.",
+      "allow_scan": ["correlated:agent_runs", "correlated:job_usage", "correlated:events", "correlated:job_progress"]
+    },
+    {
       "name": "POST /d/v1/runs",
       "runs_per_day": 750,
       "max_rows_read": 23,
@@ -688,8 +695,8 @@
     {
       "name": "GET /v1/boards",
       "runs_per_day": 960,
-      "max_rows_read": 520,
-      "note": "v3.104: the all-boards overview, polled every 30 s for 8 visible hours a day, six statements in one batch (measured 472): the non-plan jobs and sections of the projects that are not archived, every open job through jobs_board_open, and the standing boards' done jobs of 7 days through jobs_board_closed. allow_scan correlated:jobs: one index seek per standing board.",
+      "max_rows_read": 490,
+      "note": "v3.104: the all-boards overview, polled every 30 s for 8 visible hours a day, six statements in one batch (measured 466; v3.122 reads each open job once, was 493): the closed non-plan jobs and the sections of the projects that are not archived, every open job through jobs_board_open, and the standing boards' done jobs of 7 days through jobs_board_closed. allow_scan correlated:jobs: one index seek per standing board.",
       "allow_scan": [
         "correlated:jobs"
       ]
@@ -913,25 +920,25 @@
       "name": "GET /d/v1/console/report",
       "runs_per_day": 6,
       "max_rows_read": 410,
-      "note": "v3.121: about 6 requested reports a day in the lane consoles, each lane at its worst (measured 398; see status reports)."
+      "note": "v3.122: about 6 requested reports a day in the lane consoles, each lane at its worst (measured 398; see status reports)."
     },
     {
       "name": "GET /d/v1/concierge/lanes/work/report",
       "runs_per_day": 6,
       "max_rows_read": 410,
-      "note": "v3.121: about 6 lanes a day read by the Concierge, two reports of all three."
+      "note": "v3.122: about 6 lanes a day read by the Concierge, two reports of all three."
     },
     {
       "name": "POST /d/v1/console/report-time",
       "runs_per_day": 1,
       "max_rows_read": 30,
-      "note": "v3.121: a console's owner moves or stops its daily report."
+      "note": "v3.122: a console's owner moves or stops its daily report."
     },
     {
       "name": "POST /d/v1/concierge/report-time",
       "runs_per_day": 1,
       "max_rows_read": 30,
-      "note": "v3.121: the owner moves or stops the Concierge's daily report."
+      "note": "v3.122: the owner moves or stops the Concierge's daily report."
     }
   ]
 }

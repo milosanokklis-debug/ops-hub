@@ -37,7 +37,7 @@ async function putSettings(c: Ctx): Promise<Response> {
   return json(next);
 }
 
-/** v3.121: `{at}` is the new daily report time of the console `key`, in the owner's time zone; null turns the report off. `audit` is written with it. */
+/** v3.122: `{at}` is the new daily report time of the console `key`, in the owner's time zone; null turns the report off. `audit` is written with it. */
 export async function setReportTime(c: Ctx, key: ConsoleKey, audit: D1PreparedStatement[] = []): Promise<Response> {
   const b = jsonBody(c);
   onlyKeys(b, ["at"]);

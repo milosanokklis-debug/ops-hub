@@ -71,7 +71,7 @@ export async function answerOnJob(cc: Ctx): Promise<Response> {
   return answer({ ...cc, params: [qid] });
 }
 
-/** v3.121: the status report of the console's own lane. */
+/** v3.122: the status report of the console's own lane. */
 const report: Handler = async (c) => {
   onlyKeys(Object.fromEntries(c.url.searchParams), ["lane"]);
   const lane = readLane(c)!;

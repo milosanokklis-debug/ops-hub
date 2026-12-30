@@ -6,7 +6,7 @@ import { conciergeToken, consoleCall, resetConsoles } from "./console-helpers";
 import { countRows, makeDevice, personCall } from "./helpers";
 import { boardEntry, clearLanes, flag, HOUR, job } from "./report-helpers";
 
-/** Contract v3.121: the daily report. 13:05 UTC is 08:05 in the default time zone, New York. */
+/** Contract v3.122: the daily report. 13:05 UTC is 08:05 in the default time zone, New York. */
 const NOW = Date.parse("2026-12-10T13:05:00Z");
 const DAY = 24 * HOUR;
 const MIN = 60_000;
